@@ -1,0 +1,87 @@
+# ─── flutter_flavorizr: ChitChat (messenger) and ChitChat Business (business) ──
+# Mirrors react-native/app.config.js (names, IDs, versions, icons, Firebase files).
+# Apply changes with:  dart run flutter_flavorizr
+#
+# Only native/project steps run. flutter:app, flutter:pages and flutter:main are
+# left out on purpose: they would overwrite lib/main*.dart and our app code.
+# macOS, Linux and Windows steps are left out: these apps ship on Android and iOS.
+instructions:
+  - assets:download
+  - assets:extract
+  - android:androidManifest
+  - android:flavorizrGradle
+  - android:buildGradle
+  - android:dummyAssets
+  - android:icons
+  - flutter:flavors
+  - ios:podfile
+  - ios:xcconfig
+  - ios:buildTargets
+  - ios:schema
+  - ios:dummyAssets
+  - ios:icons
+  - ios:plist
+  - ios:launchScreen
+  - google:firebase
+  - assets:clean
+  - ide:config
+
+app:
+  android:
+    flavorDimensions: "app"
+  ios:
+    buildSettings:
+      DEVELOPMENT_TEAM: "3D9KRP86P4"
+
+flavors:
+  messenger:
+    app:
+      name: "ChitChat"
+      icon: "assets/clients/client-a/icon.png"
+    android:
+      applicationId: "com.edhost.chitchat"
+      icon: "assets/clients/client-a/icon.png"
+      adaptiveIcon:
+        foreground: "assets/clients/client-a/android-icon-foreground.png"
+        # Plain #01000b, the same colour React Native uses (androidBackgroundColor).
+        background: "assets/clients/client-a/android-icon-background.png"
+        monochrome: "assets/clients/client-a/android-icon-monochrome.png"
+      customConfig:
+        versionCode: 25
+        versionName: "\"2.2.4\""
+      firebase:
+        config: ".firebase/messenger/google-services.json"
+    ios:
+      bundleId: "com.edhost.chitchat.app"
+      icon: "assets/clients/client-a/icon.png"
+      buildSettings:
+        CURRENT_PROJECT_VERSION: "17"
+        MARKETING_VERSION: "2.2.4"
+      firebase:
+        config: ".firebase/messenger/GoogleService-Info.plist"
+
+  business:
+    app:
+      name: "ChitChat Business"
+      icon: "assets/icon.png"
+    android:
+      applicationId: "com.edhost.chitchatbusiness"
+      icon: "assets/icon.png"
+      adaptiveIcon:
+        foreground: "assets/android-icon-foreground.png"
+        # Plain #00010e, the same colour React Native uses (androidBackgroundColor).
+        background: "assets/android-icon-background.png"
+        monochrome: "assets/android-icon-monochrome.png"
+      customConfig:
+        versionCode: 22
+        versionName: "\"1.4.7\""
+      firebase:
+        config: ".firebase/business/google-services.json"
+    ios:
+      bundleId: "com.edhost.ChitChatBusiness"
+      icon: "assets/icon.png"
+      buildSettings:
+        CURRENT_PROJECT_VERSION: "10"
+        MARKETING_VERSION: "1.4.7"
+      firebase:
+        config: ".firebase/business/GoogleService-Info.plist"

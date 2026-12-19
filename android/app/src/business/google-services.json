@@ -1,0 +1,116 @@
+{
+  "project_info": {
+    "project_number": "600971982253",
+    "project_id": "chitchatbusiness-880ce",
+    "storage_bucket": "chitchatbusiness-880ce.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:600971982253:android:358c387ad8e3ed904e5d24",
+        "android_client_info": {
+          "package_name": "com.edhost.chitchat"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "600971982253-34rcjbdjileob0p3kv6itt64om7g7n90.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.edhost.chitchat",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        },
+        {
+          "client_id": "600971982253-o35315oj3mhd9a6l9415lepc8fb1t75c.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.edhost.chitchat",
+            "certificate_hash": "ef2e63ed9fb7085dfd625b4f195723df39cf02ca"
+          }
+        },
+        {
+          "client_id": "600971982253-1icv0o26t12t68r6bmdtg36k37bqocoq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB5utwhyyfeEgdC2EUNLcZChFvuc9oc44U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "600971982253-1icv0o26t12t68r6bmdtg36k37bqocoq.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "600971982253-3rhm51kscdotepnbh7crf03b9pft0kjb.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.edhost.chitchat.app",
+                "app_store_id": "6792782604"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:600971982253:android:2f08c00a035b5c874e5d24",
+        "android_client_info": {
+          "package_name": "com.edhost.chitchatbusiness"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "600971982253-7eb9a3o1bbpb2dlspvtacsdtk8unrok2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.edhost.chitchatbusiness",
+            "certificate_hash": "c595c59b1a792634a1aef13e7005869f5dda190a"
+          }
+        },
+        {
+          "client_id": "600971982253-b929v3hi2fjfti9tk9qb0mp8tvs1re4b.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.edhost.chitchatbusiness",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        },
+        {
+          "client_id": "600971982253-1icv0o26t12t68r6bmdtg36k37bqocoq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB5utwhyyfeEgdC2EUNLcZChFvuc9oc44U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "600971982253-1icv0o26t12t68r6bmdtg36k37bqocoq.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "600971982253-3rhm51kscdotepnbh7crf03b9pft0kjb.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.edhost.chitchat.app",
+                "app_store_id": "6792782604"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

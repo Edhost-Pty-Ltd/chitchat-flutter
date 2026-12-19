@@ -1,0 +1,60 @@
+// ─── ChitChat Cloud Functions ────────────────────────────────────────────────
+// Callable names are the contract with the Flutter app
+// (lib/core/firebase/functions_api.dart). Keep both in sync.
+import { setGlobalOptions } from 'firebase-functions/v2';
+
+setGlobalOptions({ maxInstances: 50, memory: '256MiB' });
+
+export { requestOtp, verifyOtp, confirmNumberChange } from './auth/auth.controller';
+export { confirmFaceVerification } from './auth/face.service';
+export {
+  createDeviceLink,
+  getDeviceLink,
+  findDeviceLinkByCode,
+  claimDeviceLink,
+  registerDevice,
+  touchDevice,
+  removeDevice,
+  removeOtherDevices,
+} from './devices/devices.service';
+// Exported under new names: the React Native backend already has functions
+// called recordProfileView / cleanupExpiredMessages / cleanupExpiredStatuses
+// (us-central1) in this project, and a same-name deploy would delete them.
+export { completeRegistration, matchContacts, recordProfileView as logProfileView, deleteAccount } from './users/users.service';
+export {
+  createDirectChat,
+  createGroup,
+  updateGroup,
+  setMemberRole,
+  leaveGroup,
+  getInviteCode,
+  resetInviteCode,
+  previewInvite,
+  joinByInvite,
+} from './chats/chats.service';
+export { onMessageCreated, onMessageUpdated } from './messages/messages.service';
+export { sendBroadcast } from './business/business.service';
+export {
+  getTeamDashboard,
+  addBusinessAgent,
+  requestAgentFaceGrant,
+  completeAgentFaceEnrollment,
+  setMyAgentStatus,
+} from './business/agents.service';
+export {
+  startCall,
+  answerCall,
+  rejectCall,
+  endCall,
+  addCallParticipant,
+  liveKitToken,
+  expireRingingCalls,
+  createMeeting,
+  endMeeting,
+} from './calls/calls.service';
+export { onStatusReaction } from './triggers/firestore.triggers';
+export {
+  cleanupExpiredMessages as purgeExpiredMessages,
+  cleanupExpiredStatuses as archiveExpiredStatuses,
+  cleanupStaleRecords,
+} from './scheduled/message_cleanup';

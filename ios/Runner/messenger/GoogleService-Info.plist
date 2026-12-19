@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CLIENT_ID</key>
+	<string>600971982253-3rhm51kscdotepnbh7crf03b9pft0kjb.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.600971982253-3rhm51kscdotepnbh7crf03b9pft0kjb</string>
+	<key>ANDROID_CLIENT_ID</key>
+	<string>600971982253-1pjulj73tdfee4nq5lqk3ndl0a6i81t5.apps.googleusercontent.com</string>
+	<key>API_KEY</key>
+	<string>AIzaSyCb4ZKFGyH6olIB_zq-lmUbwrJGmNJOKv0</string>
+	<key>GCM_SENDER_ID</key>
+	<string>600971982253</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>com.edhost.chitchat.app</string>
+	<key>PROJECT_ID</key>
+	<string>chitchatbusiness-880ce</string>
+	<key>STORAGE_BUCKET</key>
+	<string>chitchatbusiness-880ce.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:600971982253:ios:2be5d29366233d1d4e5d24</string>
+</dict>
+</plist>

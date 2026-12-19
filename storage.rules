@@ -1,0 +1,72 @@
+rules_version = '2';
+// ─── ChitChat Storage rules ──────────────────────────────────────────────────
+// Size and type limits follow react-native/server/src/media/presign.ts.
+//
+// INTERIM (testing): Storage rules can only read the (default) Firestore
+// database, and the app's data is in `chitchat-za`, so chat membership and
+// photo privacy cannot be checked here. Until media moves to signed URLs
+// issued by functions:
+//   • writes are limited to the uploader's own folders (avatars, statuses,
+//     catalog) or to a chat/group folder, by size and type;
+//   • reads need a verified session (face check passed, or a linked
+//     companion). File names are random UUIDs, and only chat members can read
+//     the Firestore messages that contain them.
+// The React Native app does not use this bucket (its media is on S3).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function faceOk() {
+      return request.auth.token.get('faceOk', false) == true
+        || request.auth.token.get('auth_time', -1) in request.auth.token.get('faceSessions', []);
+    }
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && (request.auth.token.get('companion', false) == true || faceOk());
+    }
+    // Companions act as the owner but may not change the account (RN).
+    function primary() { return signedIn() && request.auth.token.get('companion', false) != true; }
+    function me() { return request.auth.uid; }
+    function mb(n) { return n * 1024 * 1024; }
+    function upload(maxMb, typePattern) {
+      return request.resource != null
+        && request.resource.size <= mb(maxMb)
+        && request.resource.contentType.matches(typePattern);
+    }
+
+    match /avatars/{uid}/{file} {
+      allow read: if signedIn();
+      allow write: if primary() && me() == uid && (request.resource == null || upload(10, 'image/.*'));
+    }
+    match /groups/{chatId}/{file} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && upload(10, 'image/.*');
+    }
+    // Chat attachments: media (photo/video/document), voice notes, thumbnails.
+    match /chats/{chatId}/media/{file} {
+      allow read: if signedIn();
+      allow create: if signedIn() && upload(400, '(image|video|application|text)/.*');
+    }
+    match /chats/{chatId}/voice/{file} {
+      allow read: if signedIn();
+      allow create: if signedIn() && upload(25, 'audio/.*');
+    }
+    match /chats/{chatId}/thumbs/{file} {
+      allow read: if signedIn();
+      allow create: if signedIn() && upload(2, 'image/.*');
+    }
+    // Status media (and its thumbnail) in the owner's folder.
+    match /statuses/{uid}/{statusId}/{file} {
+      allow read: if signedIn();
+      allow create: if primary() && me() == uid && upload(100, '(image|video|audio)/.*');
+      allow delete: if primary() && me() == uid;
+    }
+    // Business catalogue images.
+    match /catalog/{uid}/{file} {
+      allow read: if signedIn();
+      allow write: if primary() && me() == uid && (request.resource == null || upload(10, 'image/.*'));
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,146 @@
+// ─── Phone sign-in with a custom OTP ─────────────────────────────────────────
+//   1. requestOtp(phone)         -> SMS sent, challengeId returned
+//   2. verifyOtp(challengeId,code)-> Firebase custom token for that phone's uid
+//   3. app: signInWithCustomToken(token)
+// The uid is the phone's existing Firebase Auth account when there is one, so
+// people who signed up in the React Native app keep the same identity.
+import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { FieldValue } from 'firebase-admin/firestore';
+import { z } from 'zod';
+import { auth, db } from '../config/firebase_admin';
+import {
+  OTP_PEPPER,
+  REGION,
+  BULKSMS_TOKEN_ID,
+  BULKSMS_TOKEN_SECRET,
+  FACE_LOGIN_REQUIRED,
+  FACE_LOGIN_EXEMPT_PHONES,
+} from '../config/environment';
+import { FACE_OK_CLAIM } from './session_gate';
+import { appVariantSchema, normalizePhone, parse, requirePrimaryDevice, requireUid } from '../utils/validators';
+import { log, maskPhone } from '../utils/logger';
+import { createChallenge, ipBucket, verifyChallenge } from './otp.service';
+
+const SMS_SECRETS = [OTP_PEPPER, BULKSMS_TOKEN_ID, BULKSMS_TOKEN_SECRET];
+
+const requestSchema = z.object({
+  phone: z.string().min(5).max(20),
+  app: appVariantSchema,
+  purpose: z.enum(['signIn', 'changeNumber']).default('signIn'),
+});
+
+export const requestOtp = onCall(
+  { region: REGION, secrets: SMS_SECRETS, enforceAppCheck: false, maxInstances: 20 },
+  async (request) => {
+    const input = parse(requestSchema, request.data);
+    const { e164, region } = normalizePhone(input.phone);
+    let uid: string | null = null;
+    if (input.purpose === 'changeNumber') {
+      uid = await requireUid(request);
+      requirePrimaryDevice(request);
+      const taken = await db.collection('phoneIndex').doc(e164).get();
+      if (taken.exists && taken.get('uid') !== uid) {
+        throw new HttpsError('already-exists', 'Another account already uses this number');
+      }
+    }
+    const result = await createChallenge({
+      phone: e164,
+      region,
+      purpose: input.purpose,
+      app: input.app,
+      uid,
+      ip: ipBucket(request.rawRequest.ip),
+    });
+    log.info('OTP requested', { phone: maskPhone(e164), purpose: input.purpose, app: input.app });
+    return { ...result, phone: e164 };
+  },
+);
+
+const verifySchema = z.object({
+  challengeId: z.string().uuid(),
+  code: z.string().regex(/^\d{6}$/),
+});
+
+export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInstances: 20 }, async (request) => {
+  const input = parse(verifySchema, request.data);
+  const challenge = await verifyChallenge(input.challengeId, input.code);
+  if (challenge.purpose !== 'signIn') {
+    throw new HttpsError('failed-precondition', 'Use confirmNumberChange for this code');
+  }
+
+  let uid: string;
+  let isNewAuthUser = false;
+  try {
+    uid = (await auth.getUserByPhoneNumber(challenge.phone)).uid;
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'auth/user-not-found') throw err;
+    uid = (await auth.createUser({ phoneNumber: challenge.phone })).uid;
+    isNewAuthUser = true;
+  }
+
+  const profile = await db.collection('users').doc(uid).get();
+  const faceExempt = isFaceLoginExempt(challenge.phone);
+  const customToken = await auth.createCustomToken(uid, {
+    app: challenge.app,
+    ...(faceExempt ? { [FACE_OK_CLAIM]: true } : {}),
+  });
+  log.info('OTP verified', { phone: maskPhone(challenge.phone), isNewAuthUser, hasProfile: profile.exists, faceExempt });
+  return {
+    customToken,
+    uid,
+    hasProfile: profile.exists,
+    phone: challenge.phone,
+    // The app goes to the face step next unless this is false.
+    faceRequired: !faceExempt,
+  };
+});
+
+/**
+ * Face step skipped when: face login is off globally, or this is a listed
+ * exempt number. Exempt numbers are honoured in production too (the App
+ * Review team signs in with a demo number and cannot do the face check), so
+ * keep that list to the handful of review/test numbers only.
+ */
+function isFaceLoginExempt(phone: string): boolean {
+  if (!FACE_LOGIN_REQUIRED.value()) return true;
+  const normalised = phone.replace(/\s+/g, '');
+  return FACE_LOGIN_EXEMPT_PHONES.value()
+    .split(',')
+    .map((p) => p.replace(/\s+/g, ''))
+    .filter(Boolean)
+    .includes(normalised);
+}
+
+/** Second half of "change number": the code was sent to the NEW number. */
+export const confirmNumberChange = onCall({ region: REGION, secrets: [OTP_PEPPER] }, async (request) => {
+  const uid = await requireUid(request);
+  requirePrimaryDevice(request);
+  const input = parse(verifySchema, request.data);
+  const challenge = await verifyChallenge(input.challengeId, input.code);
+  if (challenge.purpose !== 'changeNumber' || challenge.uid !== uid) {
+    throw new HttpsError('permission-denied', 'This code was not issued for your account');
+  }
+  const newPhone = challenge.phone;
+
+  await db.runTransaction(async (tx) => {
+    const newIndex = db.collection('phoneIndex').doc(newPhone);
+    const userRef = db.collection('users').doc(uid);
+    const [indexSnap, userSnap] = await Promise.all([tx.get(newIndex), tx.get(userRef)]);
+    if (indexSnap.exists && indexSnap.get('uid') !== uid) {
+      throw new HttpsError('already-exists', 'Another account already uses this number');
+    }
+    const oldPhone = userSnap.get('phoneNumber') as string | undefined;
+    if (oldPhone && oldPhone !== newPhone) tx.delete(db.collection('phoneIndex').doc(oldPhone));
+    tx.set(newIndex, { uid, updatedAt: FieldValue.serverTimestamp() });
+    if (userSnap.exists) tx.update(userRef, { phoneNumber: newPhone, updatedAt: FieldValue.serverTimestamp() });
+  });
+  await auth.updateUser(uid, { phoneNumber: newPhone });
+  // Old sessions keep the old phone_number claim; revoke so every device re-signs in.
+  await auth.revokeRefreshTokens(uid);
+  // This device signs straight back in (tokens minted after the revocation are valid).
+  // This session already passed the face check (requireUid), so the new
+  // sign-in carries that over instead of asking for the face again.
+  const customToken = await auth.createCustomToken(uid, { app: challenge.app, [FACE_OK_CLAIM]: true });
+  log.info('Phone number changed', { uid, phone: maskPhone(newPhone) });
+  return { phone: newPhone, customToken };
+});

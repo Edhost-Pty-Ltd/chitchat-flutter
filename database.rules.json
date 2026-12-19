@@ -1,0 +1,27 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presence": {
+      "$uid": {
+        ".read": "auth != null && auth.provider !== 'anonymous'",
+        ".write": "auth != null && auth.provider !== 'anonymous' && auth.uid === $uid && auth.token.companion !== true",
+        ".validate": "newData.hasChildren(['online'])",
+        "online": { ".validate": "newData.isBoolean()" },
+        "lastSeen": { ".validate": "newData.isNumber() || newData.val() === null" },
+        "activeChat": { ".validate": "newData.isString() && newData.val().length <= 128" },
+        "hidden": { ".validate": "newData.isBoolean()" },
+        "$other": { ".validate": false }
+      }
+    },
+    "typing": {
+      "$chatId": {
+        ".read": "auth != null && auth.provider !== 'anonymous'",
+        "$uid": {
+          ".write": "auth != null && auth.provider !== 'anonymous' && auth.uid === $uid",
+          ".validate": "newData.isNumber() || newData.val() === null"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Brand navy (#0A2463), used as the notification accent colour. -->
+  <color name="notification_color">#0A2463</color>
+</resources>

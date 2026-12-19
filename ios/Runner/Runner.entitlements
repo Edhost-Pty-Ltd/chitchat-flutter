@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- Push notifications (FCM via APNs) and VoIP pushes. Same value as the
+         React Native apps; Xcode uses the provisioning profile's environment
+         when exporting for the App Store. -->
+    <key>aps-environment</key>
+    <string>development</string>
+    <!-- Communication notifications: the sender's photo on message
+         notifications (NotificationService extension). -->
+    <key>com.apple.developer.usernotifications.communication</key>
+    <true/>
+    <!-- App Group shared with the BroadcastExtension so it can pass screen
+         frames to LiveKit via a local socket. Must also be in the extension's
+         BroadcastExtension.entitlements and in SampleHandler.swift. -->
+    <key>com.apple.security.application-groups</key>
+    <array>
+        <string>group.com.edhost.chitchat</string>
+    </array>
+  </dict>
+</plist>

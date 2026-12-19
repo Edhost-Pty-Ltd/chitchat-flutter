@@ -1,0 +1,210 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import { Timestamp, deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc, getDocs, collection, query, where } from 'firebase/firestore';
+
+let env: RulesTestEnvironment;
+
+beforeAll(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-chitchat-rules',
+    firestore: { rules: readFileSync(resolve(__dirname, '../../../firestore.rules'), 'utf8'), host: '127.0.0.1', port: 8080 },
+  });
+});
+afterAll(async () => env?.cleanup());
+
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [uid, type] of [['alice', 'personal'], ['bob', 'business'], ['eve', 'personal']] as const) {
+      await setDoc(doc(db, 'users', uid), { uid, displayName: uid, accountType: type, privacyPublic: { profilePhoto: 'Contacts' } });
+    }
+    await setDoc(doc(db, 'chats/c1'), { type: 'direct', members: ['alice', 'bob'], admins: [] });
+    await setDoc(doc(db, 'chats/g1'), { type: 'group', members: ['alice', 'bob'], admins: ['alice'], settings: { onlyAdminsCanSend: true } });
+    await setDoc(doc(db, 'chats/c1/messages/m1'), { senderId: 'alice', type: 'text', text: 'hi', createdAt: Timestamp.now(), deliveredTo: {}, readBy: {}, reactions: {} });
+    await setDoc(doc(db, 'users/alice/inbox/c1'), { chatId: 'c1', unreadCount: 3, pinned: false });
+    await setDoc(doc(db, 'statuses/s1'), {
+      ownerId: 'alice', type: 'text', text: 'hello', viewers: ['bob'],
+      createdAt: Timestamp.now(), expiresAt: Timestamp.fromMillis(Date.now() + 3600_000),
+    });
+    await setDoc(doc(db, 'phoneIndex/+27820000001'), { uid: 'alice' });
+  });
+});
+
+/** A sign-in that passed the login face check (auth_time listed in faceSessions). */
+const AUTH_TIME = 1_700_000_000;
+const as = (uid: string, claims: Record<string, unknown> = {}) =>
+  env.authenticatedContext(uid, { auth_time: AUTH_TIME, faceSessions: [AUTH_TIME], ...claims } as never);
+
+const newMessage = (senderId: string, extra: Record<string, unknown> = {}) => ({
+  senderId, type: 'text', text: 'hello', createdAt: serverTimestamp(), deliveredTo: {}, readBy: {}, reactions: {}, ...extra,
+});
+
+describe('messages', () => {
+  it('members can send as themselves', async () => {
+    await assertSucceeds(setDoc(doc(as('bob').firestore(), 'chats/c1/messages/m2'), newMessage('bob')));
+  });
+  it('cannot spoof the sender', async () => {
+    await assertFails(setDoc(doc(as('bob').firestore(), 'chats/c1/messages/m2'), newMessage('alice')));
+  });
+  it('non-members can neither read nor write', async () => {
+    const eve = as('eve').firestore();
+    await assertFails(getDoc(doc(eve, 'chats/c1/messages/m1')));
+    await assertFails(getDocs(collection(eve, 'chats/c1/messages')));
+    await assertFails(setDoc(doc(eve, 'chats/c1/messages/m3'), newMessage('eve')));
+  });
+  it('cannot create system or call messages, or pre-filled receipts', async () => {
+    const bob = as('bob').firestore();
+    await assertFails(setDoc(doc(bob, 'chats/c1/messages/x1'), newMessage('bob', { type: 'system' })));
+    await assertFails(setDoc(doc(bob, 'chats/c1/messages/x2'), newMessage('bob', { readBy: { alice: true } })));
+    await assertFails(setDoc(doc(bob, 'chats/c1/messages/x3'), newMessage('bob', { media: { path: 'chats/other/media/x.jpg' }, type: 'image', text: null })));
+  });
+  it('only admins can send when onlyAdminsCanSend is on', async () => {
+    await assertFails(setDoc(doc(as('bob').firestore(), 'chats/g1/messages/a1'), newMessage('bob')));
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/g1/messages/a2'), newMessage('alice')));
+  });
+  it('recipients write only their own receipt and reaction keys', async () => {
+    const bob = as('bob').firestore();
+    await assertSucceeds(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'readBy.bob': serverTimestamp(), 'deliveredTo.bob': serverTimestamp() }));
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'readBy.alice': serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'reactions.bob': '👍' }));
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'reactions.alice': '👍' }));
+    await assertSucceeds(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'reactions.bob': deleteField() }));
+  });
+  it('only the sender edits or deletes for everyone', async () => {
+    const bob = as('bob').firestore();
+    const alice = as('alice').firestore();
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { text: 'edited by bob', edited: true, editedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(alice, 'chats/c1/messages/m1'), { text: 'edited', edited: true, editedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { deletedForEveryone: true, deletedAt: serverTimestamp(), text: null }));
+    await assertSucceeds(updateDoc(doc(alice, 'chats/c1/messages/m1'), { deletedForEveryone: true, deletedAt: serverTimestamp(), text: null, media: null }));
+  });
+  it('anyone in the chat may delete for themselves only', async () => {
+    const bob = as('bob').firestore();
+    await assertSucceeds(updateDoc(doc(bob, 'chats/c1/messages/m1'), { deletedFor: ['bob'] }));
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { deletedFor: ['bob', 'alice'] }));
+  });
+  it('messages are never hard-deleted by clients', async () => {
+    const { deleteDoc } = await import('firebase/firestore');
+    await assertFails(deleteDoc(doc(as('alice').firestore(), 'chats/c1/messages/m1')));
+  });
+});
+
+describe('chats, inbox and server-only data', () => {
+  it('chat documents are read-only for clients', async () => {
+    const alice = as('alice').firestore();
+    await assertSucceeds(getDoc(doc(alice, 'chats/c1')));
+    await assertFails(updateDoc(doc(alice, 'chats/c1'), { members: ['alice', 'bob', 'eve'] }));
+    await assertFails(setDoc(doc(as('eve').firestore(), 'chats/c9'), { type: 'direct', members: ['eve', 'alice'] }));
+  });
+  it('the inbox owner may only reset unread and change their own view', async () => {
+    const alice = as('alice').firestore();
+    await assertSucceeds(updateDoc(doc(alice, 'users/alice/inbox/c1'), { unreadCount: 0, pinned: true }));
+    await assertFails(updateDoc(doc(alice, 'users/alice/inbox/c1'), { unreadCount: 5 }));
+    await assertFails(updateDoc(doc(alice, 'users/alice/inbox/c1'), { lastMessage: { text: 'forged' } }));
+    await assertFails(getDoc(doc(as('bob').firestore(), 'users/alice/inbox/c1')));
+  });
+  it('server-only collections are closed', async () => {
+    const alice = as('alice').firestore();
+    await assertFails(getDoc(doc(alice, 'phoneIndex/+27820000001')));
+    await assertFails(setDoc(doc(alice, 'otpChallenges/x'), { code: '1' }));
+    await assertFails(setDoc(doc(alice, 'users/alice/peers/eve'), { since: 1 }));
+    await assertFails(setDoc(doc(alice, 'users/alice/stats/counters'), { messagesSent: 1000 }));
+  });
+  it('profiles: owners edit allowed fields only', async () => {
+    const alice = as('alice').firestore();
+    await assertSucceeds(updateDoc(doc(alice, 'users/alice'), { about: 'new', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(alice, 'users/alice'), { accountType: 'business', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(alice, 'users/alice'), { phoneNumber: '+1555', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(alice, 'users/bob'), { about: 'pwned', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(alice, 'users/alice'), { business: { name: 'x' }, updatedAt: serverTimestamp() }));
+  });
+  it('catalogue and broadcast lists are Business-only', async () => {
+    await assertSucceeds(setDoc(doc(as('bob').firestore(), 'users/bob/catalogItems/i1'), { name: 'Cake', price: 'R50' }));
+    await assertFails(setDoc(doc(as('alice').firestore(), 'users/alice/catalogItems/i1'), { name: 'Cake', price: 'R50' }));
+    await assertFails(setDoc(doc(as('alice').firestore(), 'users/alice/broadcastLists/l1'), { name: 'All', recipients: [] }));
+  });
+});
+
+describe('statuses', () => {
+  it('only chosen viewers and the owner can read', async () => {
+    await assertSucceeds(getDoc(doc(as('bob').firestore(), 'statuses/s1')));
+    await assertSucceeds(getDoc(doc(as('alice').firestore(), 'statuses/s1')));
+    await assertFails(getDoc(doc(as('eve').firestore(), 'statuses/s1')));
+  });
+  it('rejects statuses that live longer than 24 h', async () => {
+    const alice = as('alice').firestore();
+    await assertFails(setDoc(doc(alice, 'statuses/s2'), {
+      ownerId: 'alice', type: 'text', text: 'x', viewers: [], createdAt: serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 48 * 3600_000),
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'statuses/s3'), {
+      ownerId: 'alice', type: 'text', text: 'x', viewers: ['bob'], createdAt: serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 23 * 3600_000),
+    }));
+  });
+  it('views are recorded only by allowed viewers', async () => {
+    await assertSucceeds(setDoc(doc(as('bob').firestore(), 'statuses/s1/views/bob'), { viewedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(as('eve').firestore(), 'statuses/s1/views/eve'), { viewedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(as('bob').firestore(), 'statuses/s1/views/eve'), { viewedAt: serverTimestamp() }));
+  });
+  it('allows the feed and my-status list queries the app runs', async () => {
+    const bob = as('bob').firestore();
+    await assertSucceeds(getDocs(query(
+      collection(bob, 'statuses'),
+      where('viewers', 'array-contains', 'bob'),
+      // The bound must not be earlier than the server's request.time, so the
+      // app queries a minute ahead of its own clock.
+      where('expiresAt', '>', Timestamp.fromMillis(Date.now() + 60_000)),
+    )));
+    const alice = as('alice').firestore();
+    await assertSucceeds(getDocs(query(collection(alice, 'statuses'), where('ownerId', '==', 'alice'))));
+    // Without the viewer constraint the query could return other people's statuses.
+    await assertFails(getDocs(query(collection(bob, 'statuses'), where('expiresAt', '>', Timestamp.now()))));
+  });
+  it('companions do not record views', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users/bob/linkedDevices/tab1'), { isCompanion: true, name: 'iPad' });
+    });
+    const companion = env.authenticatedContext('bob', { companion: true, deviceId: 'tab1' } as never).firestore();
+    await assertSucceeds(getDoc(doc(companion, 'statuses/s1')));
+    await assertFails(setDoc(doc(companion, 'statuses/s1/views/bob'), { viewedAt: serverTimestamp() }));
+  });
+});
+
+describe('session gate (login face check, linked devices)', () => {
+  it('locks a sign-in until its face check passed', async () => {
+    // Fresh OTP sign-in: auth_time not in faceSessions yet.
+    const pending = env.authenticatedContext('alice', { auth_time: AUTH_TIME + 50, faceSessions: [AUTH_TIME] } as never).firestore();
+    await assertFails(getDoc(doc(pending, 'users/alice')));
+    await assertFails(getDoc(doc(pending, 'chats/c1')));
+    await assertSucceeds(getDoc(doc(as('alice').firestore(), 'chats/c1')));
+  });
+  it('accepts exempt sign-ins (faceOk developer claim)', async () => {
+    const exempt = env.authenticatedContext('alice', { auth_time: 5, faceOk: true } as never).firestore();
+    await assertSucceeds(getDoc(doc(exempt, 'chats/c1')));
+  });
+  it('refuses anonymous pairing sessions', async () => {
+    const anon = env.authenticatedContext('anon1', { firebase: { sign_in_provider: 'anonymous' } } as never).firestore();
+    await assertFails(getDoc(doc(anon, 'users/alice')));
+  });
+  it('refuses a companion once the owner removed it', async () => {
+    const removed = env.authenticatedContext('bob', { companion: true, deviceId: 'gone' } as never).firestore();
+    await assertFails(getDoc(doc(removed, 'chats/c1')));
+    await assertFails(getDoc(doc(removed, 'users/bob/linkedDevices/gone')));
+  });
+  it('linked devices and the face record are server-written', async () => {
+    const alice = as('alice').firestore();
+    await assertSucceeds(getDoc(doc(alice, 'users/alice/linkedDevices/x')));
+    await assertFails(setDoc(doc(alice, 'users/alice/linkedDevices/x'), { isCompanion: true }));
+    await assertFails(setDoc(doc(alice, 'users/alice/private/face'), { enrolled: true }));
+    await assertFails(getDoc(doc(as('bob').firestore(), 'users/alice/linkedDevices/x')));
+  });
+});

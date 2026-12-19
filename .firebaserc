@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "demo-chitchat",
+    "emulator": "demo-chitchat",
+    "production": "chitchatbusiness-880ce"
+  }
+}

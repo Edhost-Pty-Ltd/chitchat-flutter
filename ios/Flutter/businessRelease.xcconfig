@@ -1,0 +1,8 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
+#include "Generated.xcconfig"
+
+ASSET_PREFIX=business
+BUNDLE_NAME=ChitChat Business
+BUNDLE_DISPLAY_NAME=ChitChat Business
+
+BROADCAST_EXTENSION_BUNDLE_ID=com.edhost.ChitChatBusiness.BroadcastExtension

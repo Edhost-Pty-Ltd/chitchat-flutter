@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>$(BUNDLE_DISPLAY_NAME)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(BUNDLE_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(FLUTTER_BUILD_NAME)</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>chitchat-links</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>chitchat</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>CallKitIconName</key>
+	<string>$(CALLKIT_ICON_NAME)</string>
+	<key>FLTEnableFlutterGPU</key>
+	<true/>
+	<key>FlutterDeepLinkingEnabled</key>
+	<true/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>sms</string>
+		<string>mailto</string>
+		<string>https</string>
+		<string>tel</string>
+	</array>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>$(BUNDLE_DISPLAY_NAME) uses the camera for video calls, meetings, photos and videos you send, the face check that protects your sign-in, and scanning a QR code to link a device.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>$(BUNDLE_DISPLAY_NAME) uses your contacts to show which of them are on ChitChat. Phone numbers are sent only to find matches.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>$(BUNDLE_DISPLAY_NAME) uses your location only when you choose to share a location in a chat, so the people you are chatting with can see where you are or where to meet you. For example, you can send a friend the place where you are waiting for them. Your location is never tracked in the background and is not shared unless you send it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>$(BUNDLE_DISPLAY_NAME) uses the microphone for calls, meetings and voice messages.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>$(BUNDLE_DISPLAY_NAME) saves photos and videos you choose to keep.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>$(BUNDLE_DISPLAY_NAME) needs access to your photos to share images and videos in chats and status updates.</string>
+	<key>NSUserNotificationsUsageDescription</key>
+	<string>$(BUNDLE_DISPLAY_NAME) sends notifications for new messages, calls, reminders and status updates.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<!-- Lets message notifications carry the sender (communication notifications). -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
+	<!-- The BroadcastExtension bundle ID: LiveKit reads this from Info.plist under
+	     the key RTCScreenSharingExtension to present the system broadcast picker.
+	     The value is the PRODUCT_BUNDLE_IDENTIFIER of the BroadcastExtension target.
+	     Messenger: com.edhost.chitchat.app.BroadcastExtension
+	     Business:  com.edhost.ChitChatBusiness.BroadcastExtension
+	     Both are built into the respective IPA, so the correct bundle ID is chosen
+	     at build time via the BROADCAST_EXTENSION_BUNDLE_ID xcconfig variable set
+	     on each scheme. For now we set the messenger ID here and the business
+	     flavour overrides it via its xcconfig. -->
+	<key>RTCScreenSharingExtension</key>
+	<string>$(BROADCAST_EXTENSION_BUNDLE_ID)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>voip</string>
+		<string>remote-notification</string>
+		<string>audio</string>
+		<string>fetch</string>
+	</array>
+	<key>UILaunchStoryboardName</key>
+	<string>$(ASSET_PREFIX)LaunchScreen</string>
+	<key>UIMainStoryboardFile</key>
+	<string>Main</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

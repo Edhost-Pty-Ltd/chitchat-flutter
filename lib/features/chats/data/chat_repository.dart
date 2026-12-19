@@ -1,0 +1,592 @@
+import 'dart:io';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../../app/brand_config.dart';
+import '../../../core/errors/app_exception.dart';
+import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/firebase/functions_api.dart';
+import '../../../core/media/video_edit.dart';
+import '../../../core/storage/cached_stream.dart';
+import '../../../core/storage/local_db.dart';
+import '../../../core/storage/media_service.dart';
+import '../../../core/utils/content_filter.dart';
+import '../domain/chat_models.dart';
+
+/// Everything a chat screen does with Firestore. Messages are written by the
+/// client (rules enforce shape and ownership) so they work offline; the
+/// onMessageCreated function does previews, unread counts and push.
+class ChatRepository {
+  ChatRepository(
+    this._db,
+    this._storage,
+    this._media,
+    this._api,
+    this._filter, {
+    LocalDb? local,
+    this._owner,
+  }) : _local = local ?? LocalDb.disabled();
+  final FirebaseFirestore _db;
+  final LocalDb _local;
+  final String? _owner;
+  final FirebaseStorage _storage;
+  final MediaService _media;
+  final FunctionsApi _api;
+  final bool _filter;
+
+  CollectionReference<Map<String, dynamic>> _messages(String chatId) =>
+      _db.collection('chats').doc(chatId).collection('messages');
+  DocumentReference<Map<String, dynamic>> _inbox(String uid, String chatId) =>
+      _db.collection('users').doc(uid).collection('inbox').doc(chatId);
+
+  // ── Reads ──
+  // Cache-first (core/storage/cached_stream.dart): the last copy paints at
+  // once and offline; the live listener then brings it up to date.
+  static int _ms(Object? v) => v is Timestamp ? v.millisecondsSinceEpoch : 0;
+
+  Stream<List<InboxEntry>> watchInbox(String uid) => cachedQuery(
+    db: _local,
+    owner: uid,
+    coll: 'inbox',
+    query: _db
+        .collection('users')
+        .doc(uid)
+        .collection('inbox')
+        .where('hidden', isEqualTo: false)
+        .orderBy('updatedAt', descending: true)
+        .limit(500),
+    decode: InboxEntry.fromMap,
+    sortKey: (m) => _ms(m['updatedAt']),
+  );
+
+  Stream<InboxEntry?> watchInboxEntry(String uid, String chatId) => _inbox(
+    uid,
+    chatId,
+  ).snapshots().map((s) => s.exists ? InboxEntry.fromDoc(s) : null);
+
+  Stream<ChatInfo?> watchChat(String chatId) {
+    final ref = _db.collection('chats').doc(chatId);
+    final owner = _owner;
+    if (owner == null) {
+      return ref.snapshots().map((s) => s.exists ? ChatInfo.fromDoc(s) : null);
+    }
+    return cachedDoc(
+      db: _local,
+      owner: owner,
+      coll: 'chat',
+      ref: ref,
+      decode: ChatInfo.fromMap,
+    );
+  }
+
+  /// The chat doc once: the device copy when there is one, else one read.
+  Future<ChatInfo?> getChat(String chatId) async {
+    final owner = _owner;
+    final cached = owner == null ? null : _local.get(owner, 'chat', chatId);
+    if (cached != null) return ChatInfo.fromMap(chatId, cached.data);
+    final s = await _db.collection('chats').doc(chatId).get();
+    if (!s.exists) return null;
+    if (owner != null && !s.metadata.isFromCache) {
+      _local.put(owner, 'chat', chatId, jsonSafeMap(s.data()!));
+    }
+    return ChatInfo.fromDoc(s);
+  }
+
+  /// Messages kept on the device per chat (the first page).
+  static const cachedMessages = 50;
+
+  /// Newest first. `limit` grows as the user scrolls up; only the first page
+  /// comes from (and goes to) SQLite, older pages from Firestore's own cache.
+  Stream<List<ChatMessage>> watchMessages(String chatId, {required int limit}) {
+    final query = _messages(chatId)
+        .orderBy('createdAt', descending: true)
+        .limit(limit);
+    final owner = _owner;
+    if (owner == null || limit > cachedMessages) {
+      return query
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (q) => q.docs.map((d) => ChatMessage.fromDoc(chatId, d)).toList(),
+          );
+    }
+    return cachedQuery(
+      db: _local,
+      owner: owner,
+      coll: 'msg:$chatId',
+      query: query,
+      decode: (id, m, {pending = false}) =>
+          ChatMessage.fromMap(chatId, id, m, pending: pending),
+      sortKey: (m) => _ms(m['createdAt']),
+      cacheLimit: cachedMessages,
+      includeMetadataChanges: true,
+    );
+  }
+
+  /// The [limit] messages sent after [after], oldest first (voice-note
+  /// auto-play looks for the notes that follow the one playing).
+  Future<List<ChatMessage>> messagesAfter(String chatId, DateTime after, {int limit = 15}) async {
+    final q = await _messages(chatId)
+        .orderBy('createdAt')
+        .startAfter([Timestamp.fromDate(after)])
+        .limit(limit)
+        .get();
+    return q.docs.map((d) => ChatMessage.fromDoc(chatId, d)).toList();
+  }
+
+  Future<List<ChatMessage>> mediaMessages(String chatId) async {
+    final q = await _messages(chatId)
+        .where('type', whereIn: ['image', 'video', 'file', 'voice'])
+        .orderBy('createdAt', descending: true)
+        .limit(200)
+        .get();
+    return q.docs
+        .map((d) => ChatMessage.fromDoc(chatId, d))
+        .where((m) => !m.deletedForEveryone && m.media != null)
+        .toList();
+  }
+
+  // ── Sending ──
+  String newMessageId(String chatId) => _messages(chatId).doc().id;
+
+  Map<String, dynamic> _base(String senderId, MessageType type) => {
+    'senderId': senderId,
+    'type': type.name,
+    'createdAt': FieldValue.serverTimestamp(),
+    'deliveredTo': <String, dynamic>{},
+    'readBy': <String, dynamic>{},
+    'reactions': <String, dynamic>{},
+  };
+
+  String _clean(String text) => _filter ? filterContent(text).text : text;
+
+  Map<String, dynamic>? _reply(ChatMessage? replyTo) => replyTo == null
+      ? null
+      : {
+          'messageId': replyTo.id,
+          'senderId': replyTo.senderId,
+          'type': replyTo.type.name,
+          'text': (replyTo.text ?? '').length > 200
+              ? replyTo.text!.substring(0, 200)
+              : replyTo.text,
+        };
+
+  /// Write is queued locally when offline and synced later (pending ticks).
+  Future<void> sendText(
+    String chatId,
+    String senderId,
+    String text, {
+    ChatMessage? replyTo,
+    List<String>? mentions,
+    String? messageId,
+  }) {
+    final id = messageId ?? newMessageId(chatId);
+    return _messages(chatId).doc(id).set({
+      ..._base(senderId, MessageType.text),
+      'text': _clean(text.trim()),
+      'replyTo': ?_reply(replyTo),
+      if (mentions != null && mentions.isNotEmpty) 'mentions': mentions,
+    });
+  }
+
+  Future<void> sendMedia(
+    String chatId,
+    String senderId, {
+    required File file,
+    required MessageType type,
+    String? caption,
+    String? fileName,
+    int? durationMs,
+    List<double>? waveform,
+    ChatMessage? replyTo,
+    Map<String, dynamic>? statusReply,
+    void Function(double)? onProgress,
+    String? messageId,
+  }) async {
+    final folder = switch (type) {
+      MessageType.voice => 'chats/$chatId/voice',
+      _ => 'chats/$chatId/media',
+    };
+    final limit = type == MessageType.voice
+        ? MediaLimits.voiceBytes
+        : MediaLimits.chatMediaBytes;
+    final toUpload = type == MessageType.image
+        ? await _media.compressImage(file)
+        : file;
+    String? thumbPath;
+    if (type == MessageType.video && VideoEdit.supported) {
+      thumbPath = await _videoThumb(toUpload, folder);
+    }
+    final uploaded = await _media.upload(
+      toUpload,
+      folder: folder,
+      maxBytes: limit,
+      fileName: fileName,
+      onProgress: onProgress,
+    );
+    final id = messageId ?? newMessageId(chatId);
+    await _messages(chatId).doc(id).set({
+      ..._base(senderId, type),
+      'text': caption == null || caption.trim().isEmpty
+          ? null
+          : _clean(caption.trim()),
+      'media': MediaInfo(
+        path: uploaded.path,
+        thumbPath: thumbPath,
+        fileName: fileName,
+        size: uploaded.size,
+        mimeType: uploaded.mimeType,
+        durationMs: durationMs,
+        waveform: waveform ?? const [],
+      ).toMap(),
+      'replyTo': ?_reply(replyTo),
+      if (statusReply != null) 'statusReply': statusReply,
+    });
+  }
+
+  /// Poster frame for a video message, uploaded next to it so the bubble can
+  /// show a thumbnail instead of a black tile.
+  Future<String?> _videoThumb(File video, String folder) async {
+    try {
+      final frames = await VideoEdit.thumbnails(
+        video.path,
+        count: 1,
+        height: 480,
+      );
+      final bytes = frames.firstOrNull;
+      if (bytes == null) return null;
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/thumb_${DateTime.now().millisecondsSinceEpoch}.jpg');
+      await f.writeAsBytes(bytes, flush: true);
+      final up = await _media.upload(
+        f,
+        folder: folder,
+        maxBytes: MediaLimits.chatMediaBytes,
+      );
+      return up.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> sendContact(
+    String chatId,
+    String senderId, {
+    required String name,
+    required String phone,
+    String? userId,
+  }) => _messages(chatId).add({
+    ..._base(senderId, MessageType.contact),
+    'contact': {'name': name, 'phone': phone, 'userId': ?userId},
+  });
+
+  Future<void> sendLocation(
+    String chatId,
+    String senderId, {
+    required String name,
+    required double lat,
+    required double lng,
+  }) => _messages(chatId).add({
+    ..._base(senderId, MessageType.location),
+    'location': {'name': name, 'lat': lat, 'lng': lng},
+  });
+
+  /// Business payment request, rendered as an order card in the chat.
+  Future<void> sendPaymentRequest(
+    String chatId,
+    String senderId, {
+    required String amount,
+    String? note,
+  }) => _messages(chatId).add({
+    ..._base(senderId, MessageType.order),
+    'order': {
+      'items': [
+        {'name': 'Payment request', 'qty': 1, 'price': amount},
+      ],
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+    },
+  });
+
+  Future<void> sendPoll(
+    String chatId,
+    String senderId, {
+    required String question,
+    required List<String> options,
+    required bool multiple,
+  }) => _messages(chatId).add({
+    ..._base(senderId, MessageType.poll),
+    'text': _clean(question),
+    'poll': {
+      'question': _clean(question),
+      'multiple': multiple,
+      'options': [
+        for (var i = 0; i < options.length; i++)
+          {'id': 'o$i', 'text': _clean(options[i])},
+      ],
+    },
+  });
+
+  Future<void> sendCatalogItem(
+    String chatId,
+    String senderId,
+    Map<String, dynamic> item,
+  ) =>
+      _messages(chatId)
+          .add({..._base(senderId, MessageType.catalog), 'catalogItem': item});
+
+  Future<void> sendOrder(
+    String chatId,
+    String senderId,
+    Map<String, dynamic> order,
+  ) =>
+      _messages(chatId)
+          .add({..._base(senderId, MessageType.order), 'order': order});
+
+  Future<void> sendStatusReply(
+    String chatId,
+    String senderId,
+    String text,
+    Map<String, dynamic> status,
+  ) => _messages(chatId).add({
+    ..._base(senderId, MessageType.text),
+    'text': _clean(text),
+    'statusReply': status,
+  });
+
+  /// Forward to other chats. Media is copied into each target chat's folder
+  /// (storage rules only allow a message to point inside its own chat).
+  Future<int> forward(
+    ChatMessage message,
+    String senderId,
+    List<String> targetChatIds,
+  ) async {
+    var count = 0;
+    for (final target in targetChatIds) {
+      final data = <String, dynamic>{
+        ..._base(senderId, message.type),
+        'forwarded': true,
+        'text': message.text,
+      };
+      if (message.media != null) {
+        final copied = await _copyMedia(message.media!, target);
+        data['media'] = message.media!
+            .copyWith(path: copied, thumbPath: null)
+            .toMap();
+      }
+      if (message.contact != null) data['contact'] = message.contact;
+      if (message.poll != null) {
+        data['poll'] = {
+          'question': message.poll!.question,
+          'multiple': message.poll!.multiple,
+          'options': [
+            for (final o in message.poll!.options) {'id': o.id, 'text': o.text},
+          ],
+        };
+      }
+      if (message.catalogItem != null) {
+        data['catalogItem'] = message.catalogItem;
+      }
+      await _messages(target).add(data);
+      count++;
+    }
+    return count;
+  }
+
+  Future<String> _copyMedia(MediaInfo media, String targetChatId) async {
+    final dir = await getTemporaryDirectory();
+    final name = media.path.split('/').last;
+    final file = File('${dir.path}/fwd_$name');
+    await _storage.ref(media.path).writeToFile(file);
+    final folder = media.path.contains('/voice/')
+        ? 'chats/$targetChatId/voice'
+        : 'chats/$targetChatId/media';
+    final uploaded = await _media.upload(
+      file,
+      folder: folder,
+      maxBytes: MediaLimits.chatMediaBytes,
+      fileName: media.fileName,
+    );
+    return uploaded.path;
+  }
+
+  // ── Message actions ──
+  Future<void> edit(String chatId, String messageId, String text) =>
+      _messages(chatId).doc(messageId).update({
+        'text': _clean(text.trim()),
+        'edited': true,
+        'editedAt': FieldValue.serverTimestamp(),
+      });
+
+  Future<void> deleteForEveryone(ChatMessage m) async {
+    await _messages(m.chatId).doc(m.id).update({
+      'deletedForEveryone': true,
+      'deletedAt': FieldValue.serverTimestamp(),
+      'text': null,
+      'media': null,
+      'poll': null,
+      'contact': null,
+      'catalogItem': null,
+      'replyTo': null,
+    });
+    if (m.media != null) await _media.delete(m.media!.path);
+  }
+
+  Future<void> deleteForMe(String chatId, String messageId, String uid) =>
+      _messages(chatId).doc(messageId).update({
+        'deletedFor': FieldValue.arrayUnion([uid]),
+      });
+
+  /// Set, change or (emoji == null) remove my reaction.
+  /// The most recently pinned message (the bar under the chat header).
+  Stream<ChatMessage?> watchPinned(String chatId) => _db
+      .collection('chats')
+      .doc(chatId)
+      .collection('messages')
+      .where('pinnedAt', isNull: false)
+      .orderBy('pinnedAt', descending: true)
+      .limit(1)
+      .snapshots()
+      .map((q) => q.docs.isEmpty ? null : ChatMessage.fromDoc(chatId, q.docs.first));
+
+  /// Pin or unpin a message for everyone in the chat.
+  Future<void> setMessagePinned(String chatId, String messageId, String uid, bool pinned) => _db
+      .collection('chats')
+      .doc(chatId)
+      .collection('messages')
+      .doc(messageId)
+      .update(pinned
+          ? {'pinnedAt': FieldValue.serverTimestamp(), 'pinnedBy': uid}
+          : {'pinnedAt': FieldValue.delete(), 'pinnedBy': FieldValue.delete()});
+
+  Future<void> react(
+    String chatId,
+    String messageId,
+    String uid,
+    String? emoji,
+  ) =>
+      _messages(chatId)
+          .doc(messageId)
+          .update({'reactions.$uid': emoji ?? FieldValue.delete()});
+
+  Future<void> vote(
+    String chatId,
+    String messageId,
+    String uid,
+    List<String> optionIds,
+  ) => _messages(chatId)
+      .doc(messageId)
+      .collection('votes')
+      .doc(uid)
+      .set({'optionIds': optionIds, 'votedAt': FieldValue.serverTimestamp()});
+
+  Stream<Map<String, List<String>>> watchVotes(
+    String chatId,
+    String messageId,
+  ) => _messages(chatId)
+      .doc(messageId)
+      .collection('votes')
+      .snapshots()
+      .map(
+        (q) => {
+          for (final d in q.docs)
+            d.id: List<String>.from(d.data()['optionIds'] ?? const []),
+        },
+      );
+
+  /// Receipts for messages I can see. `read` also marks delivered.
+  Future<void> markReceipts(
+    String chatId,
+    String uid,
+    Iterable<ChatMessage> messages, {
+    required bool read,
+  }) async {
+    final batch = _db.batch();
+    var n = 0;
+    for (final m in messages) {
+      if (m.senderId == uid || m.isSystem || m.pending) continue;
+      final needsDelivered = !m.deliveredTo.containsKey(uid);
+      final needsRead = read && !m.readBy.containsKey(uid);
+      if (!needsDelivered && !needsRead) continue;
+      batch.update(_messages(chatId).doc(m.id), {
+        if (needsDelivered) 'deliveredTo.$uid': FieldValue.serverTimestamp(),
+        if (needsRead) 'readBy.$uid': FieldValue.serverTimestamp(),
+      });
+      if (++n >= 450) break;
+    }
+    if (n > 0) await batch.commit();
+  }
+
+  /// "Delivered" (second tick) for messages from others in [chatId] sent
+  /// since [since], without opening the chat (DeliveryReceipts). Read
+  /// receipts still come only from the chat screen.
+  Future<void> markDeliveredSince(String chatId, String uid, DateTime since) async {
+    final q = await _messages(chatId)
+        .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(since))
+        .orderBy('createdAt')
+        .limit(100)
+        .get();
+    final messages = q.docs.map((d) => ChatMessage.fromDoc(chatId, d));
+    await markReceipts(chatId, uid, messages, read: false);
+  }
+
+  // ── Per-user chat state (inbox row) ──
+  Future<void> markChatRead(String uid, String chatId) =>
+      _inbox(uid, chatId).update({'unreadCount': 0});
+  Future<void> setPinned(String uid, String chatId, bool pinned) =>
+      _inbox(uid, chatId).update({'pinned': pinned});
+  Future<void> setArchived(String uid, String chatId, bool archived) =>
+      _inbox(uid, chatId).update({'archived': archived});
+  Future<void> setMuted(String uid, String chatId, Duration? duration) =>
+      _inbox(uid, chatId).update({
+        'mutedUntil': duration == null
+            ? null
+            : Timestamp.fromDate(DateTime.now().add(duration)),
+      });
+  Future<void> setLabels(String uid, String chatId, List<String> labelIds) =>
+      _inbox(uid, chatId).update({'labelIds': labelIds});
+
+  /// Clear history for me only; the others keep their copy.
+  Future<void> clearChat(String uid, String chatId) => _inbox(
+    uid,
+    chatId,
+  ).update({'clearedAt': FieldValue.serverTimestamp(), 'unreadCount': 0});
+
+  /// Delete a direct chat for me: hide it and clear my history.
+  Future<void> deleteChat(String uid, String chatId) =>
+      _inbox(uid, chatId).update({
+        'hidden': true,
+        'clearedAt': FieldValue.serverTimestamp(),
+        'unreadCount': 0,
+      });
+
+  // ── Server actions ──
+  Future<String> openDirectChat(String otherUid) =>
+      _api.createDirectChat(otherUid);
+  Future<void> leaveGroup(String chatId) => _api.leaveGroup(chatId);
+
+  Future<String> uploadGroupPhoto(String chatId, File file) async {
+    final compressed = await _media.compressImage(file, maxEdge: 800);
+    final r = await _media.upload(
+      compressed,
+      folder: 'groups/$chatId',
+      maxBytes: MediaLimits.avatarBytes,
+    );
+    return r.path;
+  }
+
+  Never fail(Object e) => throw AppException.from(e);
+}
+
+final chatRepositoryProvider = Provider<ChatRepository>(
+  (ref) => ChatRepository(
+    ref.watch(firestoreProvider),
+    ref.watch(storageProvider),
+    ref.watch(mediaServiceProvider),
+    ref.watch(functionsApiProvider),
+    ref.watch(brandProvider).features.contentFilter,
+    local: ref.watch(localDbProvider),
+    owner: ref.watch(currentUidProvider),
+  ),
+);

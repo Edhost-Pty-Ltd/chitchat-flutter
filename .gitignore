@@ -1,0 +1,50 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+*.iml
+.idea/
+.metadata.bak
+coverage/
+*.g.dart.tmp
+
+# Native
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+android/.gradle/
+android/local.properties
+android/key.properties
+**/*.jks
+**/*.keystore
+
+# Firebase / functions
+functions/node_modules/
+functions/lib/
+functions/.env.local
+functions/.secret.local
+functions/.env.*.local
+firebase-debug.log
+firestore-debug.log
+database-debug.log
+ui-debug.log
+pubsub-debug.log
+.firebase/hosting.*
+
+# Secrets that must never be committed
+**/*.p8
+**/service-account*.json
+.env
+.env.*
+!.env.example
+# Local leftovers: macOS metadata, Flutter tool crash logs and screenshots,
+# and flutter_flavorizr's temporary files.
+.DS_Store
+/flutter_*.log
+/flutter_*.png
+/.tmp/
+/assets.tmp.zip

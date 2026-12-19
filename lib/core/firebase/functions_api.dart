@@ -1,0 +1,283 @@
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../errors/app_exception.dart';
+import 'firebase_providers.dart';
+
+/// Typed wrappers for every callable in functions/src/index.ts.
+class FunctionsApi {
+  FunctionsApi(this._functions);
+  final FirebaseFunctions _functions;
+
+  Future<Map<String, dynamic>> _call(
+    String name, [
+    Map<String, dynamic>? data,
+  ]) async {
+    try {
+      final result = await _functions
+          .httpsCallable(
+            name,
+            options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
+          )
+          .call<Object?>(data ?? const {});
+      final value = result.data;
+      return value is Map
+          ? Map<String, dynamic>.from(value)
+          : <String, dynamic>{};
+    } catch (e) {
+      throw AppException.from(e);
+    }
+  }
+
+  // ── Auth ──
+  Future<({String challengeId, String phone, int resendAfterSeconds})>
+  requestOtp(
+    String phone, {
+    required String app,
+    String purpose = 'signIn',
+  }) async {
+    final r = await _call('requestOtp', {
+      'phone': phone,
+      'app': app,
+      'purpose': purpose,
+    });
+    return (
+      challengeId: r['challengeId'] as String,
+      phone: r['phone'] as String,
+      resendAfterSeconds: (r['resendAfterSeconds'] as num?)?.toInt() ?? 30,
+    );
+  }
+
+  Future<
+    ({
+      String customToken,
+      String uid,
+      bool hasProfile,
+      String phone,
+      bool faceRequired,
+    })
+  >
+  verifyOtp(String challengeId, String code) async {
+    final r = await _call('verifyOtp', {
+      'challengeId': challengeId,
+      'code': code,
+    });
+    return (
+      customToken: r['customToken'] as String,
+      uid: r['uid'] as String,
+      hasProfile: r['hasProfile'] == true,
+      phone: (r['phone'] as String?) ?? '',
+      faceRequired: r['faceRequired'] != false,
+    );
+  }
+
+  /// Hands the Django face receipt to the backend, which unlocks this sign-in.
+  /// Refresh the ID token afterwards to pick up the new claim.
+  Future<void> confirmFaceVerification(String receipt) =>
+      _call('confirmFaceVerification', {'receipt': receipt});
+
+  // ── Linked (companion) devices — functions/src/devices/devices.service.ts ──
+  Future<void> createDeviceLink(Map<String, dynamic> request) =>
+      _call('createDeviceLink', request);
+
+  Future<({bool consumed, bool expired, String? ownerUid, String? customToken})>
+  getDeviceLink(String requestId) async {
+    final r = await _call('getDeviceLink', {'requestId': requestId});
+    return (
+      consumed: r['consumed'] == true,
+      expired: r['expired'] == true,
+      ownerUid: r['ownerUid'] as String?,
+      customToken: r['customToken'] as String?,
+    );
+  }
+
+  Future<String?> findDeviceLinkByCode(String code) async =>
+      (await _call('findDeviceLinkByCode', {'code': code}))['requestId']
+          as String?;
+  Future<void> claimDeviceLink(String requestId, {String? ownerName, String? app}) => _call(
+    'claimDeviceLink',
+    {'requestId': requestId, 'ownerName': ?ownerName, 'app': ?app},
+  );
+  Future<void> registerDevice(Map<String, dynamic> device) =>
+      _call('registerDevice', device);
+  Future<void> touchDevice(String deviceId) =>
+      _call('touchDevice', {'deviceId': deviceId});
+  Future<void> removeDevice(String deviceId) =>
+      _call('removeDevice', {'deviceId': deviceId});
+  Future<int> removeOtherDevices(String keepDeviceId) async =>
+      ((await _call('removeOtherDevices', {'keep': keepDeviceId}))['removed']
+              as num?)
+          ?.toInt() ??
+      0;
+
+  /// Returns the new number and a custom token: the server revokes every
+  /// session, and this device signs straight back in with the token.
+  Future<({String phone, String? customToken})> confirmNumberChange(
+    String challengeId,
+    String code,
+  ) async {
+    final r = await _call('confirmNumberChange', {
+      'challengeId': challengeId,
+      'code': code,
+    });
+    return (
+      phone: r['phone'] as String,
+      customToken: r['customToken'] as String?,
+    );
+  }
+
+  // ── Account ──
+  Future<void> completeRegistration(Map<String, dynamic> profile) =>
+      _call('completeRegistration', profile);
+  Future<List<Map<String, dynamic>>> matchContacts(List<String> phones) async {
+    final r = await _call('matchContacts', {'phones': phones});
+    return ((r['matches'] as List?) ?? const [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<void> recordProfileView(String viewedUid) =>
+      _call('logProfileView', {'viewedUid': viewedUid});
+  Future<void> deleteAccount() => _call('deleteAccount');
+
+  // ── Chats ──
+  Future<String> createDirectChat(String otherUid) async =>
+      (await _call('createDirectChat', {'otherUid': otherUid}))['chatId']
+          as String;
+
+  Future<({String chatId, List<String> refused})> createGroup({
+    required String name,
+    required List<String> members,
+    String? photoPath,
+    String? description,
+  }) async {
+    final r = await _call('createGroup', {
+      'name': name,
+      'members': members,
+      'photoPath': ?photoPath,
+      'description': ?description,
+    });
+    return (
+      chatId: r['chatId'] as String,
+      refused: List<String>.from((r['refused'] as List?) ?? const []),
+    );
+  }
+
+  Future<List<String>> updateGroup(
+    String chatId,
+    Map<String, dynamic> patch,
+  ) async {
+    final r = await _call('updateGroup', {'chatId': chatId, ...patch});
+    return List<String>.from((r['refused'] as List?) ?? const []);
+  }
+
+  Future<void> setMemberRole(String chatId, String userId, String role) =>
+      _call('setMemberRole', {
+        'chatId': chatId,
+        'userId': userId,
+        'role': role,
+      });
+  Future<void> leaveGroup(String chatId) =>
+      _call('leaveGroup', {'chatId': chatId});
+  Future<String> getInviteCode(String chatId) async =>
+      (await _call('getInviteCode', {'chatId': chatId}))['inviteCode']
+          as String;
+  Future<String> resetInviteCode(String chatId) async =>
+      (await _call('resetInviteCode', {'chatId': chatId}))['inviteCode']
+          as String;
+  Future<Map<String, dynamic>> previewInvite(String code) =>
+      _call('previewInvite', {'code': code});
+  Future<({String chatId, bool alreadyMember})> joinByInvite(
+    String code,
+  ) async {
+    final r = await _call('joinByInvite', {'code': code});
+    return (
+      chatId: r['chatId'] as String,
+      alreadyMember: r['alreadyMember'] == true,
+    );
+  }
+
+  // ── Business ──
+  Future<({int sent, int skipped})> sendBroadcast(
+    String listId, {
+    required String type,
+    String? text,
+    Map<String, dynamic>? media,
+  }) async {
+    final r = await _call('sendBroadcast', {
+      'listId': listId,
+      'type': type,
+      'text': ?text,
+      'media': ?media,
+    });
+    return (
+      sent: (r['sent'] as num).toInt(),
+      skipped: ((r['skipped'] as List?) ?? const []).length,
+    );
+  }
+
+  // ── Business team (agents) ──
+  Future<Map<String, dynamic>> getTeamDashboard() async =>
+      Map<String, dynamic>.from((await _call('getTeamDashboard'))['dashboard'] as Map);
+
+  /// Returns {agent, enrollmentGrant, enrollmentGrantExpiresAt, ...}.
+  Future<Map<String, dynamic>> addBusinessAgent({
+    required String businessId,
+    required String firstName,
+    required String surname,
+    required String phoneNumber,
+  }) =>
+      _call('addBusinessAgent', {
+        'businessId': businessId,
+        'firstName': firstName,
+        'surname': surname,
+        'phoneNumber': phoneNumber,
+        'consentConfirmed': true,
+      });
+
+  Future<Map<String, dynamic>> requestAgentFaceGrant(String businessId, String agentId) =>
+      _call('requestAgentFaceGrant', {'businessId': businessId, 'agentId': agentId});
+
+  Future<Map<String, dynamic>> completeAgentFaceEnrollment(String businessId, String agentId, String receipt) =>
+      _call('completeAgentFaceEnrollment', {'businessId': businessId, 'agentId': agentId, 'receipt': receipt});
+
+  Future<void> setMyAgentStatus(String businessId, String? status) =>
+      _call('setMyAgentStatus', {'businessId': businessId, 'status': status});
+
+  // ── Calls & meetings ──
+  Future<({String status, String room})> startCall({
+    required String callId,
+    required String calleeUid,
+    required String type,
+  }) async {
+    final r = await _call('startCall', {
+      'callId': callId,
+      'calleeUid': calleeUid,
+      'type': type,
+    });
+    return (status: r['status'] as String, room: r['room'] as String);
+  }
+
+  Future<void> answerCall(String callId) =>
+      _call('answerCall', {'callId': callId});
+  Future<void> rejectCall(String callId) =>
+      _call('rejectCall', {'callId': callId});
+
+  /// Ring [calleeUid] into an existing live call (group call "add person").
+  Future<void> addCallParticipant(String callId, String calleeUid) =>
+      _call('addCallParticipant', {'callId': callId, 'calleeUid': calleeUid});
+  Future<void> endCall(String callId) => _call('endCall', {'callId': callId});
+  Future<({String token, String url})> liveKitToken(String room) async {
+    final r = await _call('liveKitToken', {'room': room});
+    return (token: r['token'] as String, url: r['url'] as String);
+  }
+
+  Future<String> createMeeting(Map<String, dynamic> meeting) async =>
+      (await _call('createMeeting', meeting))['meetingId'] as String;
+  Future<void> endMeeting(String meetingId) =>
+      _call('endMeeting', {'meetingId': meetingId});
+}
+
+final functionsApiProvider = Provider<FunctionsApi>(
+  (ref) => FunctionsApi(ref.watch(functionsProvider)),
+);
