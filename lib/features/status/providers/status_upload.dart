@@ -118,10 +118,12 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
   String get _name => ref.read(meProvider).bestName;
   StatusRepository get _repo => ref.read(statusRepositoryProvider);
 
+  /// [resharedFrom]: the status this reshares (its owner is told).
   void postText({
     required String text,
     required int backgroundColor,
     required int textColor,
+    String? resharedFrom,
   }) => _start(StatusType.text, (_) async {
     final a = await _audience();
     final id = await _repo.postText(
@@ -132,6 +134,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       textColor: textColor,
       viewers: a.viewers,
       privacy: a.privacy,
+      resharedFrom: resharedFrom,
     );
     return (id: id, seen: a.viewers.isNotEmpty);
   });
@@ -174,6 +177,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
     required File file,
     required int durationMs,
     required int backgroundColor,
+    String? resharedFrom,
   }) => _start(StatusType.voice, (onProgress) async {
     final a = await _audience();
     final id = await _repo.postVoice(
@@ -185,13 +189,15 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       viewers: a.viewers,
       privacy: a.privacy,
       onProgress: onProgress,
+      resharedFrom: resharedFrom,
     );
     return (id: id, seen: a.viewers.isNotEmpty);
   });
 
   /// Everything from one Send: a single upload entry and one toast, posted
   /// in order. Each item becomes its own status.
-  void postMediaBatch(List<StatusBatchItem> items, {bool closeFriends = false}) {
+  /// [resharedFrom]: the first item reshares that status.
+  void postMediaBatch(List<StatusBatchItem> items, {bool closeFriends = false, String? resharedFrom}) {
     if (items.isEmpty) return;
     final type = items.first.isVideo ? StatusType.video : StatusType.image;
     _start(type, count: items.length, (onProgress) async {
@@ -217,6 +223,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
           viewers: a.viewers,
           privacy: a.privacy,
           onProgress: (p) => onProgress((i + p) / n),
+          resharedFrom: i == 0 ? resharedFrom : null,
         );
         firstId ??= id;
         onProgress((i + 1) / n);

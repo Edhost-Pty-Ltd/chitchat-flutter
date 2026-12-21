@@ -1011,6 +1011,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.1.5+1"
+  flutter_inapp_notifications:
+    dependency: "direct main"
+    description:
+      name: flutter_inapp_notifications
+      sha256: "616a6007831993bf204541ac551869f394e0c950f6d4f1bd89421e8500366b53"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.0"
   flutter_linkify:
     dependency: "direct main"
     description:
@@ -1634,6 +1642,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.19.6"
+  nice_overlay:
+    dependency: "direct main"
+    description:
+      name: nice_overlay
+      sha256: "5fad80c528a27c5369d664615c627c4050d8e5ca6290d3cecda0bd599939699e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.1"
   nm:
     dependency: transitive
     description:
@@ -1642,6 +1658,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.6.0"
+  no_screenshot:
+    dependency: "direct main"
+    description:
+      name: no_screenshot
+      sha256: "8b94f45c8fc91366c2175681b0d28f3e115107dd122e5549193753a97d09eb00"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.1"
   objective_c:
     dependency: transitive
     description:
@@ -2106,6 +2130,38 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.4.0"
+  share_handler:
+    dependency: "direct main"
+    description:
+      name: share_handler
+      sha256: "0a6d007f0e44fbee27164adcd159ecbc88238864313f4e5c58161cae2180328d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.25"
+  share_handler_android:
+    dependency: transitive
+    description:
+      name: share_handler_android
+      sha256: caf555b933dc72783aa37fef75688c7b86bd6f7bc17d80fbf585bc42f123cc8d
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.11"
+  share_handler_ios:
+    dependency: transitive
+    description:
+      name: share_handler_ios
+      sha256: cdc21f88f336a944157a8e9ceb191525cee3b082d6eb6c2082488e4f09dc3ece
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.15"
+  share_handler_platform_interface:
+    dependency: transitive
+    description:
+      name: share_handler_platform_interface
+      sha256: "7a4df95a87b326b2f07458d937f2281874567c364b7b7ebe4e7d50efaae5f106"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.6"
   share_plus:
     dependency: "direct main"
     description:

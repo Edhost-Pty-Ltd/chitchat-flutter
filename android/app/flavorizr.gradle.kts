@@ -9,15 +9,15 @@ android.apply {
         create("messenger") {
             dimension = "app"
             applicationId = "com.edhost.chitchat"
-            versionCode = 26
-            versionName = "2.2.4"
+            versionCode = 230
+            versionName = "2.2.9"
             resValue(type = "string", name = "app_name", value = "ChitChat")
         }
         create("business") {
             dimension = "app"
             applicationId = "com.edhost.chitchatbusiness"
-            versionCode =22
-            versionName = "1.4.8"
+            versionCode =29
+            versionName = "1.4.9"
             resValue(type = "string", name = "app_name", value = "ChitChat Business")
         }
     }

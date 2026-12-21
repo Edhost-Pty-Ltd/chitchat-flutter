@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -21,6 +23,8 @@ import '../../../core/routing/routes.dart';
 import '../../../core/storage/local_prefs.dart';
 import '../../calls/providers/call_controller.dart';
 import '../../calls/services/caller_label.dart';
+import '../widgets/in_app_banner.dart';
+import 'in_app_notice.dart';
 import 'message_notifications.dart';
 import '../../../core/platform/platform_info.dart';
 import '../../calls/services/native_call_ui.dart';
@@ -68,10 +72,52 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
       onDidReceiveBackgroundNotificationResponse: notificationBackgroundResponse,
     );
     await showMessageNotification(local, data);
+    // The second tick: this phone has the message. Written by this device
+    // (the rules accept it only from the recipient), never assumed from the
+    // push being accepted by FCM.
+    await acknowledgeDelivery(data);
     return;
   }
   await Firebase.initializeApp();
   await handleCallPush(data);
+}
+
+/// Tell the server this phone received the incoming call (functions ackCall).
+/// Works from the background isolate too (no providers there).
+Future<void> acknowledgeCall(String callId) async {
+  try {
+    if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+    if (FirebaseAuth.instance.currentUser == null) return;
+    await FirebaseFunctions.instanceFor(region: 'africa-south1')
+        .httpsCallable('ackCall')
+        .call<void>({'callId': callId})
+        .timeout(const Duration(seconds: 10));
+  } catch (_) {
+    // The open app acknowledges it again from the calls listener.
+  }
+}
+
+/// "Delivered" for a message push that reached this phone while the app was
+/// in the background or closed (Android; iPhones report it when the app
+/// next runs, see DeliveryReceipts).
+Future<void> acknowledgeDelivery(Map<String, dynamic> data) async {
+  final chatId = data['chatId'] as String?;
+  final messageId = data['messageId'] as String?;
+  if (chatId == null || messageId == null) return;
+  try {
+    if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid == data['senderId']) return;
+    await FirebaseFirestore.instanceFor(app: Firebase.app(), databaseId: kFirestoreDatabaseId)
+        .collection('chats')
+        .doc(chatId)
+        .collection('messages')
+        .doc(messageId)
+        .update({'deliveredTo.$uid': FieldValue.serverTimestamp()})
+        .timeout(const Duration(seconds: 8));
+  } catch (_) {
+    // Already marked, offline, or signed out: the app marks it when it runs.
+  }
 }
 
 /// Call push payload (functions/src/calls/calls.service.ts startCall).
@@ -84,6 +130,8 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
   }
   if (type != 'call') return;
   final callId = data['callId'] as String;
+  // This phone has the call: the caller's screen turns to "Ringing...".
+  unawaited(acknowledgeCall(callId));
   // The function payload includes callerPhotoPath (a Firebase Storage path)
   // when the caller has a photo set. The MediaService resolves it to a URL
   // that the Android call screen can display.
@@ -132,12 +180,13 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
       ios: const IOSParams(
         handleType: 'generic',
         supportsVideo: true,
-        maximumCallGroups: 1,
+        // Call waiting: "Hold & Accept" while on another call.
+        maximumCallGroups: 2,
         maximumCallsPerCallGroup: 1,
         // No Ringtone.caf is bundled; use the phone's default ringtone.
         ringtonePath: 'system_ringtone_default',
         supportsDTMF: false,
-        supportsHolding: false,
+        supportsHolding: true,
         supportsGrouping: false,
         supportsUngrouping: false,
       ),
@@ -168,6 +217,13 @@ class PushService {
     // (iOS shows the call as connected, the caller keeps ringing).
     ref.read(callControllerProvider.notifier).attachCallKitEvents();
     FirebaseMessaging.onMessage.listen(_onForeground);
+    if (PlatformInfo.isIOS) {
+      _foregroundPush.setMethodCallHandler((call) async {
+        if (call.method == 'message' && call.arguments is Map) {
+          _showInApp(Map<String, dynamic>.from(call.arguments as Map));
+        }
+      });
+    }
     FirebaseMessaging.onMessageOpenedApp.listen((m) => _openData(m.data));
     // A push tap that launched the app. Not awaited: on iOS this waits for the
     // plugin to gather the launch notification and must not hold up start-up.
@@ -338,48 +394,26 @@ class PushService {
       await handleCallPush(data);
       return;
     }
-    if (data['chatId'] != null && data['chatId'] == activeChatId) return;
-    // iOS shows these itself while the app is open (AppDelegate willPresent),
-    // with the sender's photo; drawing one here too would show it twice.
-    if (PlatformInfo.isIOS) return;
-    if (data['type'] == 'message') {
-      await showMessageNotification(
-        _local,
-        data,
-        color: ref.read(brandProvider).primary.toARGB32(),
-      );
-      return;
-    }
-    final n = m.notification;
-    if (n == null) return;
-    await _local.show(
-      id: (data['chatId'] ?? m.messageId ?? '').hashCode,
-      title: n.title,
-      body: n.body,
-      notificationDetails: NotificationDetails(
-        android: AndroidNotificationDetails(
-          data['type'] == 'status_reaction' ? 'status' : 'messages',
-          data['type'] == 'status_reaction' ? 'Status updates' : 'Messages',
-          importance: Importance.high,
-          priority: Priority.high,
-          color: ref.read(brandProvider).primary,
-          groupKey: data['chatId'] as String?,
-        ),
-        iOS: const DarwinNotificationDetails(
-          presentAlert: true,
-          presentSound: true,
-          presentBadge: true,
-        ),
-      ),
-      payload: _encode(data),
-    );
+    _showInApp(data, title: m.notification?.title, body: m.notification?.body);
   }
 
-  static String _encode(Map<String, dynamic> data) => [
-    data['type'] ?? '',
-    data['chatId'] ?? '',
-    data['statusId'] ?? '',
-  ].join('|');
+  /// A push while the app is open: no system notification. Messages and
+  /// reactions are already on screen as the in-app banner, shown from the
+  /// live chat list the moment they arrive (InAppBannerWatcher); the push
+  /// comes later and is dropped. Other pushes get the banner here. iOS
+  /// pushes come from AppDelegate (chitchat/foreground_push), which keeps
+  /// them out of the system banner; Android's from onMessage.
+  void _showInApp(Map<String, dynamic> data, {String? title, String? body}) {
+    final type = data['type'];
+    if (type == 'message' || type == 'reaction') return;
+    final notice = InAppNotice.fromData(data, title: title, body: body);
+    if (notice != null) {
+      unawaited(InAppBanner.show(notice, ref.read(goRouterProvider)));
+    }
+  }
+
+  static const _foregroundPush = MethodChannel('chitchat/foreground_push');
+
 
   Future<void> _onNotificationResponse(NotificationResponse r) async {
     if (r.actionId == kReplyAction) {
@@ -419,7 +453,14 @@ class PushService {
           router.push(Routes.chat(chatId));
         }
       case 'status_reaction':
+      case 'status_reshare':
         router.go(Routes.myStatuses);
+      // "Get notifications": their new status.
+      case 'status_posted':
+        final owner = data['ownerId'] as String?;
+        if (owner != null && owner.isNotEmpty) {
+          router.push(Routes.statusViewer(owner, startStatusId: data['statusId'] as String?));
+        }
       default:
         break;
     }

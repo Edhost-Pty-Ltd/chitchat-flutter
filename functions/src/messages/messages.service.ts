@@ -10,6 +10,7 @@ import { APNS_KEY_P8, REGION, FIRESTORE_DATABASE_ID } from '../config/environmen
 import { devicesFor, senderBasics, senderFields, sendFcm, sendIosAlert, type DeviceRow } from '../notifications/notifications.service';
 import { maybeAutoRespond } from '../business/business.service';
 import { log } from '../utils/logger';
+import { registerTaskList, type TaskListPayload } from '../tasks/tasks.service';
 
 export interface MessageDoc {
   senderId: string;
@@ -22,6 +23,12 @@ export interface MessageDoc {
   deliveredTo?: Record<string, unknown>;
   readBy?: Record<string, unknown>;
   reactions?: Record<string, string>;
+  /** Voice note the recipient can play once. */
+  viewOnce?: boolean;
+  /** A reply to someone's status (the status it answers). */
+  statusReply?: Record<string, unknown> | null;
+  /** A task list (type 'tasks'). */
+  tasks?: TaskListPayload | null;
 }
 
 /** Same labels as the RN server's previewBody(). */
@@ -31,7 +38,7 @@ export function previewBody(m: MessageDoc): string {
   switch (m.type) {
     case 'image': return '📷 Photo';
     case 'video': return '🎥 Video';
-    case 'voice': return '🎤 Voice message';
+    case 'voice': return m.viewOnce ? '🎤 View once voice message' : '🎤 Voice message';
     case 'file': return `📎 ${m.media?.fileName ?? 'File'}`;
     case 'location': return '📍 Location';
     case 'catalog': return '🛍️ Product';
@@ -39,6 +46,10 @@ export function previewBody(m: MessageDoc): string {
     case 'order': return '🛒 Order';
     case 'contact': return '👤 Contact';
     case 'meeting': return '📅 Meeting invitation';
+    case 'tasks': {
+      const n = m.tasks?.items?.length ?? 0;
+      return `📝 ${m.tasks?.title || 'Task list'}${n ? ` · ${n} task${n === 1 ? '' : 's'}` : ''}`;
+    }
     case 'call': return '📞 Call';
     default: return 'New message';
   }
@@ -59,10 +70,12 @@ async function viewingChat(uid: string, chatId: string): Promise<boolean | null>
   try {
     // Never rejects: a read that fails after the timeout won it must not
     // become an unhandled rejection.
-    const read = rtdb().ref(`presence/${uid}`).get().then(
-      (snap) => {
-        const v = snap.val() as { online?: boolean; activeChat?: string } | null;
-        return !!v?.online && v.activeChat === chatId;
+    // activeChat/{uid} (current app); old versions kept it in presence/{uid}.
+    const read = Promise.all([rtdb().ref(`presence/${uid}`).get(), rtdb().ref(`activeChat/${uid}`).get()]).then(
+      ([p, a]) => {
+        const v = p.val() as { online?: boolean; activeChat?: string } | null;
+        const active = (a.val() as string | null) ?? v?.activeChat;
+        return !!v?.online && active === chatId;
       },
       () => false,
     );
@@ -209,10 +222,11 @@ export const onMessageCreated = onDocumentCreated(
     region: REGION,
     retry: false,
     secrets: [APNS_KEY_P8],
-    // Keep one instance warm. In the logs, a message that had to start a new
-    // instance took about 3 s against 0.3 s on a warm one. The idle instance
-    // is billed (Cloud Run pricing); 0 lets it scale to zero again.
-    minInstances: 1,
+    // 0 = scales to zero (no idle cost), as deployed. 1 keeps one instance
+    // warm: in the logs a message that had to start a new instance took about
+    // 3 s against 0.3 s on a warm one, but the idle instance is billed
+    // (Cloud Run pricing). Raising it needs `firebase deploy --force`.
+    minInstances: 0,
   },
   async (event) => {
     const startedAt = Date.now();
@@ -245,6 +259,8 @@ export const onMessageCreated = onDocumentCreated(
       type: message.type,
       senderId: message.senderId,
       at,
+      // The chat list shows the status icon before a reply to a status.
+      ...(message.statusReply ? { statusReply: true } : {}),
     };
 
     // Chat list previews and unread counts.
@@ -276,6 +292,11 @@ export const onMessageCreated = onDocumentCreated(
       await db.doc(`users/${message.senderId}/stats/counters`).set({ messagesSent: FieldValue.increment(1) }, { merge: true });
     };
 
+    // A new task list: its reminders and progress notes (tasks.service).
+    if (message.type === 'tasks' && !message.subtype && message.tasks) {
+      await registerTaskList(chatId, messageId, message.senderId, message.tasks, at, members)
+        .catch((err) => log.warn('task list register failed', { chatId, err: String(err) }));
+    }
     if (isSystem || !sender) {
       await writePreviews();
       return;
@@ -353,6 +374,38 @@ async function syncReactionPreview(
 }
 
 /** Receipts, deletes and reactions. */
+const STATUS_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
+
+/**
+ * users/{sender}/inbox/{chatId}.lastStatus = { id, status, at }: delivered
+ * once every other member's device acknowledged the message (deliveredTo),
+ * read once every one of them read it (readBy; the rules let only people
+ * who share read receipts write it in one-to-one chats). The app shows it
+ * only while that message is the last one, so it never depends on which of
+ * this and onMessageCreated runs first. In a transaction, and only upwards
+ * (a late "delivered" never replaces "read"; an older message never
+ * replaces a newer one).
+ */
+async function projectReceipts(chatId: string, messageId: string, m: MessageDoc): Promise<void> {
+  const chat = await db.collection('chats').doc(chatId).get();
+  const others = ((chat.get('members') as string[] | undefined) ?? []).filter((u) => u !== m.senderId);
+  if (others.length === 0) return;
+  const read = others.every((u) => (m.readBy ?? {})[u]);
+  const delivered = others.every((u) => (m.deliveredTo ?? {})[u] || (m.readBy ?? {})[u]);
+  const status = read ? 'read' : delivered ? 'delivered' : null;
+  if (!status) return;
+  const at = m.createdAt?.toMillis() ?? 0;
+  const row = db.doc(`users/${m.senderId}/inbox/${chatId}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(row);
+    if (!snap.exists) return;
+    const cur = (snap.get('lastStatus') ?? {}) as { id?: string; status?: string; at?: number };
+    if (cur.id === messageId && (STATUS_RANK[cur.status ?? ''] ?? 0) >= STATUS_RANK[status]) return;
+    if (cur.id !== messageId && (cur.at ?? 0) > at) return; // a newer message already has receipts
+    tx.update(row, { lastStatus: { id: messageId, status, at } });
+  });
+}
+
 export const onMessageUpdated = onDocumentUpdated(
   { database: FIRESTORE_DATABASE_ID, document: 'chats/{chatId}/messages/{messageId}', region: REGION, retry: false, secrets: [APNS_KEY_P8] },
   async (event) => {
@@ -372,6 +425,12 @@ export const onMessageUpdated = onDocumentUpdated(
         },
         { merge: true },
       );
+    }
+
+    // Chats_Screen ticks: the state of this message on the sender's row.
+    if ((newDelivered || newRead) && after.senderId !== 'system') {
+      await projectReceipts(chatId, messageId, after).catch((err) =>
+        log.warn('receipt projection failed', { chatId, err: String(err) }));
     }
 
     // Deleted for everyone: refresh the preview if it was the last message.

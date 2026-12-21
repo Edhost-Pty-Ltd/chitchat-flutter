@@ -9,10 +9,12 @@
   <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
-  <!-- Foreground services: microphone (voice/video calls), camera (video calls) -->
+  <!-- Foreground services: microphone (voice/video calls), camera (video calls),
+       mediaProjection (screen sharing), phoneCall (native call UI / CallKit) -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL"/>
   <!-- Contacts: find which contacts are on ChitChat -->
   <uses-permission android:name="android.permission.READ_CONTACTS"/>
   <!-- Notifications, incoming-call screen, reminders after reboot -->
@@ -63,7 +65,56 @@
         <data android:scheme="chitchat"/>
       </intent-filter>
     </activity>
-    <!-- flutter_local_notifications: scheduled reminders, restored after reboot -->
+    <!-- Share target: other apps can share text, images, videos and files
+         directly into ChitChat (the same way WhatsApp appears in the share sheet). -->
+    <activity
+        android:name=".ShareTargetActivity"
+        android:exported="true"
+        android:label="@string/app_name"
+        android:theme="@style/LaunchTheme">
+      <!-- Plain text and URLs -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/*"/>
+      </intent-filter>
+      <!-- Single image -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="image/*"/>
+      </intent-filter>
+      <!-- Multiple images -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="image/*"/>
+      </intent-filter>
+      <!-- Single video -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="video/*"/>
+      </intent-filter>
+      <!-- Multiple videos -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="video/*"/>
+      </intent-filter>
+      <!-- Any other file (audio, documents, etc.) -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="*/*"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="*/*"/>
+      </intent-filter>
+    </activity>
+
     <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
     <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
       <intent-filter>

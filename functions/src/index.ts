@@ -47,14 +47,21 @@ export {
   rejectCall,
   endCall,
   addCallParticipant,
+  holdCall,
+  ackCall,
+  mergeCalls,
+  joinCall,
   liveKitToken,
   expireRingingCalls,
   createMeeting,
   endMeeting,
 } from './calls/calls.service';
-export { onStatusReaction } from './triggers/firestore.triggers';
+export { onStatusReaction, onStatusReshared, onReportCreated } from './triggers/firestore.triggers';
 export {
   cleanupExpiredMessages as purgeExpiredMessages,
   cleanupExpiredStatuses as archiveExpiredStatuses,
   cleanupStaleRecords,
 } from './scheduled/message_cleanup';
+export { openCalendarChat, onCalendarChatMessage, calendarReminders } from './calendar/calendar_bot';
+export { toggleTask } from './tasks/tasks.service';
+export { refreshPresenceAccess, onPrivacySettingsWritten, onPeerAdded, onBlockChanged } from './presence/presence.service';

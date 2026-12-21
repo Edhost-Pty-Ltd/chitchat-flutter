@@ -67,7 +67,8 @@ final sessionProvider = Provider<SessionState>((ref) {
     if (claims.hasError) return SessionError(claims.error!);
     return const SessionLoading();
   }
-  if (!c.isCompanion && !c.faceVerified) {
+  // A reported account (faceRecheckProvider) goes back to the face check.
+  if (!c.isCompanion && (!c.faceVerified || ref.watch(faceRecheckProvider))) {
     return NeedsFace(uid: firebaseUser.uid, phone: firebaseUser.phoneNumber);
   }
 

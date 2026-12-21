@@ -199,7 +199,8 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
     if (_extending) return;
     final last = state.queue.isEmpty ? null : state.queue.last;
     final after = last?.createdAt;
-    if (last == null || after == null) return;
+    // A view-once note plays on its own (it is opened by being played).
+    if (last == null || after == null || last.viewOnce) return;
     _extending = true;
     try {
       final uid = ref.read(currentUidProvider);
@@ -207,7 +208,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
       final next = <ChatMessage>[];
       for (final m in later) {
         if (m.deletedForEveryone || m.isSystem || (uid != null && m.deletedFor.contains(uid))) continue;
-        if (m.type != MessageType.voice || m.media == null) break;
+        if (m.type != MessageType.voice || m.media == null || m.viewOnce) break;
         next.add(m);
       }
       if (next.isEmpty || generation != _generation) return;

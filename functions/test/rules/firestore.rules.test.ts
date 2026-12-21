@@ -78,6 +78,41 @@ describe('messages', () => {
     await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'reactions.alice': '👍' }));
     await assertSucceeds(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'reactions.bob': deleteField() }));
   });
+  it('a receipt is added once, by its owner, with the server time', async () => {
+    const bob = as('bob').firestore();
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'deliveredTo.bob': Timestamp.fromMillis(0) }));
+    await assertSucceeds(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'deliveredTo.bob': serverTimestamp() }));
+    // Not again, and not taken back.
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'deliveredTo.bob': serverTimestamp() }));
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'deliveredTo.bob': deleteField() }));
+    // The sender cannot mark their own message delivered or read.
+    await assertFails(updateDoc(doc(as('alice').firestore(), 'chats/c1/messages/m1'), { 'readBy.alice': serverTimestamp() }));
+  });
+  it('read receipts off: no readBy in one-to-one chats, delivery still works', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users/bob/private/settings'), { privacy: { readReceipts: false } });
+      await setDoc(doc(ctx.firestore(), 'chats/g1/messages/gm'), { senderId: 'alice', type: 'text', text: 'hi', createdAt: Timestamp.now(), deliveredTo: {}, readBy: {}, reactions: {} });
+    });
+    const bob = as('bob').firestore();
+    await assertFails(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'readBy.bob': serverTimestamp(), 'deliveredTo.bob': serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(bob, 'chats/c1/messages/m1'), { 'deliveredTo.bob': serverTimestamp() }));
+    // Groups always have read receipts (WhatsApp).
+    await assertSucceeds(updateDoc(doc(bob, 'chats/g1/messages/gm'), { 'readBy.bob': serverTimestamp() }));
+  });
+  it('voice messages: the recipient reports played once', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'chats/c1/messages/v1'), { senderId: 'alice', type: 'voice', media: { path: 'chats/c1/voice/a.m4a' }, createdAt: Timestamp.now(), deliveredTo: {}, readBy: {}, reactions: {} });
+    });
+    await assertFails(updateDoc(doc(as('alice').firestore(), 'chats/c1/messages/v1'), { 'playedBy.alice': serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(as('bob').firestore(), 'chats/c1/messages/v1'), { 'playedBy.bob': serverTimestamp() }));
+    await assertFails(updateDoc(doc(as('bob').firestore(), 'chats/c1/messages/m1'), { 'playedBy.bob': serverTimestamp() }));
+  });
+  it('privateReadAt on my inbox row is the server time', async () => {
+    const alice = as('alice').firestore();
+    await assertFails(updateDoc(doc(alice, 'users/alice/inbox/c1'), { privateReadAt: Timestamp.fromMillis(0) }));
+    await assertSucceeds(updateDoc(doc(alice, 'users/alice/inbox/c1'), { privateReadAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(alice, 'users/alice/inbox/c1'), { lastStatus: { id: 'm1', status: 'read' } }));
+  });
   it('only the sender edits or deletes for everyone', async () => {
     const bob = as('bob').firestore();
     const alice = as('alice').firestore();

@@ -67,9 +67,25 @@ class MessageWindow extends Notifier<int> {
   MessageWindow(this.chatId);
   final String chatId;
   static const page = 50;
+
+  /// Firestore refuses a query limit above 10000.
+  static const max = 10000;
+
+  /// Messages the last snapshot returned (before filtering).
+  int _loaded = 0;
+
   @override
   int build() => page;
-  void loadMore() => state = state + page;
+
+  void loaded(int count) => _loaded = count;
+
+  /// One more page, only once the current one has arrived and was full:
+  /// fewer than the limit means there is nothing older. Before, every scroll
+  /// event at the top added a page, and the limit passed 10000.
+  void loadMore() {
+    if (_loaded < state || state >= max) return;
+    state = (state + page).clamp(page, max);
+  }
 }
 
 final messageWindowProvider = NotifierProvider.autoDispose.family<MessageWindow, int, String>(MessageWindow.new);
@@ -84,19 +100,27 @@ final messagesProvider = StreamProvider.autoDispose.family<List<ChatMessage>, St
   final limit = ref.watch(messageWindowProvider(chatId));
   final clearedAt = ref.watch(inboxEntryProvider(chatId).select((e) => e.value?.clearedAt));
   final blocked = ref.watch(blockedIdsProvider);
-  return ref.watch(chatRepositoryProvider).watchMessages(chatId, limit: limit).map(
-        (list) => list
+  final window = ref.read(messageWindowProvider(chatId).notifier);
+  return ref.watch(chatRepositoryProvider).watchMessages(chatId, limit: limit).map((list) {
+    window.loaded(list.length);
+    return list
             .where((m) => !m.deletedFor.contains(uid))
             .where((m) => clearedAt == null || m.createdAt == null || m.createdAt!.isAfter(clearedAt))
             .where((m) => m.senderId == uid || !blocked.contains(m.senderId))
-            .toList(),
-      );
+            .toList();
+  });
 });
 
 final typingProvider = StreamProvider.autoDispose.family<Set<String>, String>((ref, chatId) {
   final uid = ref.watch(currentUidProvider);
   if (uid == null) return const Stream.empty();
   return ref.watch(presenceServiceProvider).watchTyping(chatId, uid);
+});
+/// Who is recording a voice message in a chat ("recording audio...").
+final recordingProvider = StreamProvider.autoDispose.family<Set<String>, String>((ref, chatId) {
+  final uid = ref.watch(currentUidProvider);
+  if (uid == null) return const Stream.empty();
+  return ref.watch(presenceServiceProvider).watchRecording(chatId, uid);
 });
 
 // ── Uploads in progress (shown as bubbles until the message exists) ──
@@ -112,8 +136,11 @@ class PendingUpload {
     this.waveform,
     this.replyTo,
     this.statusReply,
+    this.viewOnce = false,
+    this.albumId,
     this.progress = 0,
     this.error,
+    this.done = false,
   });
   final String id;
   final String chatId;
@@ -125,10 +152,15 @@ class PendingUpload {
   final List<double>? waveform;
   final ChatMessage? replyTo;
   final Map<String, dynamic>? statusReply;
+  final bool viewOnce;
+  final String? albumId;
   final double progress;
   final String? error;
 
-  PendingUpload copyWith({double? progress, String? error, bool clearError = false}) => PendingUpload(
+  /// Sent, but kept until the rest of its album is sent too, so the album
+  /// shows as one grid while it uploads.
+  final bool done;
+  PendingUpload copyWith({double? progress, String? error, bool clearError = false, bool? done}) => PendingUpload(
         id: id,
         chatId: chatId,
         file: file,
@@ -139,8 +171,11 @@ class PendingUpload {
         waveform: waveform,
         replyTo: replyTo,
         statusReply: statusReply,
+        viewOnce: viewOnce,
+        albumId: albumId,
         progress: progress ?? this.progress,
         error: clearError ? null : (error ?? this.error),
+        done: done ?? this.done,
       );
 }
 
@@ -158,6 +193,8 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
     List<double>? waveform,
     ChatMessage? replyTo,
     Map<String, dynamic>? statusReply,
+    bool viewOnce = false,
+    String? albumId,
   }) async {
     final item = PendingUpload(
       id: const Uuid().v4(),
@@ -170,6 +207,8 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
       waveform: waveform,
       replyTo: replyTo,
       statusReply: statusReply,
+      viewOnce: viewOnce,
+      albumId: albumId,
     );
     state = [...state, item];
     await _run(item);
@@ -181,7 +220,17 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
     await _run(item);
   }
 
-  void cancel(String id) => state = state.where((u) => u.id != id).toList();
+  void cancel(String id) {
+    final album = state.where((u) => u.id == id).firstOrNull?.albumId;
+    state = state.where((u) => u.id != id).toList();
+    if (album != null) _closeAlbum(album);
+  }
+  /// Every item of the album sent: the queue lets go of them all at once
+  /// (the messages are already in the chat).
+  void _closeAlbum(String album) {
+    final rest = state.where((u) => u.albumId == album);
+    if (rest.every((u) => u.done)) state = state.where((u) => u.albumId != album).toList();
+  }
 
   void _update(String id, PendingUpload Function(PendingUpload) f) =>
       state = [for (final u in state) u.id == id ? f(u) : u];
@@ -201,9 +250,16 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
             waveform: item.waveform,
             replyTo: item.replyTo,
             statusReply: item.statusReply,
+            viewOnce: item.viewOnce,
+            albumId: item.albumId,
             onProgress: (p) => _update(item.id, (u) => u.copyWith(progress: p)),
           );
-      cancel(item.id);
+      if (item.albumId == null) {
+        cancel(item.id);
+      } else {
+        _update(item.id, (u) => u.copyWith(progress: 1, done: true));
+        _closeAlbum(item.albumId!);
+      }
     } catch (e) {
       _update(item.id, (u) => u.copyWith(error: AppException.from(e).message));
     }
@@ -217,6 +273,10 @@ final pinnedMessageProvider = StreamProvider.autoDispose.family<ChatMessage?, St
   (ref, chatId) => ref.watch(chatRepositoryProvider).watchPinned(chatId),
 );
 
+/// Task lists in a chat that have not ended (pinned bar at the top).
+final activeTasksProvider = StreamProvider.autoDispose.family<List<ChatMessage>, String>(
+  (ref, chatId) => ref.watch(chatRepositoryProvider).watchActiveTasks(chatId),
+);
 // ── Desktop master-detail ──
 /// The chat opened in the wide layout's detail pane (null: show the
 /// placeholder). Narrow screens keep pushing the chat route instead.

@@ -13,7 +13,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import 'package:uuid/uuid.dart';
+
 import '../../../core/firebase/firebase_providers.dart';
+import '../../chats/domain/chat_models.dart';
+import '../../chats/providers/chat_providers.dart';
 import '../../../core/media/video_edit.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/dialogs.dart';
@@ -45,15 +49,23 @@ bool closeEditor(BuildContext context) {
 
 /// Text status (RN CreateStatusModal, sheet 'text').
 class StatusComposerScreen extends ConsumerStatefulWidget {
-  const StatusComposerScreen({super.key});
+  const StatusComposerScreen({super.key, this.initialText, this.initialBackground, this.resharedFrom});
+
+  /// Reshare of a text status: its text and colour to start from.
+  final String? initialText;
+  final int? initialBackground;
+  final String? resharedFrom;
 
   @override
   ConsumerState<StatusComposerScreen> createState() => _StatusComposerScreenState();
 }
 
 class _StatusComposerScreenState extends ConsumerState<StatusComposerScreen> {
-  final _text = TextEditingController();
-  int _colour = 0;
+  late final _text = TextEditingController(text: widget.initialText);
+  late int _colour = () {
+    final i = kStatusColours.indexWhere((c) => c.bg == widget.initialBackground);
+    return i < 0 ? 0 : i;
+  }();
   bool _posting = false;
 
   @override
@@ -74,7 +86,7 @@ class _StatusComposerScreenState extends ConsumerState<StatusComposerScreen> {
         throw StateError('The status editor could not close.');
       }
       // Queue only after the editor is visibly leaving.
-      uploads.postText(text: text, backgroundColor: c.bg, textColor: c.fg);
+      uploads.postText(text: text, backgroundColor: c.bg, textColor: c.fg, resharedFrom: widget.resharedFrom);
       return;
     } catch (e) {
       if (mounted) showError(context, e);
@@ -186,6 +198,19 @@ class _StatusComposerScreenState extends ConsumerState<StatusComposerScreen> {
 /// A photo or video handed to the editor; [length] when already known.
 typedef StatusPick = ({File file, bool isVideo, Duration? length});
 
+/// The picker and editor sending into a chat instead of to status: the same
+/// screens (grid, numbered picks, edit tools, caption), then the chat.
+class ChatMediaTarget {
+  const ChatMediaTarget({required this.chatId, required this.title, this.replyTo, this.statusReply});
+  final String chatId;
+
+  /// Who it goes to, shown on the send row.
+  final String title;
+  final ChatMessage? replyTo;
+  /// Replying to a status with this media (the first item carries it).
+  final Map<String, dynamic>? statusReply;
+}
+
 /// Photo or video status editor (WhatsApp): close, editing tools, video
 /// play/pause with length and size, caption, audience chips and send.
 /// Takes one or several items; each keeps its own edits (crop, drawing,
@@ -193,12 +218,23 @@ typedef StatusPick = ({File file, bool isVideo, Duration? length});
 /// switches between them. Photo edits are burned into the uploaded image;
 /// video edits upload as a transparent layer.
 class StatusMediaComposer extends ConsumerStatefulWidget {
-  StatusMediaComposer({super.key, required File file, required bool isVideo})
+  StatusMediaComposer({super.key, required File file, required bool isVideo, this.initialCaption, this.resharedFrom, this.chat})
       : items = [(file: file, isVideo: isVideo, length: null)];
 
-  const StatusMediaComposer.many({super.key, required this.items});
+  const StatusMediaComposer.many({super.key, required this.items, this.chat})
+      : initialCaption = null,
+        resharedFrom = null;
 
   final List<StatusPick> items;
+
+  /// Reshare: the original's caption, editable before posting.
+  final String? initialCaption;
+
+  /// Reshare: the status this reposts (its owner is told).
+  final String? resharedFrom;
+
+  /// Set: send these to that chat (an album when several), not to status.
+  final ChatMediaTarget? chat;
 
   @override
   ConsumerState<StatusMediaComposer> createState() => _StatusMediaComposerState();
@@ -300,7 +336,8 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
   Duration? get _trimEnd => _cur.trimEnd;
   set _trimEnd(Duration? v) => _cur.trimEnd = v;
 
-  static const _maxVideo = Duration(seconds: 60);
+  /// Status videos are up to 60 s; chat videos are not cut by default.
+  Duration get _maxVideo => widget.chat == null ? const Duration(seconds: 60) : const Duration(minutes: 30);
   static const _palette = [Colors.white, Colors.black, Color(0xFFE84343), Color(0xFFF59E0B), Color(0xFF22C55E), Color(0xFF3E92CC), Color(0xFF8E5CD9)];
 
   bool get _edited => _cur.edited;
@@ -313,6 +350,8 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
   @override
   void initState() {
     super.initState();
+    final caption = widget.initialCaption;
+    if (caption != null && caption.isNotEmpty) _items.first.caption = caption;
     _loadCurrent();
     _probe(_items.skip(1));
   }
@@ -517,16 +556,48 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
       if (!mounted) return;
       _video?.pause();
       final batch = [for (final item in _items) _toUpload(item)];
+      final target = widget.chat;
+      if (target != null) {
+        final queue = ref.read(uploadQueueProvider.notifier);
+        if (!closeEditor(context)) throw StateError('The editor could not close.');
+        unawaited(_sendToChat(queue, target, batch));
+        return;
+      }
       final closeFriends = _closeFriends;
       if (!closeEditor(context)) {
         throw StateError('The status editor could not close.');
       }
-      uploads.postMediaBatch(batch, closeFriends: closeFriends);
+      uploads.postMediaBatch(batch, closeFriends: closeFriends, resharedFrom: widget.resharedFrom);
       return;
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
       if (mounted) setState(() => _posting = false);
+    }
+  }
+
+  /// Chat: every item as its own message, one album when there are several
+  /// (one grid bubble). Video cuts are made first, in the background.
+  static Future<void> _sendToChat(UploadQueue queue, ChatMediaTarget target, List<StatusBatchItem> batch) async {
+    final album = batch.length > 1 ? const Uuid().v4() : null;
+    for (var i = 0; i < batch.length; i++) {
+      final item = batch[i];
+      var file = item.file;
+      if (item.isVideo && item.trimEnd != null) {
+        try {
+          file = await VideoEdit.trim(file.path, item.trimStart ?? Duration.zero, item.trimEnd!);
+        } catch (_) {}
+      }
+      unawaited(queue.enqueue(
+        chatId: target.chatId,
+        file: file,
+        type: item.isVideo ? MessageType.video : MessageType.image,
+        caption: item.caption,
+        durationMs: item.durationMs,
+        replyTo: i == 0 ? target.replyTo : null,
+        statusReply: i == 0 ? target.statusReply : null,
+        albumId: album,
+      ));
     }
   }
 
@@ -978,6 +1049,15 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
               child: Row(children: [
+                if (widget.chat != null)
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(18)),
+                      child: Text(widget.chat!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    ),
+                  )
+                else ...[
                 Flexible(
                   child: _AudienceChip(
                     icon: Icons.motion_photos_on_outlined,
@@ -1001,6 +1081,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                   onTap: _closeFriendsTap,
                   onLongPress: _editCloseFriends,
                 ),
+                ],
                 const Spacer(),
                 Material(
                   color: Colors.white,

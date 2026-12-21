@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../media/widgets/storage_image.dart';
 import '../domain/status_models.dart';
+import 'status_video_thumb.dart';
 
 /// Square preview of one status (text card, photo, video or voice), used by
 /// My status, the Updates rings and the Status archive grid. The parent
@@ -43,15 +44,13 @@ class StatusThumb extends StatelessWidget {
           child: Icon(Icons.mic_rounded, color: Colors.white, size: textSize * 2.6),
         );
       case StatusType.image:
-        return item.mediaPath == null
+        final picture = item.thumbPath ?? item.mediaPath;
+        return picture == null
             ? const ColoredBox(color: Colors.black87)
-            : StorageImage(item.mediaPath!, fit: BoxFit.cover);
+            : StorageImage(picture, fit: BoxFit.cover);
       case StatusType.video:
         return Stack(fit: StackFit.expand, children: [
-          if (item.thumbPath != null)
-            StorageImage(item.thumbPath!, fit: BoxFit.cover)
-          else
-            const ColoredBox(color: Color(0xFF1C1C1E)),
+          StatusVideoThumb(item: item),
           Center(
             child: Icon(
               Icons.play_circle_fill_rounded,

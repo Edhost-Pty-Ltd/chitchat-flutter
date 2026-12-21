@@ -18,8 +18,9 @@ import {
   SCHEDULER_REGION,
 } from '../config/environment';
 import { parse, requireUid } from '../utils/validators';
+import { firstNoticeAt } from '../calendar/calendar_bot';
 import { devicesFor, sendFcm, sendVoip } from '../notifications/notifications.service';
-import { directChatId } from '../chats/chats.service';
+import { directChatId, ensureDirectChat } from '../chats/chats.service';
 import { log } from '../utils/logger';
 
 type CallStatus = 'ringing' | 'accepted' | 'ended' | 'rejected' | 'missed' | 'busy';
@@ -38,15 +39,29 @@ async function party(uid: string): Promise<Party> {
   };
 }
 
-async function hasLiveCall(uid: string): Promise<boolean> {
+async function liveCallsOf(uid: string, limit: number): Promise<DocumentSnapshot[]> {
   const cutoff = Timestamp.fromMillis(Date.now() - 3 * 3600 * 1000);
   const snap = await db.collection('calls')
     .where('participants', 'array-contains', uid)
     .where('status', 'in', LIVE)
     .where('createdAt', '>', cutoff)
-    .limit(1)
+    .limit(limit)
     .get();
-  return !snap.empty;
+  return snap.docs;
+}
+
+async function hasLiveCall(uid: string): Promise<boolean> {
+  return (await liveCallsOf(uid, 1)).length > 0;
+}
+
+/**
+ * Call waiting: someone on one answered call can still be rung (they can put
+ * it on hold and answer, like a phone call). Busy only when they already
+ * have two calls going, or a call that is still ringing.
+ */
+async function cannotTakeAnotherCall(uid: string): Promise<boolean> {
+  const calls = await liveCallsOf(uid, 2);
+  return calls.length >= 2 || calls.some((c) => c.get('status') === 'ringing');
 }
 
 async function recordHistory(call: DocumentSnapshot, outcome: 'answered' | 'no_answer' | 'rejected' | 'busy', durationSec: number | null): Promise<void> {
@@ -59,14 +74,29 @@ async function recordHistory(call: DocumentSnapshot, outcome: 'answered' | 'no_a
   };
   const [callerStatus, calleeStatus] = map[outcome];
   const base = { callId: call.id, type: c.type, durationSec, createdAt: c.createdAt ?? FieldValue.serverTimestamp() };
+  // Group calls (people added, or calls merged): everyone who was on it or
+  // was rung for it gets the entry, listing the others ("A, B & C").
+  const group = groupFields(c);
   const batch = db.batch();
   batch.set(db.doc(`users/${c.callerId}/callHistory/${call.id}`), {
     ...base, otherUid: c.calleeId, otherName: c.callee.displayName, otherPhotoPath: c.callee.photoPath,
-    direction: 'outgoing', status: callerStatus, seen: true,
-  });
+    direction: 'outgoing', status: callerStatus, seen: true, ...group.of(c.callerId), ongoing: false,
+  }, { merge: true });
   batch.set(db.doc(`users/${c.calleeId}/callHistory/${call.id}`), {
     ...base, otherUid: c.callerId, otherName: c.caller.displayName, otherPhotoPath: c.caller.photoPath,
-    direction: 'incoming', status: calleeStatus, seen: calleeStatus !== 'missed',
+    direction: 'incoming', status: calleeStatus, seen: calleeStatus !== 'missed', ...group.of(c.calleeId), ongoing: false,
+  }, { merge: true });
+  const extra = group.everyone.filter((u) => u !== c.callerId && u !== c.calleeId);
+  const existing = extra.length === 0 ? [] : await db.getAll(...extra.map((u) => db.doc(`users/${u}/callHistory/${call.id}`)));
+  extra.forEach((u, i) => {
+    const took = group.joined.includes(u);
+    const status: HistoryStatus = took ? 'completed' : ((existing[i].get('status') as HistoryStatus | undefined) ?? 'missed');
+    batch.set(db.doc(`users/${u}/callHistory/${call.id}`), {
+      ...base, otherUid: c.callerId, otherName: c.caller.displayName, otherPhotoPath: c.caller.photoPath,
+      direction: 'incoming', status, ...group.of(u), ongoing: false,
+      // A missed entry the person already saw stays seen.
+      ...(existing[i].exists ? {} : { seen: status !== 'missed' }),
+    }, { merge: true });
   });
   // The call bubble in their direct chat ("Missed voice call").
   const chatId = directChatId(c.callerId, c.calleeId);
@@ -82,6 +112,48 @@ async function recordHistory(call: DocumentSnapshot, outcome: 'answered' | 'no_a
       readBy: {},
       reactions: {},
     });
+  }
+  await batch.commit();
+}
+
+/**
+ * Who a group call involved, for history: everyone on it, everyone who joined
+ * or left, and everyone rung who missed it (missedBy). of(uid) is the
+ * participant list and names to store for that person (empty for a 1:1 call).
+ */
+function groupFields(c: FirebaseFirestore.DocumentData) {
+  const keys = (v: unknown) => Object.keys((v ?? {}) as Record<string, unknown>);
+  const joined = keys(c.joinedAt);
+  const everyone = [...new Set([c.callerId as string, c.calleeId as string, ...arr(c.participants), ...joined, ...keys(c.leftAt), ...keys(c.missedBy)])];
+  const parties = (c.parties ?? {}) as Record<string, Party | undefined>;
+  const nameOf = (u: string) => (u === c.callerId ? c.caller : u === c.calleeId ? c.callee : parties[u])?.displayName ?? 'Someone';
+  const of = (me: string): Record<string, unknown> => {
+    if (everyone.length <= 2) return {};
+    const others = everyone.filter((u) => u !== me);
+    return { participants: others, otherNames: Object.fromEntries(others.map((u) => [u, nameOf(u)])) };
+  };
+  return { everyone, joined, of };
+}
+
+/**
+ * Someone added to a call missed it (stopped ringing) or declined, while the
+ * call goes on: their history shows it at once, as ongoing, so they can join
+ * from there (joinCall). recordHistory marks it over when the call ends.
+ */
+async function recordMissedInvites(ref: FirebaseFirestore.DocumentReference, uids: string[], status: HistoryStatus): Promise<void> {
+  if (uids.length === 0) return;
+  const call = await ref.get();
+  const c = call.data();
+  if (!c) return;
+  const group = groupFields(c);
+  const live = LIVE.includes(c.status as CallStatus);
+  const batch = db.batch();
+  for (const u of uids) {
+    batch.set(db.doc(`users/${u}/callHistory/${call.id}`), {
+      callId: call.id, type: c.type, durationSec: null, createdAt: c.createdAt ?? FieldValue.serverTimestamp(),
+      otherUid: c.callerId, otherName: c.caller?.displayName ?? 'Someone', otherPhotoPath: c.caller?.photoPath ?? null,
+      direction: 'incoming', status, seen: status !== 'missed', ...group.of(u), ongoing: live,
+    }, { merge: true });
   }
   await batch.commit();
 }
@@ -158,7 +230,7 @@ export const startCall = onCall(
     if ((await ref.get()).exists) throw new HttpsError('already-exists', 'Call id already used');
     const [caller, calleeParty] = await Promise.all([party(uid), party(input.calleeUid)]);
     const room = `call_${input.callId}`;
-    const busy = await hasLiveCall(input.calleeUid);
+    const busy = await cannotTakeAnotherCall(input.calleeUid);
     await ref.set({
       callerId: uid,
       calleeId: input.calleeUid,
@@ -229,6 +301,29 @@ export const answerCall = onCall({ region: REGION }, async (request) => {
   });
   return { ok: true };
 });
+/**
+ * The callee's phone received the incoming call (the ringer is showing):
+ * reachedBy.{uid} and, the first time, reachedAt. The caller's screen
+ * shows "Ringing..." only from then on; before it, "Calling...". Only
+ * someone still being rung on this call can acknowledge it, once.
+ */
+export const ackCall = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { callId } = parse(callIdSchema, request.data);
+  const ref = db.collection('calls').doc(callId);
+  await db.runTransaction(async (tx) => {
+    const call = await tx.get(ref);
+    if (!call.exists) throw new HttpsError('not-found', 'Call not found');
+    if (!arr(call.get('participants')).includes(uid)) throw new HttpsError('permission-denied', 'Not your call');
+    if (call.get(`reachedBy.${uid}`) || !stillRinging(call).includes(uid)) return;
+    tx.update(ref, {
+      [`reachedBy.${uid}`]: FieldValue.serverTimestamp(),
+      ...(call.get('reachedAt') ? {} : { reachedAt: FieldValue.serverTimestamp() }),
+    });
+  });
+  return { ok: true };
+});
+
 export const rejectCall = onCall({ region: REGION, secrets: [APNS_KEY_P8] }, async (request) => {
   const uid = await requireUid(request);
   const { callId } = parse(callIdSchema, request.data);
@@ -254,11 +349,13 @@ export const rejectCall = onCall({ region: REGION, secrets: [APNS_KEY_P8] }, asy
       participants: participants.filter((u) => u !== uid),
       ringingFor: arr(call.get('ringingFor')).filter((u) => u !== uid),
       [`invitedAt.${uid}`]: FieldValue.delete(),
+      [`missedBy.${uid}`]: true,
       updatedAt: FieldValue.serverTimestamp(),
     });
     return 'declined' as const;
   });
   if (outcome === 'rejected') await recordHistory(await ref.get(), 'rejected', null);
+  if (outcome === 'declined') await recordMissedInvites(ref, [uid], 'rejected');
   // Stop the ringer on the person's other devices.
   if (outcome !== 'none') await cancelRinging(uid, callId);
   return { ok: true };
@@ -306,6 +403,113 @@ export const endCall = onCall({ region: REGION, secrets: [APNS_KEY_P8] }, async 
   if (result) await Promise.all(result.pending.map((u) => cancelRinging(u, callId)));
   return { ok: true };
 });
+const holdSchema = z.object({ callId: z.string().min(1).max(128), held: z.boolean() });
+/**
+ * Put my side of an answered call on hold (another call answered, or a phone
+ * call came in) or take it off hold. heldBy tells the others' apps that I
+ * left the room on purpose: they show "On hold" and keep the call.
+ */
+export const holdCall = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { callId, held } = parse(holdSchema, request.data);
+  const ref = db.collection('calls').doc(callId);
+  await db.runTransaction(async (tx) => {
+    const call = await tx.get(ref);
+    if (!call.exists) throw new HttpsError('not-found', 'Call not found');
+    if (!arr(call.get('participants')).includes(uid)) throw new HttpsError('permission-denied', 'Not your call');
+    if (call.get('status') !== 'accepted') return;
+    tx.update(ref, {
+      [`heldBy.${uid}`]: held ? FieldValue.serverTimestamp() : FieldValue.delete(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return { ok: true };
+});
+
+const mergeSchema = z.object({ callId: z.string().min(1).max(128), heldCallId: z.string().min(1).max(128) }).strict();
+/**
+ * Merge calls: the people on my call on hold join my active call (no ringing:
+ * they are already talking to me) and the held call ends with mergedInto, so
+ * their apps move to the active call's room by themselves.
+ */
+export const mergeCalls = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { callId, heldCallId } = parse(mergeSchema, request.data);
+  if (callId === heldCallId) throw new HttpsError('invalid-argument', 'Pick two different calls');
+  const activeRef = db.collection('calls').doc(callId);
+  const heldRef = db.collection('calls').doc(heldCallId);
+  const heldBefore = await heldRef.get();
+  const joining = arr(heldBefore.get('participants')).filter((u) => u !== uid);
+  const parties = Object.fromEntries(await Promise.all(joining.map(async (u) => [u, await party(u)] as const)));
+  const result = await db.runTransaction(async (tx) => {
+    const [active, held] = await Promise.all([tx.get(activeRef), tx.get(heldRef)]);
+    if (!active.exists || !held.exists) throw new HttpsError('not-found', 'Call not found');
+    const activeParticipants = arr(active.get('participants'));
+    const heldParticipants = arr(held.get('participants'));
+    if (!activeParticipants.includes(uid) || !heldParticipants.includes(uid)) {
+      throw new HttpsError('permission-denied', 'Not your call');
+    }
+    if (active.get('status') !== 'accepted' || held.get('status') !== 'accepted') {
+      throw new HttpsError('failed-precondition', 'Both calls must be answered to merge them');
+    }
+    const add = heldParticipants.filter((u) => u !== uid && !activeParticipants.includes(u));
+    if (activeParticipants.length + add.length > MAX_CALL_PARTICIPANTS) {
+      throw new HttpsError('resource-exhausted', `A call can have up to ${MAX_CALL_PARTICIPANTS} people`);
+    }
+    const activeUpdate: Record<string, unknown> = {
+      participants: [...activeParticipants, ...add],
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    for (const u of add) {
+      activeUpdate[`parties.${u}`] = parties[u] ?? { uid: u, displayName: 'Someone', photoPath: null, phoneNumber: null };
+      activeUpdate[`joinedAt.${u}`] = FieldValue.serverTimestamp();
+    }
+    tx.update(activeRef, activeUpdate);
+    const answeredAt = held.get('answeredAt') as Timestamp | undefined;
+    const durationSec = answeredAt ? Math.max(1, Math.round((Date.now() - answeredAt.toMillis()) / 1000)) : null;
+    tx.update(heldRef, {
+      status: 'ended', endedAt: FieldValue.serverTimestamp(), endedBy: uid, durationSec,
+      mergedInto: callId, heldBy: FieldValue.delete(), ringingFor: [], updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { added: add.length, durationSec };
+  });
+  // The held part shows in call history like any finished call.
+  await recordHistory(await heldRef.get(), 'answered', result.durationSec);
+  log.info('calls merged', { callId, heldCallId, added: result.added });
+  return { ok: true, added: result.added };
+});
+
+/**
+ * Join a call I was rung for and missed (or declined) while it is still
+ * going, from my call history. No ringing: I am the one joining.
+ */
+export const joinCall = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { callId } = parse(callIdSchema, request.data);
+  const ref = db.collection('calls').doc(callId);
+  return db.runTransaction(async (tx) => {
+    const call = await tx.get(ref);
+    if (!call.exists) throw new HttpsError('not-found', 'Call not found');
+    if (call.get('status') !== 'accepted') throw new HttpsError('failed-precondition', 'This call has ended');
+    const participants = arr(call.get('participants'));
+    const room = call.get('room') as string;
+    const type = call.get('type') as string;
+    if (participants.includes(uid)) return { room, type };
+    const invited = call.get(`missedBy.${uid}`) === true || call.get(`parties.${uid}`) != null;
+    if (!invited) throw new HttpsError('permission-denied', 'You were not invited to this call');
+    if (participants.length >= MAX_CALL_PARTICIPANTS) {
+      throw new HttpsError('resource-exhausted', `A call can have up to ${MAX_CALL_PARTICIPANTS} people`);
+    }
+    tx.update(ref, {
+      participants: [...participants, uid],
+      [`joinedAt.${uid}`]: FieldValue.serverTimestamp(),
+      [`missedBy.${uid}`]: FieldValue.delete(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { room, type };
+  });
+});
+
 const addSchema = z.object({ callId: z.string().min(1).max(128), calleeUid: z.string().min(1).max(128) });
 /** Ring one more person into a live call (group call "Add participant"). */
 export const addCallParticipant = onCall(
@@ -435,11 +639,15 @@ export const expireRingingCalls = onSchedule(
             : FieldValue.delete(),
           updatedAt: FieldValue.serverTimestamp(),
         };
-        for (const u of gone) update[`invitedAt.${u}`] = FieldValue.delete();
+        for (const u of gone) {
+          update[`invitedAt.${u}`] = FieldValue.delete();
+          update[`missedBy.${u}`] = true;
+        }
         tx.update(doc.ref, update);
         return gone;
       });
       await Promise.all(expired.map((u) => cancelRinging(u, doc.id)));
+      await recordMissedInvites(doc.ref, expired, 'missed').catch((err) => log.warn('missed invite history failed', { err: String(err) }));
     }
     if (!invites.empty) log.info('expired call invites', { calls: invites.size });
   },
@@ -481,6 +689,9 @@ export const createMeeting = onCall({ region: REGION }, async (request) => {
     notes: input.notes ?? '',
     room: `meeting_${ref.id}`,
     status: 'scheduled',
+    // ChitChat Calendar messages before it starts (calendar_bot.ts).
+    noticesSent: [],
+    nextNoticeAt: firstNoticeAt(input.startsAt),
     createdAt: FieldValue.serverTimestamp(),
   });
   const card = {
@@ -501,15 +712,18 @@ export const createMeeting = onCall({ region: REGION }, async (request) => {
     await db.collection(`chats/${input.chatId}/messages`).add(card);
     return { meetingId: ref.id, invited: allowed.length };
   }
-  // Invitation card in each invitee's direct chat (RN: sendMeetingInvites).
+  // Invitation card in each invitee's direct chat (RN: sendMeetingInvites),
+  // starting that chat if they never talked (they passed the privacy check).
   for (const p of allowed) {
-    const chatId = directChatId(uid, p);
-    if (!(await db.collection('chats').doc(chatId).get()).exists) continue;
+    const chatId = await ensureDirectChat(uid, p);
     await db.collection(`chats/${chatId}/messages`).add({
       senderId: uid,
       type: 'meeting',
       text: null,
-      meeting: { meetingId: ref.id, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt, type: input.type, location: input.location ?? null },
+      meeting: {
+        meetingId: ref.id, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt, type: input.type,
+        location: input.location ?? null, organizerId: uid, organizerName: organizer.displayName, people: allowed.length + 1,
+      },
       createdAt: FieldValue.serverTimestamp(),
       deliveredTo: {},
       readBy: {},

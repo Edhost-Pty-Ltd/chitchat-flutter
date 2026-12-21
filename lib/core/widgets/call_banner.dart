@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import '../../features/calls/screens/call_screen.dart' show callStatusLabel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/calls/providers/call_controller.dart';
 import '../../features/chats/providers/voice_playback.dart';
 import '../../features/chats/widgets/voice_playback_strip.dart';
+import '../../features/calls/widgets/floating_call.dart';
 import 'connection_pill.dart';
 
 /// Height of the in-call strip below the status bar.
@@ -23,7 +25,19 @@ class ActiveCallFrame extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final call = ref.watch(callControllerProvider.select((s) => s != null && s.phase != CallPhase.ended && s.minimized));
+    final minimised = ref.watch(callControllerProvider.select((s) => s != null && s.phase != CallPhase.ended && s.minimized));
+    final video = ref.watch(callControllerProvider.select((s) => s?.isVideo ?? false));
+    // In the phone's picture-in-picture window: only the other person.
+    if (ref.watch(inPipProvider)) {
+      final session = ref.watch(callControllerProvider);
+      if (session != null && session.live) {
+        return Material(color: Colors.black, child: RemoteVideoView(session: session));
+      }
+    }
+    // A minimised video call floats as a window (WhatsApp); voice calls get
+    // the strip at the top.
+    final floating = minimised && video;
+    final call = minimised && !video;
     // A voice note playing outside its chat gets the same spot (the call
     // strip wins if both are active).
     final voice = !call && ref.watch(voicePlaybackProvider.select((s) => s.showStrip));
@@ -32,7 +46,7 @@ class ActiveCallFrame extends ConsumerWidget {
     // Same tree either way, so screens keep their state when it toggles.
     // Material: this sits above every Scaffold, so the strip's text needs
     // its own text style (otherwise Flutter's yellow "no Material" underline).
-    return Material(
+    final frame = Material(
       color: voice ? voiceStripColour(brightness) : Colors.black,
       child: Column(children: [
         AnimatedSize(
@@ -55,6 +69,10 @@ class ActiveCallFrame extends ConsumerWidget {
         ),
       ]),
     );
+    return Stack(children: [
+      Positioned.fill(child: frame),
+      if (floating) const FloatingVideoCall(),
+    ]);
   }
 }
 
@@ -81,20 +99,13 @@ class _CallStripState extends ConsumerState<_CallStrip> {
     super.dispose();
   }
 
-  static String _clock(Duration d) {
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    final m = d.inMinutes.remainder(60);
-    return d.inHours > 0 ? '${d.inHours}:${m.toString().padLeft(2, '0')}:$s' : '$m:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(callControllerProvider);
     if (session == null) return const SizedBox(width: double.infinity);
     final c = ref.read(callControllerProvider.notifier);
-    final tail = session.connectedAt == null
-        ? (session.phase == CallPhase.connecting ? 'Connecting...' : 'Calling...')
-        : _clock(DateTime.now().difference(session.connectedAt!));
+    // Same words as the call screen (callStatusLabel).
+    final tail = callStatusLabel(session, DateTime.now());
     return SafeArea(
       bottom: false,
       child: SizedBox(

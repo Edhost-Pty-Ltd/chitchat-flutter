@@ -71,6 +71,6 @@ class FeatureFlags {
     documentViewer: true,
     contentFilter: true,
     smsInvite: true,
-    chatLabels: false,
+    chatLabels: true,
   );
 }

@@ -140,6 +140,9 @@ class FunctionsApi {
       _call('logProfileView', {'viewedUid': viewedUid});
   Future<void> deleteAccount() => _call('deleteAccount');
 
+  /// The ChitChat Calendar chat (created, with a hello, the first time).
+  Future<String?> openCalendarChat() async => (await _call('openCalendarChat'))['chatId'] as String?;
+
   // ── Chats ──
   Future<String> createDirectChat(String otherUid) async =>
       (await _call('createDirectChat', {'otherUid': otherUid}))['chatId']
@@ -267,6 +270,17 @@ class FunctionsApi {
   Future<void> addCallParticipant(String callId, String calleeUid) =>
       _call('addCallParticipant', {'callId': callId, 'calleeUid': calleeUid});
   Future<void> endCall(String callId) => _call('endCall', {'callId': callId});
+  /// Join a call I missed being added to, while it goes on (functions joinCall).
+  Future<({String room, String type})> joinCall(String callId) async {
+    final r = await _call('joinCall', {'callId': callId});
+    return (room: r['room'] as String, type: r['type'] as String? ?? 'audio');
+  }
+  /// Merge calls: the people on [heldCallId] join [callId] (functions mergeCalls).
+  Future<void> mergeCalls(String callId, String heldCallId) =>
+      _call('mergeCalls', {'callId': callId, 'heldCallId': heldCallId});
+  /// My side of an answered call on hold or back (call waiting).
+  Future<void> holdCall(String callId, {required bool held}) =>
+      _call('holdCall', {'callId': callId, 'held': held});
   Future<({String token, String url})> liveKitToken(String room) async {
     final r = await _call('liveKitToken', {'room': room});
     return (token: r['token'] as String, url: r['url'] as String);
@@ -276,6 +290,15 @@ class FunctionsApi {
       (await _call('createMeeting', meeting))['meetingId'] as String;
   Future<void> endMeeting(String meetingId) =>
       _call('endMeeting', {'meetingId': meetingId});
+  // ── Presence ──
+  /// Rebuild who may see my last seen and online (presenceAccess).
+  Future<void> refreshPresenceAccess() => _call('refreshPresenceAccess');
+  /// This phone has the incoming call: the caller sees "Ringing...".
+  Future<void> ackCall(String callId) => _call('ackCall', {'callId': callId});
+
+  // ── Task lists ──
+  Future<void> toggleTask(String chatId, String messageId, String itemId, {required bool done}) =>
+      _call('toggleTask', {'chatId': chatId, 'messageId': messageId, 'itemId': itemId, 'done': done});
 }
 
 final functionsApiProvider = Provider<FunctionsApi>(

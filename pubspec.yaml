@@ -113,11 +113,10 @@ dependencies:
   cupertino_ui: ^1.1.8
   chat_bubbles: ^1.10.1
   firebase_app_check: ^0.5.3
-
-# google_mlkit_face_detection 1.x pulls ML Kit through Swift Package Manager,
-# while FaceAISDK_Core needs the CocoaPods GoogleMLKit/FaceDetection 9.0.0.
-# Two copies of ML Kit do not link, so animated_face_detection is kept on the
-# 0.15 line (CocoaPods, GoogleMLKit ~> 9.0.0), which it supports.
+  flutter_inapp_notifications: ^1.0.0
+  nice_overlay: ^1.0.1
+  no_screenshot: ^2.0.1
+  share_handler: ^0.0.25
 dependency_overrides:
   google_mlkit_face_detection: 0.15.1
 

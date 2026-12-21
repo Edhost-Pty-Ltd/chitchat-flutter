@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -14,12 +15,12 @@ import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/reaction_overlay.dart';
 import '../../../core/widgets/responsive_layout.dart';
 import '../../chats/data/chat_repository.dart';
-import '../../chats/data/presence_service.dart';
 import '../../chats/widgets/chat_wallpaper.dart';
 import '../../../core/routing/routes.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../providers/call_controller.dart';
 import '../widgets/call_grid.dart';
+import '../widgets/immediate_drag.dart';
 
 class CallScreen extends ConsumerStatefulWidget {
   const CallScreen({super.key, required this.callId});
@@ -97,6 +98,15 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
     });
   }
 
+  double _swipe = 0;
+  void _onSwipe(DragUpdateDetails d) => _swipe = math.max(0, _swipe + d.delta.dy);
+  void _onSwipeEnd(DragEndDetails d) {
+    final far = _swipe > 110 || (d.primaryVelocity ?? 0) > 700;
+    _swipe = 0;
+    final s = ref.read(callControllerProvider);
+    if (far && s != null && s.live) minimizeCall(context, ref);
+  }
+
   void _close() {
     ref.read(callControllerProvider.notifier).dismiss();
     _leave();
@@ -118,6 +128,25 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
     final controller = ref.read(callControllerProvider.notifier);
     final brand = ref.watch(brandProvider);
 
+    // Only a call on hold (a phone call took over, or this one is the held
+    // one): "On hold" with Resume, instead of "This call has ended".
+    final held = ref.watch(heldCallProvider);
+    if (!(session?.live ?? false) && held != null) {
+      if (held.callId != widget.callId) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) GoRouter.of(context).pushReplacement(Routes.call(held.callId));
+        });
+        return const Scaffold(backgroundColor: _callBg);
+      }
+      return _OnHoldView(held: held);
+    }
+    // Switched to another call (call waiting): show that one instead.
+    if (session != null && session.live && session.callId != widget.callId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) GoRouter.of(context).pushReplacement(Routes.call(session.callId));
+      });
+      return const Scaffold(backgroundColor: _callBg);
+    }
     if (session == null || session.callId != widget.callId) {
       return Scaffold(
         backgroundColor: brand.primary,
@@ -156,11 +185,14 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
             if (session.participants.length > 2) {
               return GestureDetector(
                 onTap: _toggleControls,
+                onVerticalDragUpdate: _onSwipe,
+                onVerticalDragEnd: _onSwipeEnd,
                 behavior: HitTestBehavior.opaque,
                 child: Stack(fit: StackFit.expand, children: [
                   const ColoredBox(color: _callBg),
                   SafeArea(child: Column(children: [
                     FadeTransition(opacity: _fade, child: _TopBar(session: session)),
+                    const _HeldCallBar(),
                     Gap.h8,
                     Expanded(child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -188,6 +220,9 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
 
             return GestureDetector(
               onTap: isVideo ? _toggleControls : null,
+              // Swipe down: the call goes small and the app shows (WhatsApp).
+              onVerticalDragUpdate: _onSwipe,
+              onVerticalDragEnd: _onSwipeEnd,
               behavior: HitTestBehavior.opaque,
               child: Stack(fit: StackFit.expand, children: [
                 // ── Remote feed or wallpaper ──
@@ -216,16 +251,21 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
                             : null,
                       ),
                     ),
+                    const _HeldCallBar(),
                     Expanded(
                       child: showRemoteVideo
                           ? const SizedBox.expand()
                           : Center(
                               child: Column(mainAxisSize: MainAxisSize.min, children: [
                                 _CallAvatar(name: session.otherName, photoPath: session.otherPhotoPath),
-                                if (remoteMuted || session.screenShare) ...[
+                                if (remoteMuted || session.screenShare || session.remoteOnHold) ...[
                                   Gap.h16,
                                   Text(
-                                    session.screenShare ? 'You are sharing your screen' : '${session.otherName} muted their mic',
+                                    session.screenShare
+                                        ? 'You are sharing your screen'
+                                        : session.remoteOnHold
+                                            ? '${session.otherName} put you on hold'
+                                            : '${session.otherName} muted their mic',
                                     style: const TextStyle(color: Colors.white60, fontSize: 14),
                                   ),
                                 ],
@@ -307,30 +347,129 @@ class _CallStatusState extends ConsumerState<_CallStatus> {
     if (people > 2 && session.phase != CallPhase.ended) text = '$text · $people people';
     return Text(text, style: const TextStyle(color: Colors.white60, fontSize: 15));
   }
-  String _statusText(CallSession session) {
-    if (session.phase == CallPhase.ringing && session.isOutgoing) {
-      final presence = ref.watch(presenceProvider(session.otherUid)).value;
-      return presence?.online == true ? 'Ringing...' : 'Calling...';
-    }
-    return switch (session.phase) {
-      CallPhase.ringing   => 'Incoming call',
-      CallPhase.connecting => 'Connecting...',
-      CallPhase.connected => _clock(DateTime.now().difference(session.connectedAt ?? DateTime.now())),
-      CallPhase.ended => switch (session.endReason) {
-          CallEndReason.busy     => '${session.otherName} is on another call',
-          CallEndReason.rejected => 'Call declined',
-          CallEndReason.missed   => 'No answer',
-          CallEndReason.failed   => session.error ?? 'Call failed',
-          _                      => 'Call ended',
-        },
-    };
+  String _statusText(CallSession session) => callStatusLabel(session, DateTime.now());
+}
+
+/// My only ChitChat call is on hold (a phone call is going on): who it is,
+/// Resume to go back to them, End to hang up.
+class _OnHoldView extends ConsumerWidget {
+  const _OnHoldView({required this.held});
+  final CallSession held;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final brand = ref.watch(brandProvider);
+    final c = ref.read(callControllerProvider.notifier);
+    return Scaffold(
+      backgroundColor: _callBg,
+      body: Stack(fit: StackFit.expand, children: [
+        ChatWallpaper(tint: brand.primary, background: _callBg, forceDark: true),
+        SafeArea(
+          child: Column(children: [
+            const Spacer(),
+            _CallAvatar(name: held.otherName, photoPath: held.otherPhotoPath),
+            Gap.h16,
+            Text(held.otherName,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            const Text('On hold', style: TextStyle(color: Colors.white60, fontSize: 16)),
+            const Spacer(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
+              child: Row(children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFFF453A),
+                      minimumSize: const Size.fromHeight(52),
+                    ),
+                    onPressed: () async {
+                      await c.endHeld();
+                      if (context.mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+                    },
+                    icon: const Icon(Icons.call_end_rounded),
+                    label: const Text('End'),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF25D366),
+                      minimumSize: const Size.fromHeight(52),
+                    ),
+                    onPressed: c.resumeHeld,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: const Text('Resume'),
+                  ),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+      ]),
+    );
   }
 }
 
-String _clock(Duration d) {
-  final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-  final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-  return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+/// The call on hold while I talk on another one (call waiting): who it is,
+/// Merge (all three talk together), Swap to go back to them (this call goes
+/// on hold), or End it.
+class _HeldCallBar extends ConsumerWidget {
+  const _HeldCallBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final held = ref.watch(heldCallProvider);
+    if (held == null) return const SizedBox.shrink();
+    final active = ref.watch(callControllerProvider);
+    final c = ref.read(callControllerProvider.notifier);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+          child: Row(children: [
+            const Icon(Icons.pause_circle_filled_rounded, color: Colors.white70, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(held.otherName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                const Text('On hold', style: TextStyle(color: Colors.white60, fontSize: 13)),
+              ]),
+            ),
+            // Merge: everyone on both calls talks together.
+            if (active?.phase == CallPhase.connected)
+              TextButton.icon(
+                onPressed: () async {
+                  final error = await c.mergeHeld();
+                  if (error != null && context.mounted) showSnack(context, error, error: true);
+                },
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                icon: const Icon(Icons.call_merge_rounded, size: 18),
+                label: const Text('Merge'),
+              ),
+            TextButton(
+              onPressed: c.resumeHeld,
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              child: const Text('Swap'),
+            ),
+            IconButton(
+              tooltip: 'End call on hold',
+              onPressed: c.endHeld,
+              icon: const Icon(Icons.call_end_rounded, color: Color(0xFFFF453A)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 // ── Top bar ───────────────────────────────────────────────────────────────────
@@ -664,44 +803,49 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
   static const _w = 108.0;
   static const _h = 160.0;
   static const _margin = 12.0;
+
+  /// Clear of the top bar (name, back, add) and the call buttons, so the
+  /// tile never covers them.
+  static const _topBar = 76.0;
+  static const _controls = 150.0;
   Offset? _pos;
 
-  late final AnimationController _snapCtrl;
-  late Animation<Offset> _snapAnim;
+  late final AnimationController _snapCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 280));
+  late Animation<Offset> _snapAnim = const AlwaysStoppedAnimation(Offset.zero);
 
   @override
-  void initState() {
-    super.initState();
-    _snapCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 280));
-    _snapAnim = Tween<Offset>(begin: Offset.zero, end: Offset.zero).animate(_snapCtrl);
+  void dispose() {
+    _snapCtrl.dispose();
+    super.dispose();
   }
 
-  @override
-  void dispose() { _snapCtrl.dispose(); super.dispose(); }
+  Rect _area(Size size, MediaQueryData mq) => Rect.fromLTRB(
+        _margin,
+        mq.padding.top + _topBar,
+        size.width - _w - _margin,
+        math.max(mq.padding.top + _topBar, size.height - _h - mq.padding.bottom - _controls),
+      );
+
+  Offset _clamp(Offset o, Rect a) => Offset(o.dx.clamp(a.left, a.right), o.dy.clamp(a.top, a.bottom));
 
   void _snapToCorner(Size size, MediaQueryData mq) {
+    final a = _area(size, mq);
     final cur = _effectivePos(size, mq);
-    // Snap to nearest corner.
     final cx = cur.dx + _w / 2;
     final cy = cur.dy + _h / 2;
-    final corners = <Offset>[
-      Offset(_margin, mq.padding.top + _margin),
-      Offset(size.width - _w - _margin, mq.padding.top + _margin),
-      Offset(_margin, size.height - _h - mq.padding.bottom - _margin),
-      Offset(size.width - _w - _margin, size.height - _h - mq.padding.bottom - _margin),
-    ];
-    final target = corners.reduce((a, b) {
-      final da = (a.dx + _w / 2 - cx).abs() + (a.dy + _h / 2 - cy).abs();
-      final db = (b.dx + _w / 2 - cx).abs() + (b.dy + _h / 2 - cy).abs();
-      return da < db ? a : b;
+    final corners = [a.topLeft, a.topRight, a.bottomLeft, a.bottomRight];
+    final target = corners.reduce((p, q) {
+      final dp = (p.dx + _w / 2 - cx).abs() + (p.dy + _h / 2 - cy).abs();
+      final dq = (q.dx + _w / 2 - cx).abs() + (q.dy + _h / 2 - cy).abs();
+      return dp < dq ? p : q;
     });
-    _snapAnim = Tween<Offset>(begin: cur, end: target)
-        .animate(CurvedAnimation(parent: _snapCtrl, curve: Curves.easeOutCubic));
-    _snapCtrl.forward(from: 0).then((_) { setState(() { _pos = target; }); });
+    _snapAnim = Tween<Offset>(begin: cur, end: target).animate(CurvedAnimation(parent: _snapCtrl, curve: Curves.easeOutCubic));
+    _snapCtrl.forward(from: 0).then((_) {
+      if (mounted) setState(() => _pos = target);
+    });
   }
 
-  Offset _effectivePos(Size size, MediaQueryData mq) =>
-      _pos ?? Offset(size.width - _w - _margin, mq.padding.top + _margin);
+  Offset _effectivePos(Size size, MediaQueryData mq) => _clamp(_pos ?? _area(size, mq).topRight, _area(size, mq));
 
   @override
   Widget build(BuildContext context) {
@@ -709,7 +853,7 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
     final size = mq.size;
     final cur = _effectivePos(size, mq);
 
-    Widget tile = ClipRRect(
+    final tile = ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: Stack(fit: StackFit.expand, children: [
         VideoTrackRenderer(
@@ -718,17 +862,20 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
           mirrorMode: widget.mirror ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off,
         ),
         // Subtle dark gradient at the top so the icon is always visible.
-        Positioned(
-          top: 0, left: 0, right: 0, height: 36,
+        const Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 36,
           child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                  colors: [Colors.black38, Colors.transparent]),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.black38, Colors.transparent]),
             ),
           ),
         ),
         Positioned(
-          right: 6, top: 6,
+          right: 6,
+          top: 6,
           child: Container(
             decoration: const BoxDecoration(color: Colors.black38, shape: BoxShape.circle),
             padding: const EdgeInsets.all(4),
@@ -739,25 +886,23 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
     );
 
     return AnimatedBuilder(
-      animation: _snapAnim,
+      animation: _snapCtrl,
       builder: (context, child) {
         final pos = _snapCtrl.isAnimating ? _snapAnim.value : cur;
         return Positioned(
-          left: pos.dx, top: pos.dy, width: _w, height: _h,
-          child: GestureDetector(
-            onPanUpdate: (d) {
+          left: pos.dx,
+          top: pos.dy,
+          width: _w,
+          height: _h,
+          // Moves as soon as the finger does (no long press), tap flips.
+          child: ImmediateDrag(
+            onUpdate: (d) {
               if (_snapCtrl.isAnimating) _snapCtrl.stop();
-              setState(() {
-                final prev = _pos ?? Offset(size.width - _w - _margin, mq.padding.top + _margin);
-                _pos = Offset(
-                  (prev.dx + d.delta.dx).clamp(0.0, size.width - _w),
-                  (prev.dy + d.delta.dy).clamp(mq.padding.top, size.height - _h - mq.padding.bottom),
-                );
-              });
+              setState(() => _pos = _clamp(_effectivePos(size, mq) + d, _area(size, mq)));
             },
-            onPanEnd: (_) => _snapToCorner(size, mq),
+            onEnd: (_) => _snapToCorner(size, mq),
             onTap: widget.onFlip,
-            child: child,
+            child: child!,
           ),
         );
       },
@@ -769,4 +914,34 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
       ),
     );
   }
+}
+
+/// The line under the name on the call screen, from the call's state alone
+/// (CallSession, kept by CallController from the call doc and the media
+/// connection). "Ringing..." only once the other phone acknowledged the
+/// invitation (ackCall); before that "Calling...", whatever their online
+/// status says.
+String callStatusLabel(CallSession s, DateTime now) {
+  String clock(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final sec = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return d.inHours > 0 ? '${d.inHours}:$m:$sec' : '$m:$sec';
+  }
+  if (s.reconnecting && s.phase != CallPhase.ended) return 'Reconnecting...';
+  return switch (s.phase) {
+    CallPhase.ringing when s.isOutgoing => s.signaling ? 'Connecting...' : (s.reached ? 'Ringing...' : 'Calling...'),
+    CallPhase.ringing => 'Incoming call',
+    CallPhase.connecting => 'Connecting call...',
+    CallPhase.connected => s.remoteOnHold ? 'On hold' : clock(now.difference(s.connectedAt ?? now)),
+    CallPhase.ended => switch (s.endReason) {
+        CallEndReason.busy => '${s.otherName} is on another call',
+        CallEndReason.rejected => 'Call declined',
+        // Nobody answered: their phone rang, or it was never reached.
+        CallEndReason.missed => s.isOutgoing && !s.reached ? 'User unavailable' : 'No answer',
+        CallEndReason.failed => s.error ?? 'Call failed',
+        // I ended it before it was answered.
+        CallEndReason.hangup when s.isOutgoing && s.connectedAt == null => 'Call cancelled',
+        _ => 'Call ended',
+      },
+  };
 }

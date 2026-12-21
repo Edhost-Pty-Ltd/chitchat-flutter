@@ -33,10 +33,14 @@ class CallDoc {
     required this.callee,
     this.participants = const [],
     this.ringingFor = const [],
+    this.heldBy = const {},
+    this.mergedInto,
     this.createdAt,
     this.answeredAt,
+    this.reachedAt,
   });
-
+  /// The callee's phone acknowledged the invitation (functions ackCall).
+  final DateTime? reachedAt;
   final String id;
   final String callerId;
   final String calleeId;
@@ -52,6 +56,12 @@ class CallDoc {
 
   /// Uids still being rung (added participants that have not answered).
   final List<String> ringingFor;
+
+  /// Uids that put this call on hold (call waiting, functions holdCall).
+  final Set<String> heldBy;
+
+  /// This call was merged into that one (functions mergeCalls): move there.
+  final String? mergedInto;
   final DateTime? createdAt;
   final DateTime? answeredAt;
 
@@ -70,8 +80,11 @@ class CallDoc {
       callee: CallParty.fromMap(readMap(m['callee'])),
       participants: readStringList(m['participants']),
       ringingFor: readStringList(m['ringingFor']),
+      heldBy: readMap(m['heldBy']).keys.toSet(),
+      mergedInto: readString(m['mergedInto']),
       createdAt: readTime(m['createdAt']),
       answeredAt: readTime(m['answeredAt']),
+      reachedAt: readTime(m['reachedAt']),
     );
   }
 }
@@ -89,6 +102,9 @@ class CallHistoryEntry {
     this.durationSec,
     this.createdAt,
     this.seen = true,
+    this.participants = const [],
+    this.otherNames = const {},
+    this.ongoing = false,
   });
 
   final String callId;
@@ -103,6 +119,19 @@ class CallHistoryEntry {
   final int? durationSec;
   final DateTime? createdAt;
   final bool seen;
+
+  /// Group calls: everyone else on it (empty for a 1:1 call).
+  final List<String> participants;
+
+  /// Their names on the server, for anyone this phone cannot name.
+  final Map<String, String> otherNames;
+
+  /// The call is still going (I missed being added): I can join it. Older
+  /// than calls live (3 h) counts as over.
+  final bool ongoing;
+  bool get isGroup => participants.length > 1;
+  bool get stillGoing =>
+      ongoing && (createdAt == null || DateTime.now().difference(createdAt!) < const Duration(hours: 3));
 
   bool get missed => status == 'missed';
   bool get incoming => direction == 'incoming';
@@ -121,6 +150,12 @@ class CallHistoryEntry {
       durationSec: (m['durationSec'] as num?)?.toInt(),
       createdAt: readTime(m['createdAt']),
       seen: m['seen'] != false,
+      participants: readStringList(m['participants']),
+      otherNames: {
+        for (final e in readMap(m['otherNames']).entries)
+          if (e.value is String) e.key: e.value as String,
+      },
+      ongoing: m['ongoing'] == true,
     );
   }
 }

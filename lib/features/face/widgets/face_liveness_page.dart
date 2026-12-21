@@ -76,6 +76,10 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
   bool _done = false;
   int _frame = 0;
   Size? _upright;
+
+  /// iOS sent the frames sideways (its rotation was not applied): the
+  /// preview is turned a quarter here and ML Kit is told the same.
+  bool _rotatePreview = false;
   Face? _meshFace;
   FaceGuidance _guidance = FaceGuidance.noFace;
   int _stepIndex = 0;
@@ -90,6 +94,9 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
   @override
   void initState() {
     super.initState();
+    // The face check is done in portrait. A turned phone (or one lying flat)
+    // otherwise gave a sideways camera picture on some devices.
+    unawaited(SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]).catchError((_) {}));
     unawaited(
       ScreenBrightness.instance
           .setApplicationScreenBrightness(1.0)
@@ -116,6 +123,8 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
     }
     _detector.close();
     _meshDetector.close();
+    // Back to every orientation the app allows (Info.plist / manifest).
+    unawaited(SystemChrome.setPreferredOrientations(const []).catchError((_) {}));
     unawaited(
       ScreenBrightness.instance.resetApplicationScreenBrightness().catchError(
         (_) {},
@@ -144,6 +153,11 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
         await controller.dispose();
         return;
       }
+      // Frames and preview always upright for a phone held in portrait,
+      // whatever the plugin reads from the motion sensor at this moment.
+      try {
+        await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      } catch (_) {}
       _description = front;
       setState(() => _camera = controller);
       _clock.start();
@@ -165,8 +179,15 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
     final raw = Size(image.width.toDouble(), image.height.toDouble());
     InputImageRotation rotation;
     if (PlatformInfo.isIOS) {
-      rotation = InputImageRotation.rotation0deg;
-      _upright = raw;
+      // The plugin rotates iOS frames to the locked portrait orientation.
+      // If one still arrives sideways, turn it here (preview and ML Kit)
+      // instead of showing the face on its side.
+      final sideways = raw.width > raw.height;
+      rotation = sideways ? InputImageRotation.rotation90deg : InputImageRotation.rotation0deg;
+      _upright = sideways ? Size(raw.height, raw.width) : raw;
+      if (sideways != _rotatePreview && mounted) {
+        setState(() => _rotatePreview = sideways);
+      }
     } else {
       rotation =
           InputImageRotationValue.fromRawValue(d.sensorOrientation) ??
@@ -301,9 +322,7 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
       FaceGuidance.lookStraight => 'Look straight at the camera',
       FaceGuidance.openEyes => 'Open your eyes',
       FaceGuidance.relaxFace => 'Relax your face',
-      FaceGuidance.holdStill => 'Hold still…',
-      FaceGuidance.turnMoreLeft => 'Turn a bit more to the left',
-      FaceGuidance.turnMoreRight => 'Turn a bit more to the right',
+      FaceGuidance.holdStill => 'Hold still…', 
       FaceGuidance.lookMoreUp => 'Look a bit higher',
       FaceGuidance.lookMoreDown => 'Look a bit lower',
       FaceGuidance.smileMore => 'Smile a bit more',
@@ -311,7 +330,7 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
       FaceGuidance.keepEyesClosed => 'Keep your eyes closed',
       FaceGuidance.blinkAgain => 'Blink again',
       FaceGuidance.suspiciousMovement => 'Move naturally',
-      FaceGuidance.stepCompleted => 'Great!',
+      FaceGuidance.stepCompleted => 'Great!', 
       FaceGuidance.capturing => _captured ? 'Done ✓' : 'Hold still, capturing…',
       _ => step?.title ?? 'Follow the prompt',
     };
@@ -480,7 +499,9 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
                                       child: Stack(
                                         fit: StackFit.expand,
                                         children: [
-                                          CameraPreview(camera),
+                                          _rotatePreview
+                                              ? RotatedBox(quarterTurns: 1, child: camera.buildPreview())
+                                              : CameraPreview(camera),
                                           CustomPaint(
                                             painter: _MeshPainter(
                                               _meshFace,

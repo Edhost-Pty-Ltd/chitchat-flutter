@@ -126,6 +126,8 @@ export const confirmFaceVerification = onCall(
         {
           enrolled: true,
           lastVerifiedAt: FieldValue.serverTimestamp(),
+          // A report asked for this check (triggers onReportCreated); it is done.
+          recheckRequired: false,
           ...(payload.purpose === 'self_registration_face_enrollment' ? { enrolledAt: FieldValue.serverTimestamp() } : {}),
         },
         { merge: true },

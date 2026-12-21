@@ -62,6 +62,54 @@ async function filterAddable(actor: string, targets: string[]): Promise<{ allowe
   return { allowed, refused };
 }
 
+/**
+ * The direct chat between [a] and [b], created if missing (both inbox rows;
+ * [b]'s stays hidden until a message arrives). Callers check privacy.
+ */
+export async function ensureDirectChat(a: string, b: string): Promise<string> {
+  const chatId = directChatId(a, b);
+  const chatRef = db.collection('chats').doc(chatId);
+  const created = await db.runTransaction(async (tx) => {
+    if ((await tx.get(chatRef)).exists) return false;
+    tx.set(chatRef, {
+      type: 'direct', members: [a, b].sort(), admins: [], createdBy: a,
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), lastMessage: null,
+    });
+    for (const [me, them] of [[a, b], [b, a]]) {
+      tx.set(db.doc(`users/${me}/inbox/${chatId}`), {
+        chatId, type: 'direct', otherUid: them, title: null, photoPath: null, lastMessage: null,
+        unreadCount: 0, pinned: false, archived: false, hidden: me !== a, mutedUntil: null, clearedAt: null,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    return true;
+  });
+  if (created) await writePeers([a, b], chatId);
+  return chatId;
+}
+
+/**
+ * The chat with myself ("Name (You)", WhatsApp): notes, and the meeting
+ * reminders ChitChat Calendar posts there. Its only member is [uid].
+ */
+export async function ensureSelfChat(uid: string): Promise<string> {
+  const chatId = directChatId(uid, uid);
+  const chatRef = db.collection('chats').doc(chatId);
+  await db.runTransaction(async (tx) => {
+    if ((await tx.get(chatRef)).exists) return;
+    tx.set(chatRef, {
+      type: 'direct', self: true, members: [uid], admins: [], createdBy: uid,
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), lastMessage: null,
+    });
+    tx.set(db.doc(`users/${uid}/inbox/${chatId}`), {
+      chatId, type: 'direct', otherUid: uid, title: null, photoPath: null, lastMessage: null,
+      unreadCount: 0, pinned: false, archived: false, hidden: false, mutedUntil: null, clearedAt: null,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return chatId;
+}
+
 const directSchema = z.object({ otherUid: z.string().min(1).max(128) });
 
 export const createDirectChat = onCall({ region: REGION }, async (request) => {

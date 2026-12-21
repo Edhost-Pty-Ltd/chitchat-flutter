@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../contacts/data/contacts_repository.dart';
 
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/routing/routes.dart';
@@ -11,13 +12,14 @@ import '../../../core/widgets/state_views.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/domain/user_profile.dart';
 import '../../status/widgets/status_privacy_sheet.dart';
+import 'last_seen_privacy_screen.dart';
 
 /// Settings > Privacy (RN PrivacySettingsScreen).
 ///
 /// Where each choice is enforced: profile photo by storage.rules, about by
 /// matchContacts, groups by createGroup/updateGroup, calls by startCall.
-/// Last seen lives in the Realtime Database, which any signed-in user may
-/// read, so it offers only Everyone or Nobody (Nobody stops publishing it).
+/// Last seen and online: LastSeenPrivacyScreen (enforced by the Realtime
+/// Database rules through the presence access lists).
 class PrivacyScreen extends ConsumerWidget {
   const PrivacyScreen({super.key});
 
@@ -57,15 +59,15 @@ class PrivacyScreen extends ConsumerWidget {
           }
 
           const all = PrivacyLevel.values;
-          final lastSeen = p.lastSeen == PrivacyLevel.nobody ? PrivacyLevel.nobody : PrivacyLevel.everyone;
           return ListView(
             children: [
               const SectionHeader('WHO CAN SEE'),
               ListTile(
                 leading: const Icon(Icons.schedule),
                 title: const Text('Last seen & online'),
-                subtitle: Text(lastSeen.label),
-                onTap: () => pick('Last seen & online', lastSeen, const [PrivacyLevel.everyone, PrivacyLevel.nobody], (v) => save(p.copyWith(lastSeen: v))),
+                subtitle: Text(LastSeenPrivacyScreen.label(p)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LastSeenPrivacyScreen())),
               ),
               ListTile(
                 leading: const Icon(Icons.account_circle_outlined),
@@ -101,7 +103,9 @@ class PrivacyScreen extends ConsumerWidget {
               SwitchListTile.adaptive(
                 secondary: const Icon(Icons.done_all),
                 title: const Text('Read receipts'),
-                subtitle: Text(p.readReceipts ? "On — contacts see when you've read their messages" : "Off — people won't see when you've read their messages"),
+                subtitle: Text(p.readReceipts
+                    ? 'Allow people you chat with to know when you have read their messages.'
+                    : "Off — you won't send or see read receipts in one-to-one chats. Groups always have them."),
                 value: p.readReceipts,
                 onChanged: (v) async {
                   if (!v) {
@@ -159,12 +163,12 @@ class BlockedScreen extends ConsumerWidget {
           children: [
             for (final b in list)
               ListTile(
-                leading: Avatar(name: b.displayName ?? '', photoPath: b.photoPath, size: 44),
-                title: Text(b.displayName?.isNotEmpty == true ? b.displayName! : prettyPhone(b.phoneNumber)),
+                leading: Avatar(name: _blockedName(ref, b), photoPath: b.photoPath, size: 44),
+                title: Text(_blockedName(ref, b)),
                 subtitle: Text(_blockedWhen(b.blockedAt)),
                 trailing: TextButton(
                   onPressed: () async {
-                    final name = b.displayName ?? 'this contact';
+                    final name = _blockedName(ref, b);
                     final ok = await confirm(
                       context,
                       title: 'Unblock contact',
@@ -191,4 +195,14 @@ class BlockedScreen extends ConsumerWidget {
     if (days == 1) return 'Blocked yesterday';
     return 'Blocked ${daySeparator(t)}';
   }
+}
+
+/// A blocked person as this phone's contacts know them, else their number.
+String _blockedName(WidgetRef ref, BlockedUser b) {
+  final phone = b.phoneNumber;
+  final saved = ref.watch(savedNameProvider(b.uid)) ??
+      (phone == null ? null : ref.watch(contactsProvider).value?.namesByPhone[phone]);
+  if (saved != null && saved.isNotEmpty) return saved;
+  if (phone != null && phone.isNotEmpty) return prettyPhone(phone);
+  return b.displayName?.isNotEmpty == true ? b.displayName! : 'this contact';
 }

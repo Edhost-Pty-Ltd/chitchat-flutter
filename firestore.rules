@@ -52,6 +52,18 @@ service cloud.firestore {
         && (!('business' in changed()) || resource.data.accountType == 'business')
         && request.resource.data.updatedAt == request.time;
 
+      // Personal reminders, so ChitChat Calendar can message before them
+      // (functions calendarReminders moves nextNoticeAt / noticesSent).
+      match /reminders/{reminderId} {
+        allow read, delete: if isMe(uid);
+        allow create, update: if isMe(uid) && !isCompanion()
+          && request.resource.data.keys().hasOnly(['title', 'note', 'at', 'nextNoticeAt', 'noticesSent', 'createdAt'])
+          && str(request.resource.data.title, 200) && optStr(request.resource.data.get('note', null), 1000)
+          && request.resource.data.at is timestamp
+          && request.resource.data.nextNoticeAt is timestamp && request.resource.data.nextNoticeAt <= request.resource.data.at
+          && request.resource.data.noticesSent == [];
+      }
+
       match /private/{doc} {
         allow read: if isMe(uid);
         // private/face is written by confirmFaceVerification only.
@@ -75,8 +87,9 @@ service cloud.firestore {
         allow read: if isMe(uid);
         allow create, delete: if false;
         allow update: if isMe(uid)
-          && onlyChanged(['pinned', 'archived', 'mutedUntil', 'hidden', 'clearedAt', 'unreadCount', 'labelIds', 'lastReadAt'])
+          && onlyChanged(['pinned', 'archived', 'mutedUntil', 'hidden', 'clearedAt', 'unreadCount', 'labelIds', 'lastReadAt', 'privateReadAt'])
           && (!('unreadCount' in changed()) || request.resource.data.unreadCount == 0)
+          && (!('privateReadAt' in changed()) || request.resource.data.privateReadAt == request.time)
           && (!('clearedAt' in changed()) || request.resource.data.clearedAt == request.time);
       }
 
@@ -108,6 +121,14 @@ service cloud.firestore {
       }
 
       match /statusMutes/{otherUid} { allow read, write: if isMe(uid); }
+      // "Get notifications" on someone's status: I subscribe to {uid}'s new
+      // statuses (functions onStatusReshared tells me, if I may see them).
+      match /statusSubscribers/{subscriberUid} {
+        allow read: if isMe(uid) || isMe(subscriberUid);
+        allow delete: if isMe(subscriberUid);
+        allow create: if isMe(subscriberUid) && subscriberUid != uid
+          && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
+      }
       // Expired statuses moved here by cleanupExpiredStatuses (30 days).
       match /statusArchive/{statusId} { allow read, delete: if isMe(uid); allow create, update: if false; }
 
@@ -154,8 +175,18 @@ service cloud.firestore {
         function validPayload() {
           return newMsg().keys().hasOnly(['senderId', 'type', 'subtype', 'text', 'media', 'replyTo', 'forwarded',
                                           'location', 'contact', 'poll', 'catalogItem', 'order', 'statusReply',
-                                          'mentions', 'createdAt', 'deliveredTo', 'readBy', 'reactions'])
-            && newMsg().type in ['text', 'image', 'video', 'voice', 'file', 'location', 'contact', 'poll', 'catalog', 'order']
+                                          'mentions', 'createdAt', 'deliveredTo', 'readBy', 'reactions', 'viewOnce', 'albumId', 'tasks'])
+            && optStr(newMsg().get('albumId', null), 64)
+            && (newMsg().get('viewOnce', null) == null || (newMsg().viewOnce == true && newMsg().type == 'voice'))
+            && newMsg().type in ['text', 'image', 'video', 'voice', 'file', 'location', 'contact', 'poll', 'catalog', 'order', 'tasks']
+            // Task list: up to 50 items, ends within 8 days (ticks go through toggleTask).
+            && (newMsg().get('tasks', null) == null || newMsg().type == 'tasks')
+            && (newMsg().type != 'tasks' || (newMsg().get('subtype', null) == null
+                && newMsg().tasks is map && newMsg().tasks.keys().hasOnly(['title', 'items', 'expiresAt'])
+                && newMsg().tasks.items is list && newMsg().tasks.items.size() >= 1 && newMsg().tasks.items.size() <= 50
+                && newMsg().tasks.expiresAt is timestamp && newMsg().tasks.expiresAt > request.time
+                && newMsg().tasks.expiresAt < request.time + duration.value(8, 'd')
+                && optStr(newMsg().tasks.get('title', null), 200)))
             && optStr(newMsg().get('text', null), 8192)
             && (newMsg().get('media', null) == null
                 || (newMsg().media.path is string && newMsg().media.path.matches('^chats/' + chatId + '/.+')))
@@ -179,11 +210,33 @@ service cloud.firestore {
         function ownKeyOnly(field) {
           return request.resource.data.get(field, {}).diff(resource.data.get(field, {})).affectedKeys().hasOnly([me()]);
         }
+        // A receipt is my own key, added once, stamped by the server.
+        function newReceipt(field) {
+          return !(field in changed())
+            || (ownKeyOnly(field) && !(me() in resource.data.get(field, {}))
+                && request.resource.data[field][me()] == request.time);
+        }
+        // Read receipts: always in groups; in one-to-one chats only from
+        // people who share them (Settings > Privacy > Read receipts).
+        function mySettings() { return /databases/$(database)/documents/users/$(me())/private/settings; }
+        function mayShareRead() {
+          return !('readBy' in changed()) || chat().type == 'group' || !exists(mySettings())
+            || get(mySettings()).data.get('privacy', {}).get('readReceipts', true) != false;
+        }
 
         allow update: if isMember(chatId) && (
           // Delivery / read receipts: recipients set their own key.
           (onlyChanged(['deliveredTo', 'readBy']) && resource.data.senderId != me()
-            && ownKeyOnly('deliveredTo') && ownKeyOnly('readBy'))
+            && newReceipt('deliveredTo') && newReceipt('readBy') && mayShareRead())
+          // I played someone's voice message (reported whatever the read
+          // receipts setting, WhatsApp).
+          || (onlyChanged(['playedBy']) && resource.data.type == 'voice' && resource.data.senderId != me()
+            && newReceipt('playedBy'))
+          // A recipient played a view-once voice note (once: the key is new).
+          || (onlyChanged(['openedBy']) && resource.data.get('viewOnce', false) == true
+            && resource.data.senderId != me() && ownKeyOnly('openedBy')
+            && !(me() in resource.data.get('openedBy', {}))
+            && request.resource.data.openedBy[me()] == request.time)
           // Pin / unpin (any member, WhatsApp).
           || (onlyChanged(['pinnedAt', 'pinnedBy'])
               && (request.resource.data.get('pinnedAt', null) == null
@@ -266,6 +319,12 @@ service cloud.firestore {
         allow create: if viewerOfStatus() && viewerUid == me() && !isCompanion()
           && request.resource.data.keys().hasOnly(['viewedAt', 'viewerName']) && request.resource.data.viewedAt == request.time;
         allow update, delete: if false;
+      }
+
+      // Who reshared it (functions onStatusReshared): the owner sees them.
+      match /reshares/{uid} {
+        allow read: if signedIn() && (status().ownerId == me() || uid == me());
+        allow write: if false;
       }
 
       match /reactions/{uid} {

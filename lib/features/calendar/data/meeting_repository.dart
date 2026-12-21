@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -12,6 +13,7 @@ import '../../../core/firebase/functions_api.dart';
 import '../../../core/storage/local_prefs.dart';
 import '../../../core/utils/firestore_parsing.dart';
 import '../../business/domain/business_hours.dart' show ensureTimeZones;
+import 'calendar_chat.dart' show mirrorReminder, unmirrorReminder;
 
 /// meetings/{id}, written by the createMeeting / endMeeting functions.
 class Meeting {
@@ -173,16 +175,14 @@ class MeetingRepository {
 
   /// Schedule this device's reminders for upcoming meetings (and cancel ended
   /// ones). Safe to call on every change: ids are stable per meeting+offset.
+  ///
+  /// ChitChat Calendar now messages (with a push) at 60, 30, 15, 10, 5 and
+  /// 2 minutes and at the start, so the phone's own alarms would come twice:
+  /// any scheduled earlier are cancelled.
   Future<void> syncMeetingReminders(List<Meeting> meetings) async {
     for (final m in meetings) {
-      for (final minutes in m.reminders) {
-        final key = 'meeting:${m.id}:$minutes';
-        if (m.ended) {
-          await _notifications.cancel(id: _notificationId(key));
-          continue;
-        }
-        final label = minutes >= 60 ? '${minutes ~/ 60} hr' : '$minutes min';
-        await _schedule(key, m.startsAt.subtract(Duration(minutes: minutes)), '🗓 ${m.title}', 'Starts in $label');
+      for (final minutes in {...m.reminders, ...kMeetingReminders}) {
+        await _notifications.cancel(id: _notificationId('meeting:${m.id}:$minutes'));
       }
     }
   }
@@ -200,8 +200,8 @@ class MeetingRepository {
   Future<void> _saveReminders(List<Reminder> list) => _prefs.setString(_remindersKey, jsonEncode(list.map((r) => r.toJson()).toList()));
 
   Future<Reminder> addReminder({required String title, required String note, required DateTime at}) async {
+    // ChitChat Calendar messages for it (calendar_chat.dart mirrorReminder).
     final r = Reminder(id: const Uuid().v4(), title: title, note: note, at: at);
-    await _schedule('reminder:${r.id}', at, 'CC Calendar · $title', note.isEmpty ? 'Your reminder is due.' : note);
     await _saveReminders([...reminders(), r]);
     return r;
   }
@@ -236,13 +236,18 @@ class RemindersController extends Notifier<List<Reminder>> {
   List<Reminder> build() => ref.read(meetingRepositoryProvider).reminders();
 
   Future<void> add({required String title, required String note, required DateTime at}) async {
-    await ref.read(meetingRepositoryProvider).addReminder(title: title, note: note, at: at);
+    final r = await ref.read(meetingRepositoryProvider).addReminder(title: title, note: note, at: at);
     state = ref.read(meetingRepositoryProvider).reminders();
+    // On the server too, so ChitChat Calendar messages an hour before.
+    final uid = ref.read(currentUidProvider);
+    if (uid != null) unawaited(mirrorReminder(ref.read(firestoreProvider), uid, r).catchError((_) {}));
   }
 
   Future<void> remove(String id) async {
     await ref.read(meetingRepositoryProvider).deleteReminder(id);
     state = ref.read(meetingRepositoryProvider).reminders();
+    final uid = ref.read(currentUidProvider);
+    if (uid != null) unawaited(unmirrorReminder(ref.read(firestoreProvider), uid, id).catchError((_) {}));
   }
 }
 

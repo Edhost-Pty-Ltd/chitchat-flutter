@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:no_screenshot/no_screenshot.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/firebase/firebase_providers.dart';
@@ -21,7 +22,13 @@ import '../../chats/widgets/report_sheet.dart';
 import '../../media/widgets/storage_image.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
+import '../../devices/companion_guard.dart';
+import '../data/status_media_cache.dart';
+import '../widgets/status_video_thumb.dart';
 import '../data/status_repository.dart';
+import '../providers/status_upload.dart';
+import 'status_composer_screen.dart';
+import '../widgets/status_actions.dart';
 import '../domain/status_models.dart';
 
 /// Full-screen status viewer (RN StatusViewer). [queue] is the order of
@@ -104,6 +111,7 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
 
   @override
   void dispose() {
+    _protect(false);
     _progress.dispose();
     _video?.removeListener(_syncVideoProgress);
     _video?.dispose();
@@ -175,9 +183,22 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     return const [];
   }
 
+  // ── Screenshot protection ──
+  // Someone else's status that does not allow resharing cannot be
+  // screenshotted or screen-recorded while it is on screen (blank capture on
+  // iOS, FLAG_SECURE on Android). Mine, and reshareable ones, can.
+  bool _protected = false;
+  void _protect(bool on) {
+    if (on == _protected) return;
+    _protected = on;
+    final ns = NoScreenshot.instance;
+    unawaited((on ? ns.screenshotOff() : ns.screenshotOn()).catchError((_) => false));
+  }
+
   /// Start showing [s]: reset the bar, load video, record the view.
   Future<void> _show(StatusItem s) async {
     _shownId = s.id;
+    _protect(!_isMine && !s.allowReshare);
     _progress
       ..stop()
       ..value = 0;
@@ -202,8 +223,27 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     }
     if (s.isVideo && s.mediaPath != null) {
       try {
-        final url = await ref.read(mediaServiceProvider).url(s.mediaPath!);
-        final c = VideoPlayerController.networkUrl(Uri.parse(url));
+        // Downloaded already (StatusPrefetcher): play the file. Otherwise
+        // stream it now and keep a copy for next time.
+        final cache = ref.read(statusMediaCacheProvider);
+        final local = await cache.cached(s.mediaPath!);
+        final VideoPlayerController c;
+        if (local != null) {
+          c = VideoPlayerController.file(local);
+        } else {
+          final url = await ref.read(mediaServiceProvider).url(s.mediaPath!);
+          if (!mounted) return;
+          c = VideoPlayerController.networkUrl(Uri.parse(url));
+          // Keep a copy (and its thumbnail) for the next time.
+          final path = s.mediaPath!;
+          // The app's container outlives this screen (the download may not).
+          final container = ProviderScope.containerOf(context, listen: false);
+          unawaited(cache.fetch(path).then((f) async {
+            if (f != null && s.thumbPath == null && await cache.videoThumb(path) != null) {
+              container.invalidate(statusVideoThumbProvider(path));
+            }
+          }));
+        }
         await c.initialize();
         if (!mounted || _shownId != s.id) {
           await c.dispose();
@@ -226,9 +266,16 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     } else if (s.isVoice && s.mediaPath != null) {
       _progress.duration = s.showFor;
       try {
-        final url = await ref.read(mediaServiceProvider).url(s.mediaPath!);
+        final cache = ref.read(statusMediaCacheProvider);
+        final local = await cache.cached(s.mediaPath!);
         final p = AudioPlayer();
-        final length = await p.setUrl(url);
+        final Duration? length;
+        if (local != null) {
+          length = await p.setFilePath(local.path);
+        } else {
+          length = await p.setUrl(await ref.read(mediaServiceProvider).url(s.mediaPath!));
+          unawaited(cache.fetch(s.mediaPath!));
+        }
         if (!mounted || _shownId != s.id) {
           await p.dispose();
           return;
@@ -601,6 +648,7 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                           item: s,
                           mine: _isMine,
                           ownerName: name,
+                          onAction: (action) => _menuAction(context, action, s),
                           onPause: _setPaused,
                           onDeleted: () {
                             if (items.length == 1) _close();
@@ -700,15 +748,88 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     );
   }
 
+  /// Save / Forward from the menu (only offered when the owner allows
+  /// resharing, or for my own status).
+  Future<void> _menuAction(BuildContext context, String action, StatusItem s) async {
+    _setPaused(true);
+    try {
+      switch (action) {
+        case 'save':
+          await StatusActions.save(context, ref, s);
+        case 'forward':
+          await StatusActions.forward(context, ref, s);
+      }
+    } finally {
+      if (mounted) _setPaused(false);
+    }
+  }
+
   Future<void> _handleReshare(
     BuildContext context,
     WidgetRef ref,
     StatusItem s,
   ) async {
+    // Nothing is posted from here: the reshare opens the same preview as a
+    // new status (caption editable), so a stray tap never reposts it.
     _setPaused(true);
-    // Hook your reshare repository/navigation flow here.
-    showSnack(context, 'Reshare ready for this status');
-    _setPaused(false);
+    try {
+      if (await blockIfCompanion(context, 'reshare status updates')) return;
+      if (!context.mounted) return;
+      final nav = Navigator.of(context, rootNavigator: true);
+      switch (s.type) {
+        case StatusType.image || StatusType.video:
+          final path = s.mediaPath;
+          if (path == null) return;
+          final file = await runWithProgress(
+            context,
+            () => ref.read(mediaServiceProvider).download(path),
+            label: 'Preparing...',
+          );
+          if (file == null || !context.mounted) return;
+          await nav.push(MaterialPageRoute<void>(
+            builder: (_) => StatusMediaComposer(
+              file: file,
+              isVideo: s.isVideo,
+              initialCaption: s.caption,
+              resharedFrom: s.id,
+            ),
+          ));
+        case StatusType.text:
+          await nav.push(MaterialPageRoute<void>(
+            builder: (_) => StatusComposerScreen(
+              initialText: s.text,
+              initialBackground: s.backgroundColor,
+              resharedFrom: s.id,
+            ),
+          ));
+        case StatusType.voice:
+          final path = s.mediaPath;
+          if (path == null) return;
+          final ok = await confirm(
+            context,
+            title: 'Reshare this voice status?',
+            message: 'It is posted to your status for your contacts.',
+            confirmLabel: 'Reshare',
+          );
+          if (!ok || !context.mounted) return;
+          final file = await runWithProgress(
+            context,
+            () => ref.read(mediaServiceProvider).download(path),
+            label: 'Preparing...',
+          );
+          if (file == null) return;
+          ref.read(statusUploadsProvider.notifier).postVoice(
+                file: file,
+                durationMs: s.durationMs ?? 15000,
+                backgroundColor: s.backgroundColor ?? kStatusColours.first.bg,
+                resharedFrom: s.id,
+              );
+      }
+    } catch (e) {
+      if (context.mounted) showError(context, e);
+    } finally {
+      if (mounted) _setPaused(false);
+    }
   }
 
   Future<void> _showViews(StatusItem s) async {
@@ -976,11 +1097,15 @@ class _Content extends StatelessWidget {
     if (item.isVideo) {
       final v = video;
       if (v == null || !v.value.isInitialized) {
-        return const Center(
-          child: CircularProgressIndicator.adaptive(
-            valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+        // The video's picture while it opens, not a black screen.
+        return Stack(fit: StackFit.expand, children: [
+          StatusVideoThumb(item: item, fit: BoxFit.contain),
+          const Center(
+            child: CircularProgressIndicator.adaptive(
+              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+            ),
           ),
-        );
+        ]);
       }
       return Center(
         child: AspectRatio(
@@ -1008,16 +1133,21 @@ class _Menu extends ConsumerWidget {
     required this.ownerName,
     required this.onPause,
     required this.onDeleted,
+    required this.onAction,
   });
-
   final StatusItem item;
   final bool mine;
   final String ownerName;
   final void Function(bool paused) onPause;
   final VoidCallback onDeleted;
+  /// save | forward (handled by the viewer, which owns the pause state).
+  final Future<void> Function(String action) onAction;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => GlassMenuButton<String>(
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Kept live so the menu shows the right "notifications" item.
+    final alerts = !mine && (ref.watch(statusAlertsProvider(item.ownerId)).value ?? false);
+    return GlassMenuButton<String>(
         icon: Container(
           width: 34,
           height: 34,
@@ -1079,10 +1209,30 @@ class _Menu extends ConsumerWidget {
               }
             case 'report':
               await showReportSheet(context, ref, reportedId: item.ownerId);
+            case 'save' || 'forward':
+              await onAction(v);
+            case 'notify':
+              final on = alerts;
+              await repo.setStatusAlerts(item.ownerId, uid, !on);
+              if (context.mounted) {
+                showSnack(context, on ? "You won't be notified about $ownerName's updates" : "You'll be notified when $ownerName posts");
+              }
           }
           onPause(false);
         },
         items: () => [
+          // The owner allows resharing (or it is mine): save and forward it.
+          // Photos and videos (the gallery takes no audio).
+          if ((mine || item.allowReshare) && (item.type == StatusType.image || item.isVideo) && item.mediaPath != null)
+            const GlassMenuItem('save', 'Save', icon: Ionicons.downloadOutline),
+          if (!mine && item.allowReshare)
+            const GlassMenuItem('forward', 'Forward', icon: Ionicons.arrowRedoOutline),
+          if (!mine)
+            GlassMenuItem(
+              'notify',
+              alerts ? 'Turn off notifications' : 'Get notifications',
+              icon: alerts ? Ionicons.notificationsOffOutline : Ionicons.notificationsOutline,
+            ),
           if (mine && !item.isText && !ref.read(isCompanionProvider))
             const GlassMenuItem('caption', 'Edit caption',
                 icon: Ionicons.createOutline),
@@ -1097,8 +1247,8 @@ class _Menu extends ConsumerWidget {
                 icon: Ionicons.warningOutline, destructive: true),
         ],
       );
+  }
 }
-
 class _ViewsButton extends ConsumerWidget {
   const _ViewsButton({
     required this.item,
@@ -1177,6 +1327,10 @@ final statusViewsProvider =
     StreamProvider.autoDispose.family<List<StatusView>, String>(
   (ref, id) => ref.watch(statusRepositoryProvider).watchViews(id),
 );
+/// Who reshared a status of mine (repeat icon in the viewers list).
+final statusResharesProvider = StreamProvider.autoDispose.family<Set<String>, String>(
+  (ref, id) => ref.watch(statusRepositoryProvider).watchReshares(id),
+);
 final statusReactionsProvider =
     StreamProvider.autoDispose.family<List<StatusReaction>, String>(
   (ref, id) => ref.watch(statusRepositoryProvider).watchReactions(id),
@@ -1196,6 +1350,7 @@ class StatusViewersSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final views = ref.watch(statusViewsProvider(item.id)).value ?? const [];
+    final reshared = ref.watch(statusResharesProvider(item.id)).value ?? const <String>{};
     final liked = {
       for (final r in ref.watch(statusReactionsProvider(item.id)).value ??
           const <StatusReaction>[])
@@ -1230,7 +1385,20 @@ class StatusViewersSheet extends ConsumerWidget {
                               title: Text(name.isEmpty
                                   ? (v.viewerName ?? 'Contact')
                                   : name),
-                              subtitle: Text(chatListStamp(v.viewedAt)),
+                              // Reshared it: the repeat icon right before
+                              // the time they viewed it.
+                              subtitle: Row(children: [
+                                if (reshared.contains(v.viewerUid)) ...[
+                                  Tooltip(
+                                    message: 'Reshared your status',
+                                    child: Icon(Ionicons.repeat,
+                                        size: 15,
+                                        color: Theme.of(context).colorScheme.primary),
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                Text(chatListStamp(v.viewedAt)),
+                              ]),
                               trailing: liked.contains(v.viewerUid)
                                   ? const Icon(Icons.favorite,
                                       color: Color(0xFFF43F5E))

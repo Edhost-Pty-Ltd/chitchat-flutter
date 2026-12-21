@@ -122,6 +122,37 @@ describe('chats and message fan-out', () => {
     });
     expect(read.get('messagesRead')).toBe(1);
   });
+  it("shows the same ticks in the sender's chat list: delivered, then read, never back", async () => {
+    await setDoc(doc(alice.db, `chats/${chatId}/messages/m2`), {
+      senderId: alice.uid, type: 'text', text: 'Are you coming today?', createdAt: serverTimestamp(),
+      deliveredTo: {}, readBy: {}, reactions: {},
+    });
+    await updateDoc(doc(bob.db, `chats/${chatId}/messages/m2`), { [`deliveredTo.${bob.uid}`]: serverTimestamp() });
+    const delivered = await waitFor(async () => {
+      const s = await getDoc(doc(alice.db, `users/${alice.uid}/inbox/${chatId}`));
+      return s.get('lastStatus.id') === 'm2' && s.get('lastStatus.status') === 'delivered' ? s : null;
+    });
+    expect(delivered.get('lastStatus.status')).toBe('delivered');
+    await updateDoc(doc(bob.db, `chats/${chatId}/messages/m2`), { [`readBy.${bob.uid}`]: serverTimestamp() });
+    await waitFor(async () => {
+      const s = await getDoc(doc(alice.db, `users/${alice.uid}/inbox/${chatId}`));
+      return s.get('lastStatus.status') === 'read' ? s : null;
+    });
+  });
+  it('read receipts off: the reader cannot send one, the sender stays on delivered', async () => {
+    await setDoc(doc(bob.db, `users/${bob.uid}/private/settings`), { privacy: { readReceipts: false } }, { merge: true });
+    await setDoc(doc(alice.db, `chats/${chatId}/messages/m3`), {
+      senderId: alice.uid, type: 'text', text: 'Private?', createdAt: serverTimestamp(),
+      deliveredTo: {}, readBy: {}, reactions: {},
+    });
+    await expect(updateDoc(doc(bob.db, `chats/${chatId}/messages/m3`), { [`readBy.${bob.uid}`]: serverTimestamp() })).rejects.toBeTruthy();
+    await updateDoc(doc(bob.db, `chats/${chatId}/messages/m3`), { [`deliveredTo.${bob.uid}`]: serverTimestamp() });
+    await waitFor(async () => {
+      const s = await getDoc(doc(alice.db, `users/${alice.uid}/inbox/${chatId}`));
+      return s.get('lastStatus.id') === 'm3' && s.get('lastStatus.status') === 'delivered' ? s : null;
+    });
+    await setDoc(doc(bob.db, `users/${bob.uid}/private/settings`), { privacy: { readReceipts: true } }, { merge: true });
+  });
 
   it('does not bump unread for someone who blocked the sender', async () => {
     const { chatId: cChat } = await carol.call<{ chatId: string }>('createDirectChat', { otherUid: alice.uid });
@@ -212,6 +243,20 @@ describe('calls', () => {
     expect(history.get('direction')).toBe('incoming');
   });
 
+  it('"Ringing" only after the callee\'s phone acknowledges the call', async () => {
+    const callId = `call-ack-${Date.now()}`;
+    await alice.call('startCall', { callId, calleeUid: dave.uid, type: 'audio' });
+    expect((await getDoc(doc(alice.db, `calls/${callId}`))).get('reachedAt')).toBeUndefined();
+    // Only the person being rung can acknowledge it.
+    await alice.call('ackCall', { callId });
+    expect((await getDoc(doc(alice.db, `calls/${callId}`))).get('reachedAt')).toBeUndefined();
+    await expect(carol.call('ackCall', { callId })).rejects.toMatchObject({ code: 'functions/permission-denied' });
+    await dave.call('ackCall', { callId });
+    const call = await getDoc(doc(alice.db, `calls/${callId}`));
+    expect(call.get('reachedAt')).toBeTruthy();
+    expect(call.get(`reachedBy.${dave.uid}`)).toBeTruthy();
+    await alice.call('endCall', { callId });
+  });
   it('records an unanswered call as missed for the callee', async () => {
     const callId = `call-${Date.now()}-m`;
     // Bob -> Carol: Carol has blocked nobody (Alice and Bob blocked Carol earlier, not the reverse).

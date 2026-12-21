@@ -15,7 +15,8 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$LastMessage {
 
- String get id; String get text; String get type; String get senderId; DateTime? get at;
+ String get id; String get text; String get type; String get senderId; DateTime? get at;/// A reply to a status (the chat list shows the status icon first).
+ bool get statusReply;
 /// Create a copy of LastMessage
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -27,20 +28,20 @@ $LastMessageCopyWith<LastMessage> get copyWith => _$LastMessageCopyWithImpl<Last
 @override
 bool operator ==(Object other) {
   final _this = this as LastMessage;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is LastMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.senderId, _this.senderId) || other.senderId == _this.senderId)&&(identical(other.at, _this.at) || other.at == _this.at));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LastMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.senderId, _this.senderId) || other.senderId == _this.senderId)&&(identical(other.at, _this.at) || other.at == _this.at)&&(identical(other.statusReply, _this.statusReply) || other.statusReply == _this.statusReply));
 }
 
 
 @override
 int get hashCode {
   final _this = this as LastMessage;
-  return Object.hash(runtimeType,_this.id,_this.text,_this.type,_this.senderId,_this.at);
+  return Object.hash(runtimeType,_this.id,_this.text,_this.type,_this.senderId,_this.at,_this.statusReply);
 }
 
 @override
 String toString() {
   final _this = this as LastMessage;
-  return 'LastMessage(id: ${_this.id}, text: ${_this.text}, type: ${_this.type}, senderId: ${_this.senderId}, at: ${_this.at})';
+  return 'LastMessage(id: ${_this.id}, text: ${_this.text}, type: ${_this.type}, senderId: ${_this.senderId}, at: ${_this.at}, statusReply: ${_this.statusReply})';
 }
 
 
@@ -51,7 +52,7 @@ abstract mixin class $LastMessageCopyWith<$Res>  {
   factory $LastMessageCopyWith(LastMessage value, $Res Function(LastMessage) _then) = _$LastMessageCopyWithImpl;
 @useResult
 $Res call({
- String id, String text, String type, String senderId, DateTime? at
+ String id, String text, String type, String senderId, DateTime? at, bool statusReply
 });
 
 
@@ -68,14 +69,15 @@ class _$LastMessageCopyWithImpl<$Res>
 
 /// Create a copy of LastMessage
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? text = null,Object? type = null,Object? senderId = null,Object? at = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? text = null,Object? type = null,Object? senderId = null,Object? at = freezed,Object? statusReply = null,}) {
   return _then(LastMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
 as String,senderId: null == senderId ? _self.senderId : senderId // ignore: cast_nullable_to_non_nullable
 as String,at: freezed == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
-as DateTime?,
+as DateTime?,statusReply: null == statusReply ? _self.statusReply : statusReply // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -160,10 +162,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String text,  String type,  String senderId,  DateTime? at)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String text,  String type,  String senderId,  DateTime? at,  bool statusReply)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _LastMessage() when $default != null:
-return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at);case _:
+return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at,_that.statusReply);case _:
   return orElse();
 
 }
@@ -181,10 +183,10 @@ return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String text,  String type,  String senderId,  DateTime? at)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String text,  String type,  String senderId,  DateTime? at,  bool statusReply)  $default,) {final _that = this;
 switch (_that) {
 case _LastMessage():
-return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at);case _:
+return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at,_that.statusReply);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -201,10 +203,10 @@ return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String text,  String type,  String senderId,  DateTime? at)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String text,  String type,  String senderId,  DateTime? at,  bool statusReply)?  $default,) {final _that = this;
 switch (_that) {
 case _LastMessage() when $default != null:
-return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at);case _:
+return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at,_that.statusReply);case _:
   return null;
 
 }
@@ -216,7 +218,7 @@ return $default(_that.id,_that.text,_that.type,_that.senderId,_that.at);case _:
 
 
 class _LastMessage implements LastMessage {
-  const _LastMessage({required this.id, required this.text, required this.type, required this.senderId, this.at});
+  const _LastMessage({required this.id, required this.text, required this.type, required this.senderId, this.at, this.statusReply = false});
   
 
 @override final  String id;
@@ -224,6 +226,8 @@ class _LastMessage implements LastMessage {
 @override final  String type;
 @override final  String senderId;
 @override final  DateTime? at;
+/// A reply to a status (the chat list shows the status icon first).
+@override@JsonKey() final  bool statusReply;
 
 /// Create a copy of LastMessage
 /// with the given fields replaced by the non-null parameter values.
@@ -235,18 +239,18 @@ _$LastMessageCopyWith<_LastMessage> get copyWith => __$LastMessageCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LastMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.text, text) || other.text == text)&&(identical(other.type, type) || other.type == type)&&(identical(other.senderId, senderId) || other.senderId == senderId)&&(identical(other.at, at) || other.at == at));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LastMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.text, text) || other.text == text)&&(identical(other.type, type) || other.type == type)&&(identical(other.senderId, senderId) || other.senderId == senderId)&&(identical(other.at, at) || other.at == at)&&(identical(other.statusReply, statusReply) || other.statusReply == statusReply));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,text,type,senderId,at);
+    return Object.hash(runtimeType,id,text,type,senderId,at,statusReply);
 }
 
 @override
 String toString() {
-    return 'LastMessage(id: $id, text: $text, type: $type, senderId: $senderId, at: $at)';
+    return 'LastMessage(id: $id, text: $text, type: $type, senderId: $senderId, at: $at, statusReply: $statusReply)';
 }
 
 
@@ -257,7 +261,7 @@ abstract mixin class _$LastMessageCopyWith<$Res> implements $LastMessageCopyWith
   factory _$LastMessageCopyWith(_LastMessage value, $Res Function(_LastMessage) _then) = __$LastMessageCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String text, String type, String senderId, DateTime? at
+ String id, String text, String type, String senderId, DateTime? at, bool statusReply
 });
 
 
@@ -274,14 +278,15 @@ class __$LastMessageCopyWithImpl<$Res>
 
 /// Create a copy of LastMessage
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? text = null,Object? type = null,Object? senderId = null,Object? at = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? text = null,Object? type = null,Object? senderId = null,Object? at = freezed,Object? statusReply = null,}) {
   return _then(_LastMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
 as String,senderId: null == senderId ? _self.senderId : senderId // ignore: cast_nullable_to_non_nullable
 as String,at: freezed == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
-as DateTime?,
+as DateTime?,statusReply: null == statusReply ? _self.statusReply : statusReply // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -291,7 +296,12 @@ as DateTime?,
 /// @nodoc
 mixin _$InboxEntry {
 
- String get chatId; ChatType get type; String? get otherUid; String? get title; String? get photoPath; LastMessage? get lastMessage; LastReaction? get lastReaction; int get unreadCount; bool get pinned; bool get archived; bool get hidden; bool get removed; DateTime? get mutedUntil; DateTime? get clearedAt; DateTime? get updatedAt; List<String> get labelIds;
+ String get chatId; ChatType get type; String? get otherUid; String? get title; String? get photoPath; LastMessage? get lastMessage; LastReaction? get lastReaction; int get unreadCount; bool get pinned; bool get archived; bool get hidden; bool get removed; DateTime? get mutedUntil; DateTime? get clearedAt; DateTime? get updatedAt; List<String> get labelIds;/// Read with read receipts off: messages up to here were read privately
+/// and never get a receipt, even if receipts are turned on again.
+ DateTime? get privateReadAt;/// Receipts of my latest message, on my own row (functions
+/// onMessageUpdated): which message, and delivered | read. Applies only
+/// while it is still the last message. See message_status.dart.
+ String? get lastStatusId; String? get lastStatus;
 /// Create a copy of InboxEntry
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -303,20 +313,20 @@ $InboxEntryCopyWith<InboxEntry> get copyWith => _$InboxEntryCopyWithImpl<InboxEn
 @override
 bool operator ==(Object other) {
   final _this = this as InboxEntry;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxEntry&&(identical(other.chatId, _this.chatId) || other.chatId == _this.chatId)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.otherUid, _this.otherUid) || other.otherUid == _this.otherUid)&&(identical(other.title, _this.title) || other.title == _this.title)&&(identical(other.photoPath, _this.photoPath) || other.photoPath == _this.photoPath)&&(identical(other.lastMessage, _this.lastMessage) || other.lastMessage == _this.lastMessage)&&(identical(other.lastReaction, _this.lastReaction) || other.lastReaction == _this.lastReaction)&&(identical(other.unreadCount, _this.unreadCount) || other.unreadCount == _this.unreadCount)&&(identical(other.pinned, _this.pinned) || other.pinned == _this.pinned)&&(identical(other.archived, _this.archived) || other.archived == _this.archived)&&(identical(other.hidden, _this.hidden) || other.hidden == _this.hidden)&&(identical(other.removed, _this.removed) || other.removed == _this.removed)&&(identical(other.mutedUntil, _this.mutedUntil) || other.mutedUntil == _this.mutedUntil)&&(identical(other.clearedAt, _this.clearedAt) || other.clearedAt == _this.clearedAt)&&(identical(other.updatedAt, _this.updatedAt) || other.updatedAt == _this.updatedAt)&&const DeepCollectionEquality().equals(other.labelIds, _this.labelIds));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxEntry&&(identical(other.chatId, _this.chatId) || other.chatId == _this.chatId)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.otherUid, _this.otherUid) || other.otherUid == _this.otherUid)&&(identical(other.title, _this.title) || other.title == _this.title)&&(identical(other.photoPath, _this.photoPath) || other.photoPath == _this.photoPath)&&(identical(other.lastMessage, _this.lastMessage) || other.lastMessage == _this.lastMessage)&&(identical(other.lastReaction, _this.lastReaction) || other.lastReaction == _this.lastReaction)&&(identical(other.unreadCount, _this.unreadCount) || other.unreadCount == _this.unreadCount)&&(identical(other.pinned, _this.pinned) || other.pinned == _this.pinned)&&(identical(other.archived, _this.archived) || other.archived == _this.archived)&&(identical(other.hidden, _this.hidden) || other.hidden == _this.hidden)&&(identical(other.removed, _this.removed) || other.removed == _this.removed)&&(identical(other.mutedUntil, _this.mutedUntil) || other.mutedUntil == _this.mutedUntil)&&(identical(other.clearedAt, _this.clearedAt) || other.clearedAt == _this.clearedAt)&&(identical(other.updatedAt, _this.updatedAt) || other.updatedAt == _this.updatedAt)&&const DeepCollectionEquality().equals(other.labelIds, _this.labelIds)&&(identical(other.privateReadAt, _this.privateReadAt) || other.privateReadAt == _this.privateReadAt)&&(identical(other.lastStatusId, _this.lastStatusId) || other.lastStatusId == _this.lastStatusId)&&(identical(other.lastStatus, _this.lastStatus) || other.lastStatus == _this.lastStatus));
 }
 
 
 @override
 int get hashCode {
   final _this = this as InboxEntry;
-  return Object.hash(runtimeType,_this.chatId,_this.type,_this.otherUid,_this.title,_this.photoPath,_this.lastMessage,_this.lastReaction,_this.unreadCount,_this.pinned,_this.archived,_this.hidden,_this.removed,_this.mutedUntil,_this.clearedAt,_this.updatedAt,const DeepCollectionEquality().hash(_this.labelIds));
+  return Object.hashAll([runtimeType,_this.chatId,_this.type,_this.otherUid,_this.title,_this.photoPath,_this.lastMessage,_this.lastReaction,_this.unreadCount,_this.pinned,_this.archived,_this.hidden,_this.removed,_this.mutedUntil,_this.clearedAt,_this.updatedAt,const DeepCollectionEquality().hash(_this.labelIds),_this.privateReadAt,_this.lastStatusId,_this.lastStatus]);
 }
 
 @override
 String toString() {
   final _this = this as InboxEntry;
-  return 'InboxEntry(chatId: ${_this.chatId}, type: ${_this.type}, otherUid: ${_this.otherUid}, title: ${_this.title}, photoPath: ${_this.photoPath}, lastMessage: ${_this.lastMessage}, lastReaction: ${_this.lastReaction}, unreadCount: ${_this.unreadCount}, pinned: ${_this.pinned}, archived: ${_this.archived}, hidden: ${_this.hidden}, removed: ${_this.removed}, mutedUntil: ${_this.mutedUntil}, clearedAt: ${_this.clearedAt}, updatedAt: ${_this.updatedAt}, labelIds: ${_this.labelIds})';
+  return 'InboxEntry(chatId: ${_this.chatId}, type: ${_this.type}, otherUid: ${_this.otherUid}, title: ${_this.title}, photoPath: ${_this.photoPath}, lastMessage: ${_this.lastMessage}, lastReaction: ${_this.lastReaction}, unreadCount: ${_this.unreadCount}, pinned: ${_this.pinned}, archived: ${_this.archived}, hidden: ${_this.hidden}, removed: ${_this.removed}, mutedUntil: ${_this.mutedUntil}, clearedAt: ${_this.clearedAt}, updatedAt: ${_this.updatedAt}, labelIds: ${_this.labelIds}, privateReadAt: ${_this.privateReadAt}, lastStatusId: ${_this.lastStatusId}, lastStatus: ${_this.lastStatus})';
 }
 
 
@@ -327,7 +337,7 @@ abstract mixin class $InboxEntryCopyWith<$Res>  {
   factory $InboxEntryCopyWith(InboxEntry value, $Res Function(InboxEntry) _then) = _$InboxEntryCopyWithImpl;
 @useResult
 $Res call({
- String chatId, ChatType type, String? otherUid, String? title, String? photoPath, LastMessage? lastMessage, LastReaction? lastReaction, int unreadCount, bool pinned, bool archived, bool hidden, bool removed, DateTime? mutedUntil, DateTime? clearedAt, DateTime? updatedAt, List<String> labelIds
+ String chatId, ChatType type, String? otherUid, String? title, String? photoPath, LastMessage? lastMessage, LastReaction? lastReaction, int unreadCount, bool pinned, bool archived, bool hidden, bool removed, DateTime? mutedUntil, DateTime? clearedAt, DateTime? updatedAt, List<String> labelIds, DateTime? privateReadAt, String? lastStatusId, String? lastStatus
 });
 
 
@@ -344,7 +354,7 @@ class _$InboxEntryCopyWithImpl<$Res>
 
 /// Create a copy of InboxEntry
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? chatId = null,Object? type = null,Object? otherUid = freezed,Object? title = freezed,Object? photoPath = freezed,Object? lastMessage = freezed,Object? lastReaction = freezed,Object? unreadCount = null,Object? pinned = null,Object? archived = null,Object? hidden = null,Object? removed = null,Object? mutedUntil = freezed,Object? clearedAt = freezed,Object? updatedAt = freezed,Object? labelIds = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? chatId = null,Object? type = null,Object? otherUid = freezed,Object? title = freezed,Object? photoPath = freezed,Object? lastMessage = freezed,Object? lastReaction = freezed,Object? unreadCount = null,Object? pinned = null,Object? archived = null,Object? hidden = null,Object? removed = null,Object? mutedUntil = freezed,Object? clearedAt = freezed,Object? updatedAt = freezed,Object? labelIds = null,Object? privateReadAt = freezed,Object? lastStatusId = freezed,Object? lastStatus = freezed,}) {
   return _then(InboxEntry(
 chatId: null == chatId ? _self.chatId : chatId // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
@@ -362,7 +372,10 @@ as bool,mutedUntil: freezed == mutedUntil ? _self.mutedUntil : mutedUntil // ign
 as DateTime?,clearedAt: freezed == clearedAt ? _self.clearedAt : clearedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,updatedAt: freezed == updatedAt ? _self.updatedAt : updatedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,labelIds: null == labelIds ? _self.labelIds : labelIds // ignore: cast_nullable_to_non_nullable
-as List<String>,
+as List<String>,privateReadAt: freezed == privateReadAt ? _self.privateReadAt : privateReadAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,lastStatusId: freezed == lastStatusId ? _self.lastStatusId : lastStatusId // ignore: cast_nullable_to_non_nullable
+as String?,lastStatus: freezed == lastStatus ? _self.lastStatus : lastStatus // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 /// Create a copy of InboxEntry
@@ -459,10 +472,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String chatId,  ChatType type,  String? otherUid,  String? title,  String? photoPath,  LastMessage? lastMessage,  LastReaction? lastReaction,  int unreadCount,  bool pinned,  bool archived,  bool hidden,  bool removed,  DateTime? mutedUntil,  DateTime? clearedAt,  DateTime? updatedAt,  List<String> labelIds)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String chatId,  ChatType type,  String? otherUid,  String? title,  String? photoPath,  LastMessage? lastMessage,  LastReaction? lastReaction,  int unreadCount,  bool pinned,  bool archived,  bool hidden,  bool removed,  DateTime? mutedUntil,  DateTime? clearedAt,  DateTime? updatedAt,  List<String> labelIds,  DateTime? privateReadAt,  String? lastStatusId,  String? lastStatus)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _InboxEntry() when $default != null:
-return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPath,_that.lastMessage,_that.lastReaction,_that.unreadCount,_that.pinned,_that.archived,_that.hidden,_that.removed,_that.mutedUntil,_that.clearedAt,_that.updatedAt,_that.labelIds);case _:
+return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPath,_that.lastMessage,_that.lastReaction,_that.unreadCount,_that.pinned,_that.archived,_that.hidden,_that.removed,_that.mutedUntil,_that.clearedAt,_that.updatedAt,_that.labelIds,_that.privateReadAt,_that.lastStatusId,_that.lastStatus);case _:
   return orElse();
 
 }
@@ -480,10 +493,10 @@ return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPa
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String chatId,  ChatType type,  String? otherUid,  String? title,  String? photoPath,  LastMessage? lastMessage,  LastReaction? lastReaction,  int unreadCount,  bool pinned,  bool archived,  bool hidden,  bool removed,  DateTime? mutedUntil,  DateTime? clearedAt,  DateTime? updatedAt,  List<String> labelIds)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String chatId,  ChatType type,  String? otherUid,  String? title,  String? photoPath,  LastMessage? lastMessage,  LastReaction? lastReaction,  int unreadCount,  bool pinned,  bool archived,  bool hidden,  bool removed,  DateTime? mutedUntil,  DateTime? clearedAt,  DateTime? updatedAt,  List<String> labelIds,  DateTime? privateReadAt,  String? lastStatusId,  String? lastStatus)  $default,) {final _that = this;
 switch (_that) {
 case _InboxEntry():
-return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPath,_that.lastMessage,_that.lastReaction,_that.unreadCount,_that.pinned,_that.archived,_that.hidden,_that.removed,_that.mutedUntil,_that.clearedAt,_that.updatedAt,_that.labelIds);case _:
+return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPath,_that.lastMessage,_that.lastReaction,_that.unreadCount,_that.pinned,_that.archived,_that.hidden,_that.removed,_that.mutedUntil,_that.clearedAt,_that.updatedAt,_that.labelIds,_that.privateReadAt,_that.lastStatusId,_that.lastStatus);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -500,10 +513,10 @@ return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPa
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String chatId,  ChatType type,  String? otherUid,  String? title,  String? photoPath,  LastMessage? lastMessage,  LastReaction? lastReaction,  int unreadCount,  bool pinned,  bool archived,  bool hidden,  bool removed,  DateTime? mutedUntil,  DateTime? clearedAt,  DateTime? updatedAt,  List<String> labelIds)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String chatId,  ChatType type,  String? otherUid,  String? title,  String? photoPath,  LastMessage? lastMessage,  LastReaction? lastReaction,  int unreadCount,  bool pinned,  bool archived,  bool hidden,  bool removed,  DateTime? mutedUntil,  DateTime? clearedAt,  DateTime? updatedAt,  List<String> labelIds,  DateTime? privateReadAt,  String? lastStatusId,  String? lastStatus)?  $default,) {final _that = this;
 switch (_that) {
 case _InboxEntry() when $default != null:
-return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPath,_that.lastMessage,_that.lastReaction,_that.unreadCount,_that.pinned,_that.archived,_that.hidden,_that.removed,_that.mutedUntil,_that.clearedAt,_that.updatedAt,_that.labelIds);case _:
+return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPath,_that.lastMessage,_that.lastReaction,_that.unreadCount,_that.pinned,_that.archived,_that.hidden,_that.removed,_that.mutedUntil,_that.clearedAt,_that.updatedAt,_that.labelIds,_that.privateReadAt,_that.lastStatusId,_that.lastStatus);case _:
   return null;
 
 }
@@ -515,7 +528,7 @@ return $default(_that.chatId,_that.type,_that.otherUid,_that.title,_that.photoPa
 
 
 class _InboxEntry extends InboxEntry {
-  const _InboxEntry({required this.chatId, required this.type, this.otherUid, this.title, this.photoPath, this.lastMessage, this.lastReaction, this.unreadCount = 0, this.pinned = false, this.archived = false, this.hidden = false, this.removed = false, this.mutedUntil, this.clearedAt, this.updatedAt,  List<String> labelIds = const <String>[]}): _labelIds = labelIds,super._();
+  const _InboxEntry({required this.chatId, required this.type, this.otherUid, this.title, this.photoPath, this.lastMessage, this.lastReaction, this.unreadCount = 0, this.pinned = false, this.archived = false, this.hidden = false, this.removed = false, this.mutedUntil, this.clearedAt, this.updatedAt,  List<String> labelIds = const <String>[], this.privateReadAt, this.lastStatusId, this.lastStatus}): _labelIds = labelIds,super._();
   
 
 @override final  String chatId;
@@ -540,6 +553,14 @@ class _InboxEntry extends InboxEntry {
   return EqualUnmodifiableListView(_labelIds);
 }
 
+/// Read with read receipts off: messages up to here were read privately
+/// and never get a receipt, even if receipts are turned on again.
+@override final  DateTime? privateReadAt;
+/// Receipts of my latest message, on my own row (functions
+/// onMessageUpdated): which message, and delivered | read. Applies only
+/// while it is still the last message. See message_status.dart.
+@override final  String? lastStatusId;
+@override final  String? lastStatus;
 
 /// Create a copy of InboxEntry
 /// with the given fields replaced by the non-null parameter values.
@@ -551,18 +572,18 @@ _$InboxEntryCopyWith<_InboxEntry> get copyWith => __$InboxEntryCopyWithImpl<_Inb
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxEntry&&(identical(other.chatId, chatId) || other.chatId == chatId)&&(identical(other.type, type) || other.type == type)&&(identical(other.otherUid, otherUid) || other.otherUid == otherUid)&&(identical(other.title, title) || other.title == title)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.lastMessage, lastMessage) || other.lastMessage == lastMessage)&&(identical(other.lastReaction, lastReaction) || other.lastReaction == lastReaction)&&(identical(other.unreadCount, unreadCount) || other.unreadCount == unreadCount)&&(identical(other.pinned, pinned) || other.pinned == pinned)&&(identical(other.archived, archived) || other.archived == archived)&&(identical(other.hidden, hidden) || other.hidden == hidden)&&(identical(other.removed, removed) || other.removed == removed)&&(identical(other.mutedUntil, mutedUntil) || other.mutedUntil == mutedUntil)&&(identical(other.clearedAt, clearedAt) || other.clearedAt == clearedAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&const DeepCollectionEquality().equals(other.labelIds, _labelIds));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxEntry&&(identical(other.chatId, chatId) || other.chatId == chatId)&&(identical(other.type, type) || other.type == type)&&(identical(other.otherUid, otherUid) || other.otherUid == otherUid)&&(identical(other.title, title) || other.title == title)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.lastMessage, lastMessage) || other.lastMessage == lastMessage)&&(identical(other.lastReaction, lastReaction) || other.lastReaction == lastReaction)&&(identical(other.unreadCount, unreadCount) || other.unreadCount == unreadCount)&&(identical(other.pinned, pinned) || other.pinned == pinned)&&(identical(other.archived, archived) || other.archived == archived)&&(identical(other.hidden, hidden) || other.hidden == hidden)&&(identical(other.removed, removed) || other.removed == removed)&&(identical(other.mutedUntil, mutedUntil) || other.mutedUntil == mutedUntil)&&(identical(other.clearedAt, clearedAt) || other.clearedAt == clearedAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&const DeepCollectionEquality().equals(other.labelIds, _labelIds)&&(identical(other.privateReadAt, privateReadAt) || other.privateReadAt == privateReadAt)&&(identical(other.lastStatusId, lastStatusId) || other.lastStatusId == lastStatusId)&&(identical(other.lastStatus, lastStatus) || other.lastStatus == lastStatus));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,chatId,type,otherUid,title,photoPath,lastMessage,lastReaction,unreadCount,pinned,archived,hidden,removed,mutedUntil,clearedAt,updatedAt,const DeepCollectionEquality().hash(_labelIds));
+    return Object.hashAll([runtimeType,chatId,type,otherUid,title,photoPath,lastMessage,lastReaction,unreadCount,pinned,archived,hidden,removed,mutedUntil,clearedAt,updatedAt,const DeepCollectionEquality().hash(_labelIds),privateReadAt,lastStatusId,lastStatus]);
 }
 
 @override
 String toString() {
-    return 'InboxEntry(chatId: $chatId, type: $type, otherUid: $otherUid, title: $title, photoPath: $photoPath, lastMessage: $lastMessage, lastReaction: $lastReaction, unreadCount: $unreadCount, pinned: $pinned, archived: $archived, hidden: $hidden, removed: $removed, mutedUntil: $mutedUntil, clearedAt: $clearedAt, updatedAt: $updatedAt, labelIds: $labelIds)';
+    return 'InboxEntry(chatId: $chatId, type: $type, otherUid: $otherUid, title: $title, photoPath: $photoPath, lastMessage: $lastMessage, lastReaction: $lastReaction, unreadCount: $unreadCount, pinned: $pinned, archived: $archived, hidden: $hidden, removed: $removed, mutedUntil: $mutedUntil, clearedAt: $clearedAt, updatedAt: $updatedAt, labelIds: $labelIds, privateReadAt: $privateReadAt, lastStatusId: $lastStatusId, lastStatus: $lastStatus)';
 }
 
 
@@ -573,7 +594,7 @@ abstract mixin class _$InboxEntryCopyWith<$Res> implements $InboxEntryCopyWith<$
   factory _$InboxEntryCopyWith(_InboxEntry value, $Res Function(_InboxEntry) _then) = __$InboxEntryCopyWithImpl;
 @override @useResult
 $Res call({
- String chatId, ChatType type, String? otherUid, String? title, String? photoPath, LastMessage? lastMessage, LastReaction? lastReaction, int unreadCount, bool pinned, bool archived, bool hidden, bool removed, DateTime? mutedUntil, DateTime? clearedAt, DateTime? updatedAt, List<String> labelIds
+ String chatId, ChatType type, String? otherUid, String? title, String? photoPath, LastMessage? lastMessage, LastReaction? lastReaction, int unreadCount, bool pinned, bool archived, bool hidden, bool removed, DateTime? mutedUntil, DateTime? clearedAt, DateTime? updatedAt, List<String> labelIds, DateTime? privateReadAt, String? lastStatusId, String? lastStatus
 });
 
 
@@ -590,7 +611,7 @@ class __$InboxEntryCopyWithImpl<$Res>
 
 /// Create a copy of InboxEntry
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? chatId = null,Object? type = null,Object? otherUid = freezed,Object? title = freezed,Object? photoPath = freezed,Object? lastMessage = freezed,Object? lastReaction = freezed,Object? unreadCount = null,Object? pinned = null,Object? archived = null,Object? hidden = null,Object? removed = null,Object? mutedUntil = freezed,Object? clearedAt = freezed,Object? updatedAt = freezed,Object? labelIds = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? chatId = null,Object? type = null,Object? otherUid = freezed,Object? title = freezed,Object? photoPath = freezed,Object? lastMessage = freezed,Object? lastReaction = freezed,Object? unreadCount = null,Object? pinned = null,Object? archived = null,Object? hidden = null,Object? removed = null,Object? mutedUntil = freezed,Object? clearedAt = freezed,Object? updatedAt = freezed,Object? labelIds = null,Object? privateReadAt = freezed,Object? lastStatusId = freezed,Object? lastStatus = freezed,}) {
   return _then(_InboxEntry(
 chatId: null == chatId ? _self.chatId : chatId // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
@@ -608,7 +629,10 @@ as bool,mutedUntil: freezed == mutedUntil ? _self.mutedUntil : mutedUntil // ign
 as DateTime?,clearedAt: freezed == clearedAt ? _self.clearedAt : clearedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,updatedAt: freezed == updatedAt ? _self.updatedAt : updatedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,labelIds: null == labelIds ? _self._labelIds : labelIds // ignore: cast_nullable_to_non_nullable
-as List<String>,
+as List<String>,privateReadAt: freezed == privateReadAt ? _self.privateReadAt : privateReadAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,lastStatusId: freezed == lastStatusId ? _self.lastStatusId : lastStatusId // ignore: cast_nullable_to_non_nullable
+as String?,lastStatus: freezed == lastStatus ? _self.lastStatus : lastStatus // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -2047,7 +2071,14 @@ as bool,
 mixin _$ChatMessage {
 
  String get id; String get chatId; String get senderId; MessageType get type; String? get subtype; String? get text; MediaInfo? get media; ReplyRef? get replyTo; bool get forwarded; Map<String, dynamic>? get location; Map<String, dynamic>? get contact; Poll? get poll; Map<String, dynamic>? get catalogItem; Map<String, dynamic>? get order; Map<String, dynamic>? get meeting; Map<String, dynamic>? get call; Map<String, dynamic>? get statusReply; DateTime? get createdAt; bool get edited; bool get deletedForEveryone; List<String> get deletedFor; Map<String, DateTime> get deliveredTo; Map<String, DateTime> get readBy; Map<String, String> get reactions;/// Pinned to the top of the chat (any member can pin or unpin).
- DateTime? get pinnedAt;/// Not yet acknowledged by the server (offline / in flight).
+ DateTime? get pinnedAt;/// Voice note the recipient can play only once (WhatsApp "view once").
+ bool get viewOnce;/// Who played a view-once note, and when (set by each recipient).
+ Map<String, DateTime> get openedBy;/// Who played a voice message, and when (always reported, WhatsApp).
+ Map<String, DateTime> get playedBy;/// Photos and videos sent together (one grid bubble, WhatsApp album).
+ String? get albumId;/// Task list (type tasks): {title, items: [{id, text}], expiresAt}.
+ Map<String, dynamic>? get tasks;/// Task list: itemId -> {by, at} (set by the toggleTask function).
+ Map<String, dynamic> get taskDone;/// Progress note (type tasks, subtype update): {messageId, title, items, done, total}.
+ Map<String, dynamic>? get taskRef;/// Not yet acknowledged by the server (offline / in flight).
  bool get pending;
 /// Create a copy of ChatMessage
 /// with the given fields replaced by the non-null parameter values.
@@ -2060,20 +2091,20 @@ $ChatMessageCopyWith<ChatMessage> get copyWith => _$ChatMessageCopyWithImpl<Chat
 @override
 bool operator ==(Object other) {
   final _this = this as ChatMessage;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChatMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.chatId, _this.chatId) || other.chatId == _this.chatId)&&(identical(other.senderId, _this.senderId) || other.senderId == _this.senderId)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.subtype, _this.subtype) || other.subtype == _this.subtype)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.media, _this.media) || other.media == _this.media)&&(identical(other.replyTo, _this.replyTo) || other.replyTo == _this.replyTo)&&(identical(other.forwarded, _this.forwarded) || other.forwarded == _this.forwarded)&&const DeepCollectionEquality().equals(other.location, _this.location)&&const DeepCollectionEquality().equals(other.contact, _this.contact)&&(identical(other.poll, _this.poll) || other.poll == _this.poll)&&const DeepCollectionEquality().equals(other.catalogItem, _this.catalogItem)&&const DeepCollectionEquality().equals(other.order, _this.order)&&const DeepCollectionEquality().equals(other.meeting, _this.meeting)&&const DeepCollectionEquality().equals(other.call, _this.call)&&const DeepCollectionEquality().equals(other.statusReply, _this.statusReply)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.edited, _this.edited) || other.edited == _this.edited)&&(identical(other.deletedForEveryone, _this.deletedForEveryone) || other.deletedForEveryone == _this.deletedForEveryone)&&const DeepCollectionEquality().equals(other.deletedFor, _this.deletedFor)&&const DeepCollectionEquality().equals(other.deliveredTo, _this.deliveredTo)&&const DeepCollectionEquality().equals(other.readBy, _this.readBy)&&const DeepCollectionEquality().equals(other.reactions, _this.reactions)&&(identical(other.pinnedAt, _this.pinnedAt) || other.pinnedAt == _this.pinnedAt)&&(identical(other.pending, _this.pending) || other.pending == _this.pending));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChatMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.chatId, _this.chatId) || other.chatId == _this.chatId)&&(identical(other.senderId, _this.senderId) || other.senderId == _this.senderId)&&(identical(other.type, _this.type) || other.type == _this.type)&&(identical(other.subtype, _this.subtype) || other.subtype == _this.subtype)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.media, _this.media) || other.media == _this.media)&&(identical(other.replyTo, _this.replyTo) || other.replyTo == _this.replyTo)&&(identical(other.forwarded, _this.forwarded) || other.forwarded == _this.forwarded)&&const DeepCollectionEquality().equals(other.location, _this.location)&&const DeepCollectionEquality().equals(other.contact, _this.contact)&&(identical(other.poll, _this.poll) || other.poll == _this.poll)&&const DeepCollectionEquality().equals(other.catalogItem, _this.catalogItem)&&const DeepCollectionEquality().equals(other.order, _this.order)&&const DeepCollectionEquality().equals(other.meeting, _this.meeting)&&const DeepCollectionEquality().equals(other.call, _this.call)&&const DeepCollectionEquality().equals(other.statusReply, _this.statusReply)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.edited, _this.edited) || other.edited == _this.edited)&&(identical(other.deletedForEveryone, _this.deletedForEveryone) || other.deletedForEveryone == _this.deletedForEveryone)&&const DeepCollectionEquality().equals(other.deletedFor, _this.deletedFor)&&const DeepCollectionEquality().equals(other.deliveredTo, _this.deliveredTo)&&const DeepCollectionEquality().equals(other.readBy, _this.readBy)&&const DeepCollectionEquality().equals(other.reactions, _this.reactions)&&(identical(other.pinnedAt, _this.pinnedAt) || other.pinnedAt == _this.pinnedAt)&&(identical(other.viewOnce, _this.viewOnce) || other.viewOnce == _this.viewOnce)&&const DeepCollectionEquality().equals(other.openedBy, _this.openedBy)&&const DeepCollectionEquality().equals(other.playedBy, _this.playedBy)&&(identical(other.albumId, _this.albumId) || other.albumId == _this.albumId)&&const DeepCollectionEquality().equals(other.tasks, _this.tasks)&&const DeepCollectionEquality().equals(other.taskDone, _this.taskDone)&&const DeepCollectionEquality().equals(other.taskRef, _this.taskRef)&&(identical(other.pending, _this.pending) || other.pending == _this.pending));
 }
 
 
 @override
 int get hashCode {
   final _this = this as ChatMessage;
-  return Object.hashAll([runtimeType,_this.id,_this.chatId,_this.senderId,_this.type,_this.subtype,_this.text,_this.media,_this.replyTo,_this.forwarded,const DeepCollectionEquality().hash(_this.location),const DeepCollectionEquality().hash(_this.contact),_this.poll,const DeepCollectionEquality().hash(_this.catalogItem),const DeepCollectionEquality().hash(_this.order),const DeepCollectionEquality().hash(_this.meeting),const DeepCollectionEquality().hash(_this.call),const DeepCollectionEquality().hash(_this.statusReply),_this.createdAt,_this.edited,_this.deletedForEveryone,const DeepCollectionEquality().hash(_this.deletedFor),const DeepCollectionEquality().hash(_this.deliveredTo),const DeepCollectionEquality().hash(_this.readBy),const DeepCollectionEquality().hash(_this.reactions),_this.pinnedAt,_this.pending]);
+  return Object.hashAll([runtimeType,_this.id,_this.chatId,_this.senderId,_this.type,_this.subtype,_this.text,_this.media,_this.replyTo,_this.forwarded,const DeepCollectionEquality().hash(_this.location),const DeepCollectionEquality().hash(_this.contact),_this.poll,const DeepCollectionEquality().hash(_this.catalogItem),const DeepCollectionEquality().hash(_this.order),const DeepCollectionEquality().hash(_this.meeting),const DeepCollectionEquality().hash(_this.call),const DeepCollectionEquality().hash(_this.statusReply),_this.createdAt,_this.edited,_this.deletedForEveryone,const DeepCollectionEquality().hash(_this.deletedFor),const DeepCollectionEquality().hash(_this.deliveredTo),const DeepCollectionEquality().hash(_this.readBy),const DeepCollectionEquality().hash(_this.reactions),_this.pinnedAt,_this.viewOnce,const DeepCollectionEquality().hash(_this.openedBy),const DeepCollectionEquality().hash(_this.playedBy),_this.albumId,const DeepCollectionEquality().hash(_this.tasks),const DeepCollectionEquality().hash(_this.taskDone),const DeepCollectionEquality().hash(_this.taskRef),_this.pending]);
 }
 
 @override
 String toString() {
   final _this = this as ChatMessage;
-  return 'ChatMessage(id: ${_this.id}, chatId: ${_this.chatId}, senderId: ${_this.senderId}, type: ${_this.type}, subtype: ${_this.subtype}, text: ${_this.text}, media: ${_this.media}, replyTo: ${_this.replyTo}, forwarded: ${_this.forwarded}, location: ${_this.location}, contact: ${_this.contact}, poll: ${_this.poll}, catalogItem: ${_this.catalogItem}, order: ${_this.order}, meeting: ${_this.meeting}, call: ${_this.call}, statusReply: ${_this.statusReply}, createdAt: ${_this.createdAt}, edited: ${_this.edited}, deletedForEveryone: ${_this.deletedForEveryone}, deletedFor: ${_this.deletedFor}, deliveredTo: ${_this.deliveredTo}, readBy: ${_this.readBy}, reactions: ${_this.reactions}, pinnedAt: ${_this.pinnedAt}, pending: ${_this.pending})';
+  return 'ChatMessage(id: ${_this.id}, chatId: ${_this.chatId}, senderId: ${_this.senderId}, type: ${_this.type}, subtype: ${_this.subtype}, text: ${_this.text}, media: ${_this.media}, replyTo: ${_this.replyTo}, forwarded: ${_this.forwarded}, location: ${_this.location}, contact: ${_this.contact}, poll: ${_this.poll}, catalogItem: ${_this.catalogItem}, order: ${_this.order}, meeting: ${_this.meeting}, call: ${_this.call}, statusReply: ${_this.statusReply}, createdAt: ${_this.createdAt}, edited: ${_this.edited}, deletedForEveryone: ${_this.deletedForEveryone}, deletedFor: ${_this.deletedFor}, deliveredTo: ${_this.deliveredTo}, readBy: ${_this.readBy}, reactions: ${_this.reactions}, pinnedAt: ${_this.pinnedAt}, viewOnce: ${_this.viewOnce}, openedBy: ${_this.openedBy}, playedBy: ${_this.playedBy}, albumId: ${_this.albumId}, tasks: ${_this.tasks}, taskDone: ${_this.taskDone}, taskRef: ${_this.taskRef}, pending: ${_this.pending})';
 }
 
 
@@ -2084,7 +2115,7 @@ abstract mixin class $ChatMessageCopyWith<$Res>  {
   factory $ChatMessageCopyWith(ChatMessage value, $Res Function(ChatMessage) _then) = _$ChatMessageCopyWithImpl;
 @useResult
 $Res call({
- String id, String chatId, String senderId, MessageType type, String? subtype, String? text, MediaInfo? media, ReplyRef? replyTo, bool forwarded, Map<String, dynamic>? location, Map<String, dynamic>? contact, Poll? poll, Map<String, dynamic>? catalogItem, Map<String, dynamic>? order, Map<String, dynamic>? meeting, Map<String, dynamic>? call, Map<String, dynamic>? statusReply, DateTime? createdAt, bool edited, bool deletedForEveryone, List<String> deletedFor, Map<String, DateTime> deliveredTo, Map<String, DateTime> readBy, Map<String, String> reactions, DateTime? pinnedAt, bool pending
+ String id, String chatId, String senderId, MessageType type, String? subtype, String? text, MediaInfo? media, ReplyRef? replyTo, bool forwarded, Map<String, dynamic>? location, Map<String, dynamic>? contact, Poll? poll, Map<String, dynamic>? catalogItem, Map<String, dynamic>? order, Map<String, dynamic>? meeting, Map<String, dynamic>? call, Map<String, dynamic>? statusReply, DateTime? createdAt, bool edited, bool deletedForEveryone, List<String> deletedFor, Map<String, DateTime> deliveredTo, Map<String, DateTime> readBy, Map<String, String> reactions, DateTime? pinnedAt, bool viewOnce, Map<String, DateTime> openedBy, Map<String, DateTime> playedBy, String? albumId, Map<String, dynamic>? tasks, Map<String, dynamic> taskDone, Map<String, dynamic>? taskRef, bool pending
 });
 
 
@@ -2101,7 +2132,7 @@ class _$ChatMessageCopyWithImpl<$Res>
 
 /// Create a copy of ChatMessage
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? chatId = null,Object? senderId = null,Object? type = null,Object? subtype = freezed,Object? text = freezed,Object? media = freezed,Object? replyTo = freezed,Object? forwarded = null,Object? location = freezed,Object? contact = freezed,Object? poll = freezed,Object? catalogItem = freezed,Object? order = freezed,Object? meeting = freezed,Object? call = freezed,Object? statusReply = freezed,Object? createdAt = freezed,Object? edited = null,Object? deletedForEveryone = null,Object? deletedFor = null,Object? deliveredTo = null,Object? readBy = null,Object? reactions = null,Object? pinnedAt = freezed,Object? pending = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? chatId = null,Object? senderId = null,Object? type = null,Object? subtype = freezed,Object? text = freezed,Object? media = freezed,Object? replyTo = freezed,Object? forwarded = null,Object? location = freezed,Object? contact = freezed,Object? poll = freezed,Object? catalogItem = freezed,Object? order = freezed,Object? meeting = freezed,Object? call = freezed,Object? statusReply = freezed,Object? createdAt = freezed,Object? edited = null,Object? deletedForEveryone = null,Object? deletedFor = null,Object? deliveredTo = null,Object? readBy = null,Object? reactions = null,Object? pinnedAt = freezed,Object? viewOnce = null,Object? openedBy = null,Object? playedBy = null,Object? albumId = freezed,Object? tasks = freezed,Object? taskDone = null,Object? taskRef = freezed,Object? pending = null,}) {
   return _then(ChatMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,chatId: null == chatId ? _self.chatId : chatId // ignore: cast_nullable_to_non_nullable
@@ -2128,7 +2159,14 @@ as List<String>,deliveredTo: null == deliveredTo ? _self.deliveredTo : delivered
 as Map<String, DateTime>,readBy: null == readBy ? _self.readBy : readBy // ignore: cast_nullable_to_non_nullable
 as Map<String, DateTime>,reactions: null == reactions ? _self.reactions : reactions // ignore: cast_nullable_to_non_nullable
 as Map<String, String>,pinnedAt: freezed == pinnedAt ? _self.pinnedAt : pinnedAt // ignore: cast_nullable_to_non_nullable
-as DateTime?,pending: null == pending ? _self.pending : pending // ignore: cast_nullable_to_non_nullable
+as DateTime?,viewOnce: null == viewOnce ? _self.viewOnce : viewOnce // ignore: cast_nullable_to_non_nullable
+as bool,openedBy: null == openedBy ? _self.openedBy : openedBy // ignore: cast_nullable_to_non_nullable
+as Map<String, DateTime>,playedBy: null == playedBy ? _self.playedBy : playedBy // ignore: cast_nullable_to_non_nullable
+as Map<String, DateTime>,albumId: freezed == albumId ? _self.albumId : albumId // ignore: cast_nullable_to_non_nullable
+as String?,tasks: freezed == tasks ? _self.tasks : tasks // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>?,taskDone: null == taskDone ? _self.taskDone : taskDone // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>,taskRef: freezed == taskRef ? _self.taskRef : taskRef // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>?,pending: null == pending ? _self.pending : pending // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
@@ -2250,10 +2288,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String chatId,  String senderId,  MessageType type,  String? subtype,  String? text,  MediaInfo? media,  ReplyRef? replyTo,  bool forwarded,  Map<String, dynamic>? location,  Map<String, dynamic>? contact,  Poll? poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply,  DateTime? createdAt,  bool edited,  bool deletedForEveryone,  List<String> deletedFor,  Map<String, DateTime> deliveredTo,  Map<String, DateTime> readBy,  Map<String, String> reactions,  DateTime? pinnedAt,  bool pending)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String chatId,  String senderId,  MessageType type,  String? subtype,  String? text,  MediaInfo? media,  ReplyRef? replyTo,  bool forwarded,  Map<String, dynamic>? location,  Map<String, dynamic>? contact,  Poll? poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply,  DateTime? createdAt,  bool edited,  bool deletedForEveryone,  List<String> deletedFor,  Map<String, DateTime> deliveredTo,  Map<String, DateTime> readBy,  Map<String, String> reactions,  DateTime? pinnedAt,  bool viewOnce,  Map<String, DateTime> openedBy,  Map<String, DateTime> playedBy,  String? albumId,  Map<String, dynamic>? tasks,  Map<String, dynamic> taskDone,  Map<String, dynamic>? taskRef,  bool pending)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ChatMessage() when $default != null:
-return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_that.text,_that.media,_that.replyTo,_that.forwarded,_that.location,_that.contact,_that.poll,_that.catalogItem,_that.order,_that.meeting,_that.call,_that.statusReply,_that.createdAt,_that.edited,_that.deletedForEveryone,_that.deletedFor,_that.deliveredTo,_that.readBy,_that.reactions,_that.pinnedAt,_that.pending);case _:
+return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_that.text,_that.media,_that.replyTo,_that.forwarded,_that.location,_that.contact,_that.poll,_that.catalogItem,_that.order,_that.meeting,_that.call,_that.statusReply,_that.createdAt,_that.edited,_that.deletedForEveryone,_that.deletedFor,_that.deliveredTo,_that.readBy,_that.reactions,_that.pinnedAt,_that.viewOnce,_that.openedBy,_that.playedBy,_that.albumId,_that.tasks,_that.taskDone,_that.taskRef,_that.pending);case _:
   return orElse();
 
 }
@@ -2271,10 +2309,10 @@ return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String chatId,  String senderId,  MessageType type,  String? subtype,  String? text,  MediaInfo? media,  ReplyRef? replyTo,  bool forwarded,  Map<String, dynamic>? location,  Map<String, dynamic>? contact,  Poll? poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply,  DateTime? createdAt,  bool edited,  bool deletedForEveryone,  List<String> deletedFor,  Map<String, DateTime> deliveredTo,  Map<String, DateTime> readBy,  Map<String, String> reactions,  DateTime? pinnedAt,  bool pending)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String chatId,  String senderId,  MessageType type,  String? subtype,  String? text,  MediaInfo? media,  ReplyRef? replyTo,  bool forwarded,  Map<String, dynamic>? location,  Map<String, dynamic>? contact,  Poll? poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply,  DateTime? createdAt,  bool edited,  bool deletedForEveryone,  List<String> deletedFor,  Map<String, DateTime> deliveredTo,  Map<String, DateTime> readBy,  Map<String, String> reactions,  DateTime? pinnedAt,  bool viewOnce,  Map<String, DateTime> openedBy,  Map<String, DateTime> playedBy,  String? albumId,  Map<String, dynamic>? tasks,  Map<String, dynamic> taskDone,  Map<String, dynamic>? taskRef,  bool pending)  $default,) {final _that = this;
 switch (_that) {
 case _ChatMessage():
-return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_that.text,_that.media,_that.replyTo,_that.forwarded,_that.location,_that.contact,_that.poll,_that.catalogItem,_that.order,_that.meeting,_that.call,_that.statusReply,_that.createdAt,_that.edited,_that.deletedForEveryone,_that.deletedFor,_that.deliveredTo,_that.readBy,_that.reactions,_that.pinnedAt,_that.pending);case _:
+return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_that.text,_that.media,_that.replyTo,_that.forwarded,_that.location,_that.contact,_that.poll,_that.catalogItem,_that.order,_that.meeting,_that.call,_that.statusReply,_that.createdAt,_that.edited,_that.deletedForEveryone,_that.deletedFor,_that.deliveredTo,_that.readBy,_that.reactions,_that.pinnedAt,_that.viewOnce,_that.openedBy,_that.playedBy,_that.albumId,_that.tasks,_that.taskDone,_that.taskRef,_that.pending);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -2291,10 +2329,10 @@ return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String chatId,  String senderId,  MessageType type,  String? subtype,  String? text,  MediaInfo? media,  ReplyRef? replyTo,  bool forwarded,  Map<String, dynamic>? location,  Map<String, dynamic>? contact,  Poll? poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply,  DateTime? createdAt,  bool edited,  bool deletedForEveryone,  List<String> deletedFor,  Map<String, DateTime> deliveredTo,  Map<String, DateTime> readBy,  Map<String, String> reactions,  DateTime? pinnedAt,  bool pending)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String chatId,  String senderId,  MessageType type,  String? subtype,  String? text,  MediaInfo? media,  ReplyRef? replyTo,  bool forwarded,  Map<String, dynamic>? location,  Map<String, dynamic>? contact,  Poll? poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply,  DateTime? createdAt,  bool edited,  bool deletedForEveryone,  List<String> deletedFor,  Map<String, DateTime> deliveredTo,  Map<String, DateTime> readBy,  Map<String, String> reactions,  DateTime? pinnedAt,  bool viewOnce,  Map<String, DateTime> openedBy,  Map<String, DateTime> playedBy,  String? albumId,  Map<String, dynamic>? tasks,  Map<String, dynamic> taskDone,  Map<String, dynamic>? taskRef,  bool pending)?  $default,) {final _that = this;
 switch (_that) {
 case _ChatMessage() when $default != null:
-return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_that.text,_that.media,_that.replyTo,_that.forwarded,_that.location,_that.contact,_that.poll,_that.catalogItem,_that.order,_that.meeting,_that.call,_that.statusReply,_that.createdAt,_that.edited,_that.deletedForEveryone,_that.deletedFor,_that.deliveredTo,_that.readBy,_that.reactions,_that.pinnedAt,_that.pending);case _:
+return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_that.text,_that.media,_that.replyTo,_that.forwarded,_that.location,_that.contact,_that.poll,_that.catalogItem,_that.order,_that.meeting,_that.call,_that.statusReply,_that.createdAt,_that.edited,_that.deletedForEveryone,_that.deletedFor,_that.deliveredTo,_that.readBy,_that.reactions,_that.pinnedAt,_that.viewOnce,_that.openedBy,_that.playedBy,_that.albumId,_that.tasks,_that.taskDone,_that.taskRef,_that.pending);case _:
   return null;
 
 }
@@ -2306,7 +2344,7 @@ return $default(_that.id,_that.chatId,_that.senderId,_that.type,_that.subtype,_t
 
 
 class _ChatMessage extends ChatMessage {
-  const _ChatMessage({required this.id, required this.chatId, required this.senderId, required this.type, this.subtype, this.text, this.media, this.replyTo, this.forwarded = false,  Map<String, dynamic>? location,  Map<String, dynamic>? contact, this.poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply, this.createdAt, this.edited = false, this.deletedForEveryone = false,  List<String> deletedFor = const <String>[],  Map<String, DateTime> deliveredTo = const <String, DateTime>{},  Map<String, DateTime> readBy = const <String, DateTime>{},  Map<String, String> reactions = const <String, String>{}, this.pinnedAt, this.pending = false}): _location = location,_contact = contact,_catalogItem = catalogItem,_order = order,_meeting = meeting,_call = call,_statusReply = statusReply,_deletedFor = deletedFor,_deliveredTo = deliveredTo,_readBy = readBy,_reactions = reactions,super._();
+  const _ChatMessage({required this.id, required this.chatId, required this.senderId, required this.type, this.subtype, this.text, this.media, this.replyTo, this.forwarded = false,  Map<String, dynamic>? location,  Map<String, dynamic>? contact, this.poll,  Map<String, dynamic>? catalogItem,  Map<String, dynamic>? order,  Map<String, dynamic>? meeting,  Map<String, dynamic>? call,  Map<String, dynamic>? statusReply, this.createdAt, this.edited = false, this.deletedForEveryone = false,  List<String> deletedFor = const <String>[],  Map<String, DateTime> deliveredTo = const <String, DateTime>{},  Map<String, DateTime> readBy = const <String, DateTime>{},  Map<String, String> reactions = const <String, String>{}, this.pinnedAt, this.viewOnce = false,  Map<String, DateTime> openedBy = const <String, DateTime>{},  Map<String, DateTime> playedBy = const <String, DateTime>{}, this.albumId,  Map<String, dynamic>? tasks,  Map<String, dynamic> taskDone = const <String, dynamic>{},  Map<String, dynamic>? taskRef, this.pending = false}): _location = location,_contact = contact,_catalogItem = catalogItem,_order = order,_meeting = meeting,_call = call,_statusReply = statusReply,_deletedFor = deletedFor,_deliveredTo = deliveredTo,_readBy = readBy,_reactions = reactions,_openedBy = openedBy,_playedBy = playedBy,_tasks = tasks,_taskDone = taskDone,_taskRef = taskRef,super._();
   
 
 @override final  String id;
@@ -2415,6 +2453,59 @@ class _ChatMessage extends ChatMessage {
 
 /// Pinned to the top of the chat (any member can pin or unpin).
 @override final  DateTime? pinnedAt;
+/// Voice note the recipient can play only once (WhatsApp "view once").
+@override@JsonKey() final  bool viewOnce;
+/// Who played a view-once note, and when (set by each recipient).
+ final  Map<String, DateTime> _openedBy;
+/// Who played a view-once note, and when (set by each recipient).
+@override@JsonKey() Map<String, DateTime> get openedBy {
+  if (_openedBy is EqualUnmodifiableMapView) return _openedBy;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(_openedBy);
+}
+
+/// Who played a voice message, and when (always reported, WhatsApp).
+ final  Map<String, DateTime> _playedBy;
+/// Who played a voice message, and when (always reported, WhatsApp).
+@override@JsonKey() Map<String, DateTime> get playedBy {
+  if (_playedBy is EqualUnmodifiableMapView) return _playedBy;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(_playedBy);
+}
+
+/// Photos and videos sent together (one grid bubble, WhatsApp album).
+@override final  String? albumId;
+/// Task list (type tasks): {title, items: [{id, text}], expiresAt}.
+ final  Map<String, dynamic>? _tasks;
+/// Task list (type tasks): {title, items: [{id, text}], expiresAt}.
+@override Map<String, dynamic>? get tasks {
+  final value = _tasks;
+  if (value == null) return null;
+  if (_tasks is EqualUnmodifiableMapView) return _tasks;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(value);
+}
+
+/// Task list: itemId -> {by, at} (set by the toggleTask function).
+ final  Map<String, dynamic> _taskDone;
+/// Task list: itemId -> {by, at} (set by the toggleTask function).
+@override@JsonKey() Map<String, dynamic> get taskDone {
+  if (_taskDone is EqualUnmodifiableMapView) return _taskDone;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(_taskDone);
+}
+
+/// Progress note (type tasks, subtype update): {messageId, title, items, done, total}.
+ final  Map<String, dynamic>? _taskRef;
+/// Progress note (type tasks, subtype update): {messageId, title, items, done, total}.
+@override Map<String, dynamic>? get taskRef {
+  final value = _taskRef;
+  if (value == null) return null;
+  if (_taskRef is EqualUnmodifiableMapView) return _taskRef;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(value);
+}
+
 /// Not yet acknowledged by the server (offline / in flight).
 @override@JsonKey() final  bool pending;
 
@@ -2428,18 +2519,18 @@ _$ChatMessageCopyWith<_ChatMessage> get copyWith => __$ChatMessageCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChatMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.chatId, chatId) || other.chatId == chatId)&&(identical(other.senderId, senderId) || other.senderId == senderId)&&(identical(other.type, type) || other.type == type)&&(identical(other.subtype, subtype) || other.subtype == subtype)&&(identical(other.text, text) || other.text == text)&&(identical(other.media, media) || other.media == media)&&(identical(other.replyTo, replyTo) || other.replyTo == replyTo)&&(identical(other.forwarded, forwarded) || other.forwarded == forwarded)&&const DeepCollectionEquality().equals(other.location, _location)&&const DeepCollectionEquality().equals(other.contact, _contact)&&(identical(other.poll, poll) || other.poll == poll)&&const DeepCollectionEquality().equals(other.catalogItem, _catalogItem)&&const DeepCollectionEquality().equals(other.order, _order)&&const DeepCollectionEquality().equals(other.meeting, _meeting)&&const DeepCollectionEquality().equals(other.call, _call)&&const DeepCollectionEquality().equals(other.statusReply, _statusReply)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.edited, edited) || other.edited == edited)&&(identical(other.deletedForEveryone, deletedForEveryone) || other.deletedForEveryone == deletedForEveryone)&&const DeepCollectionEquality().equals(other.deletedFor, _deletedFor)&&const DeepCollectionEquality().equals(other.deliveredTo, _deliveredTo)&&const DeepCollectionEquality().equals(other.readBy, _readBy)&&const DeepCollectionEquality().equals(other.reactions, _reactions)&&(identical(other.pinnedAt, pinnedAt) || other.pinnedAt == pinnedAt)&&(identical(other.pending, pending) || other.pending == pending));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChatMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.chatId, chatId) || other.chatId == chatId)&&(identical(other.senderId, senderId) || other.senderId == senderId)&&(identical(other.type, type) || other.type == type)&&(identical(other.subtype, subtype) || other.subtype == subtype)&&(identical(other.text, text) || other.text == text)&&(identical(other.media, media) || other.media == media)&&(identical(other.replyTo, replyTo) || other.replyTo == replyTo)&&(identical(other.forwarded, forwarded) || other.forwarded == forwarded)&&const DeepCollectionEquality().equals(other.location, _location)&&const DeepCollectionEquality().equals(other.contact, _contact)&&(identical(other.poll, poll) || other.poll == poll)&&const DeepCollectionEquality().equals(other.catalogItem, _catalogItem)&&const DeepCollectionEquality().equals(other.order, _order)&&const DeepCollectionEquality().equals(other.meeting, _meeting)&&const DeepCollectionEquality().equals(other.call, _call)&&const DeepCollectionEquality().equals(other.statusReply, _statusReply)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.edited, edited) || other.edited == edited)&&(identical(other.deletedForEveryone, deletedForEveryone) || other.deletedForEveryone == deletedForEveryone)&&const DeepCollectionEquality().equals(other.deletedFor, _deletedFor)&&const DeepCollectionEquality().equals(other.deliveredTo, _deliveredTo)&&const DeepCollectionEquality().equals(other.readBy, _readBy)&&const DeepCollectionEquality().equals(other.reactions, _reactions)&&(identical(other.pinnedAt, pinnedAt) || other.pinnedAt == pinnedAt)&&(identical(other.viewOnce, viewOnce) || other.viewOnce == viewOnce)&&const DeepCollectionEquality().equals(other.openedBy, _openedBy)&&const DeepCollectionEquality().equals(other.playedBy, _playedBy)&&(identical(other.albumId, albumId) || other.albumId == albumId)&&const DeepCollectionEquality().equals(other.tasks, _tasks)&&const DeepCollectionEquality().equals(other.taskDone, _taskDone)&&const DeepCollectionEquality().equals(other.taskRef, _taskRef)&&(identical(other.pending, pending) || other.pending == pending));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,id,chatId,senderId,type,subtype,text,media,replyTo,forwarded,const DeepCollectionEquality().hash(_location),const DeepCollectionEquality().hash(_contact),poll,const DeepCollectionEquality().hash(_catalogItem),const DeepCollectionEquality().hash(_order),const DeepCollectionEquality().hash(_meeting),const DeepCollectionEquality().hash(_call),const DeepCollectionEquality().hash(_statusReply),createdAt,edited,deletedForEveryone,const DeepCollectionEquality().hash(_deletedFor),const DeepCollectionEquality().hash(_deliveredTo),const DeepCollectionEquality().hash(_readBy),const DeepCollectionEquality().hash(_reactions),pinnedAt,pending]);
+    return Object.hashAll([runtimeType,id,chatId,senderId,type,subtype,text,media,replyTo,forwarded,const DeepCollectionEquality().hash(_location),const DeepCollectionEquality().hash(_contact),poll,const DeepCollectionEquality().hash(_catalogItem),const DeepCollectionEquality().hash(_order),const DeepCollectionEquality().hash(_meeting),const DeepCollectionEquality().hash(_call),const DeepCollectionEquality().hash(_statusReply),createdAt,edited,deletedForEveryone,const DeepCollectionEquality().hash(_deletedFor),const DeepCollectionEquality().hash(_deliveredTo),const DeepCollectionEquality().hash(_readBy),const DeepCollectionEquality().hash(_reactions),pinnedAt,viewOnce,const DeepCollectionEquality().hash(_openedBy),const DeepCollectionEquality().hash(_playedBy),albumId,const DeepCollectionEquality().hash(_tasks),const DeepCollectionEquality().hash(_taskDone),const DeepCollectionEquality().hash(_taskRef),pending]);
 }
 
 @override
 String toString() {
-    return 'ChatMessage(id: $id, chatId: $chatId, senderId: $senderId, type: $type, subtype: $subtype, text: $text, media: $media, replyTo: $replyTo, forwarded: $forwarded, location: $location, contact: $contact, poll: $poll, catalogItem: $catalogItem, order: $order, meeting: $meeting, call: $call, statusReply: $statusReply, createdAt: $createdAt, edited: $edited, deletedForEveryone: $deletedForEveryone, deletedFor: $deletedFor, deliveredTo: $deliveredTo, readBy: $readBy, reactions: $reactions, pinnedAt: $pinnedAt, pending: $pending)';
+    return 'ChatMessage(id: $id, chatId: $chatId, senderId: $senderId, type: $type, subtype: $subtype, text: $text, media: $media, replyTo: $replyTo, forwarded: $forwarded, location: $location, contact: $contact, poll: $poll, catalogItem: $catalogItem, order: $order, meeting: $meeting, call: $call, statusReply: $statusReply, createdAt: $createdAt, edited: $edited, deletedForEveryone: $deletedForEveryone, deletedFor: $deletedFor, deliveredTo: $deliveredTo, readBy: $readBy, reactions: $reactions, pinnedAt: $pinnedAt, viewOnce: $viewOnce, openedBy: $openedBy, playedBy: $playedBy, albumId: $albumId, tasks: $tasks, taskDone: $taskDone, taskRef: $taskRef, pending: $pending)';
 }
 
 
@@ -2450,7 +2541,7 @@ abstract mixin class _$ChatMessageCopyWith<$Res> implements $ChatMessageCopyWith
   factory _$ChatMessageCopyWith(_ChatMessage value, $Res Function(_ChatMessage) _then) = __$ChatMessageCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String chatId, String senderId, MessageType type, String? subtype, String? text, MediaInfo? media, ReplyRef? replyTo, bool forwarded, Map<String, dynamic>? location, Map<String, dynamic>? contact, Poll? poll, Map<String, dynamic>? catalogItem, Map<String, dynamic>? order, Map<String, dynamic>? meeting, Map<String, dynamic>? call, Map<String, dynamic>? statusReply, DateTime? createdAt, bool edited, bool deletedForEveryone, List<String> deletedFor, Map<String, DateTime> deliveredTo, Map<String, DateTime> readBy, Map<String, String> reactions, DateTime? pinnedAt, bool pending
+ String id, String chatId, String senderId, MessageType type, String? subtype, String? text, MediaInfo? media, ReplyRef? replyTo, bool forwarded, Map<String, dynamic>? location, Map<String, dynamic>? contact, Poll? poll, Map<String, dynamic>? catalogItem, Map<String, dynamic>? order, Map<String, dynamic>? meeting, Map<String, dynamic>? call, Map<String, dynamic>? statusReply, DateTime? createdAt, bool edited, bool deletedForEveryone, List<String> deletedFor, Map<String, DateTime> deliveredTo, Map<String, DateTime> readBy, Map<String, String> reactions, DateTime? pinnedAt, bool viewOnce, Map<String, DateTime> openedBy, Map<String, DateTime> playedBy, String? albumId, Map<String, dynamic>? tasks, Map<String, dynamic> taskDone, Map<String, dynamic>? taskRef, bool pending
 });
 
 
@@ -2467,7 +2558,7 @@ class __$ChatMessageCopyWithImpl<$Res>
 
 /// Create a copy of ChatMessage
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? chatId = null,Object? senderId = null,Object? type = null,Object? subtype = freezed,Object? text = freezed,Object? media = freezed,Object? replyTo = freezed,Object? forwarded = null,Object? location = freezed,Object? contact = freezed,Object? poll = freezed,Object? catalogItem = freezed,Object? order = freezed,Object? meeting = freezed,Object? call = freezed,Object? statusReply = freezed,Object? createdAt = freezed,Object? edited = null,Object? deletedForEveryone = null,Object? deletedFor = null,Object? deliveredTo = null,Object? readBy = null,Object? reactions = null,Object? pinnedAt = freezed,Object? pending = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? chatId = null,Object? senderId = null,Object? type = null,Object? subtype = freezed,Object? text = freezed,Object? media = freezed,Object? replyTo = freezed,Object? forwarded = null,Object? location = freezed,Object? contact = freezed,Object? poll = freezed,Object? catalogItem = freezed,Object? order = freezed,Object? meeting = freezed,Object? call = freezed,Object? statusReply = freezed,Object? createdAt = freezed,Object? edited = null,Object? deletedForEveryone = null,Object? deletedFor = null,Object? deliveredTo = null,Object? readBy = null,Object? reactions = null,Object? pinnedAt = freezed,Object? viewOnce = null,Object? openedBy = null,Object? playedBy = null,Object? albumId = freezed,Object? tasks = freezed,Object? taskDone = null,Object? taskRef = freezed,Object? pending = null,}) {
   return _then(_ChatMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,chatId: null == chatId ? _self.chatId : chatId // ignore: cast_nullable_to_non_nullable
@@ -2494,7 +2585,14 @@ as List<String>,deliveredTo: null == deliveredTo ? _self._deliveredTo : delivere
 as Map<String, DateTime>,readBy: null == readBy ? _self._readBy : readBy // ignore: cast_nullable_to_non_nullable
 as Map<String, DateTime>,reactions: null == reactions ? _self._reactions : reactions // ignore: cast_nullable_to_non_nullable
 as Map<String, String>,pinnedAt: freezed == pinnedAt ? _self.pinnedAt : pinnedAt // ignore: cast_nullable_to_non_nullable
-as DateTime?,pending: null == pending ? _self.pending : pending // ignore: cast_nullable_to_non_nullable
+as DateTime?,viewOnce: null == viewOnce ? _self.viewOnce : viewOnce // ignore: cast_nullable_to_non_nullable
+as bool,openedBy: null == openedBy ? _self._openedBy : openedBy // ignore: cast_nullable_to_non_nullable
+as Map<String, DateTime>,playedBy: null == playedBy ? _self._playedBy : playedBy // ignore: cast_nullable_to_non_nullable
+as Map<String, DateTime>,albumId: freezed == albumId ? _self.albumId : albumId // ignore: cast_nullable_to_non_nullable
+as String?,tasks: freezed == tasks ? _self._tasks : tasks // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>?,taskDone: null == taskDone ? _self._taskDone : taskDone // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>,taskRef: freezed == taskRef ? _self._taskRef : taskRef // ignore: cast_nullable_to_non_nullable
+as Map<String, dynamic>?,pending: null == pending ? _self.pending : pending // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }

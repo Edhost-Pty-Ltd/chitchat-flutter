@@ -101,7 +101,7 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
  * Review team signs in with a demo number and cannot do the face check), so
  * keep that list to the handful of review/test numbers only.
  */
-function isFaceLoginExempt(phone: string): boolean {
+export function isFaceLoginExempt(phone: string): boolean {
   if (!FACE_LOGIN_REQUIRED.value()) return true;
   const normalised = phone.replace(/\s+/g, '');
   return FACE_LOGIN_EXEMPT_PHONES.value()

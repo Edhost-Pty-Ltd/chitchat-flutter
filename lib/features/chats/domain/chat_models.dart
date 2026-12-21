@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../../core/utils/firestore_parsing.dart';
+import 'message_status.dart' show rawStatus;
 
 part 'chat_models.freezed.dart';
 
@@ -15,6 +16,9 @@ abstract class LastMessage with _$LastMessage {
     required String type,
     required String senderId,
     DateTime? at,
+
+    /// A reply to a status (the chat list shows the status icon first).
+    @Default(false) bool statusReply,
   }) = _LastMessage;
 
   static LastMessage? fromMap(Object? v) {
@@ -26,6 +30,7 @@ abstract class LastMessage with _$LastMessage {
       type: m['type'] as String? ?? 'text',
       senderId: m['senderId'] as String? ?? '',
       at: readTime(m['at']),
+      statusReply: m['statusReply'] == true,
     );
   }
 }
@@ -86,6 +91,14 @@ abstract class InboxEntry with _$InboxEntry {
     DateTime? clearedAt,
     DateTime? updatedAt,
     @Default(<String>[]) List<String> labelIds,
+    /// Read with read receipts off: messages up to here were read privately
+    /// and never get a receipt, even if receipts are turned on again.
+    DateTime? privateReadAt,
+    /// Receipts of my latest message, on my own row (functions
+    /// onMessageUpdated): which message, and delivered | read. Applies only
+    /// while it is still the last message. See message_status.dart.
+    String? lastStatusId,
+    String? lastStatus,
   }) = _InboxEntry;
 
   factory InboxEntry.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) => InboxEntry.fromMap(doc.id, doc.data() ?? const {});
@@ -108,6 +121,9 @@ abstract class InboxEntry with _$InboxEntry {
       clearedAt: readTime(m['clearedAt']),
       updatedAt: readTime(m['updatedAt']),
       labelIds: readStringList(m['labelIds']),
+      privateReadAt: readTime(m['privateReadAt']),
+      lastStatusId: readString(readMap(m['lastStatus'])['id']),
+      lastStatus: readString(readMap(m['lastStatus'])['status']),
     );
   }
 
@@ -154,12 +170,15 @@ abstract class ChatInfo with _$ChatInfo {
 
   bool get isGroup => type == ChatType.group;
   bool isAdmin(String uid) => admins.contains(uid);
-  String? otherMember(String me) => members.firstWhere((m) => m != me, orElse: () => '').isEmpty
-      ? null
-      : members.firstWhere((m) => m != me);
+  /// The other person; me in my own chat ("Name (You)").
+  String? otherMember(String me) {
+    final other = members.firstWhere((m) => m != me, orElse: () => '');
+    if (other.isNotEmpty) return other;
+    return members.contains(me) ? me : null;
+  }
 }
 
-enum MessageType { text, image, video, voice, file, location, contact, poll, catalog, order, meeting, call, system, unknown }
+enum MessageType { text, image, video, voice, file, location, contact, poll, catalog, order, meeting, call, tasks, system, unknown }
 
 MessageType parseMessageType(Object? v) =>
     MessageType.values.firstWhere((t) => t.name == v, orElse: () => MessageType.unknown);
@@ -284,6 +303,20 @@ abstract class ChatMessage with _$ChatMessage {
     @Default(<String, String>{}) Map<String, String> reactions,
     /// Pinned to the top of the chat (any member can pin or unpin).
     DateTime? pinnedAt,
+    /// Voice note the recipient can play only once (WhatsApp "view once").
+    @Default(false) bool viewOnce,
+    /// Who played a view-once note, and when (set by each recipient).
+    @Default(<String, DateTime>{}) Map<String, DateTime> openedBy,
+    /// Who played a voice message, and when (always reported, WhatsApp).
+    @Default(<String, DateTime>{}) Map<String, DateTime> playedBy,
+    /// Photos and videos sent together (one grid bubble, WhatsApp album).
+    String? albumId,
+    /// Task list (type tasks): {title, items: [{id, text}], expiresAt}.
+    Map<String, dynamic>? tasks,
+    /// Task list: itemId -> {by, at} (set by the toggleTask function).
+    @Default(<String, dynamic>{}) Map<String, dynamic> taskDone,
+    /// Progress note (type tasks, subtype update): {messageId, title, items, done, total}.
+    Map<String, dynamic>? taskRef,
     /// Not yet acknowledged by the server (offline / in flight).
     @Default(false) bool pending,
   }) = _ChatMessage;
@@ -319,6 +352,13 @@ abstract class ChatMessage with _$ChatMessage {
       readBy: readTimeMap(m['readBy']),
       reactions: {for (final e in readMap(m['reactions']).entries) if (e.value is String) e.key: e.value as String},
       pinnedAt: readTime(m['pinnedAt']),
+      viewOnce: readBool(m['viewOnce']),
+      openedBy: readTimeMap(m['openedBy']),
+      playedBy: readTimeMap(m['playedBy']),
+      albumId: readString(m['albumId']),
+      tasks: m['tasks'] is Map ? readMap(m['tasks']) : null,
+      taskDone: readMap(m['taskDone']),
+      taskRef: m['taskRef'] is Map ? readMap(m['taskRef']) : null,
       pending: pending,
     );
   }
@@ -328,13 +368,17 @@ abstract class ChatMessage with _$ChatMessage {
   bool get isAutoReply => subtype == 'auto_reply';
 
   /// Sent / delivered / read ticks for the sender, given the chat's other members.
-  MessageDeliveryState deliveryState(List<String> otherMembers) {
-    if (pending || createdAt == null) return MessageDeliveryState.sending;
-    if (otherMembers.isEmpty) return MessageDeliveryState.sent;
-    if (otherMembers.every(readBy.containsKey)) return MessageDeliveryState.read;
-    if (otherMembers.every((m) => deliveredTo.containsKey(m) || readBy.containsKey(m))) return MessageDeliveryState.delivered;
-    return MessageDeliveryState.sent;
-  }
+  /// Raw state; screens show it through message_status.dart (privacy).
+  MessageDeliveryState deliveryState(List<String> otherMembers) => rawStatus(
+        pending: pending,
+        acceptedByServer: createdAt != null,
+        others: otherMembers,
+        deliveredTo: deliveredTo,
+        readBy: readBy,
+      );
+  /// Everyone else played this voice message.
+  bool playedByAll(List<String> otherMembers) =>
+      otherMembers.isNotEmpty && otherMembers.every((u) => playedBy.containsKey(u) || openedBy.containsKey(u));
 
   /// Emoji -> count, most popular first.
   List<MapEntry<String, int>> get reactionSummary {

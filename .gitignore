@@ -48,3 +48,4 @@ pubsub-debug.log
 /flutter_*.png
 /.tmp/
 /assets.tmp.zip
+/keystores

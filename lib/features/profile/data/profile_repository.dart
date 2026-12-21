@@ -20,7 +20,13 @@ class PrivacySettings {
     this.statusExcludedUsers = const [],
     this.statusIncludedUsers = const [],
     this.statusAllowReshare = false,
+    this.lastSeenExcept = const [],
+    this.onlineSameAsLastSeen = false,
   });
+  /// "My contacts except...": these people never see my last seen.
+  final List<String> lastSeenExcept;
+  /// Who sees when I am online: everyone (false) or the last-seen audience.
+  final bool onlineSameAsLastSeen;
 
   final PrivacyLevel lastSeen;
   final PrivacyLevel profilePhoto;
@@ -50,6 +56,8 @@ class PrivacySettings {
       m['statusIncludedUsers'] ?? const [],
     ),
     statusAllowReshare: m['statusAllowReshare'] == true,
+    lastSeenExcept: List<String>.from(m['lastSeenExcept'] ?? const []),
+    onlineSameAsLastSeen: m['online'] == 'SameAsLastSeen',
   );
 
   Map<String, dynamic> toMap() => {
@@ -63,6 +71,8 @@ class PrivacySettings {
     'statusExcludedUsers': statusExcludedUsers,
     'statusIncludedUsers': statusIncludedUsers,
     'statusAllowReshare': statusAllowReshare,
+    'lastSeenExcept': lastSeenExcept,
+    'online': onlineSameAsLastSeen ? 'SameAsLastSeen' : 'Everyone',
   };
 
   PrivacySettings copyWith({
@@ -76,6 +86,8 @@ class PrivacySettings {
     List<String>? statusExcludedUsers,
     List<String>? statusIncludedUsers,
     bool? statusAllowReshare,
+    List<String>? lastSeenExcept,
+    bool? onlineSameAsLastSeen,
   }) => PrivacySettings(
     lastSeen: lastSeen ?? this.lastSeen,
     profilePhoto: profilePhoto ?? this.profilePhoto,
@@ -87,6 +99,8 @@ class PrivacySettings {
     statusExcludedUsers: statusExcludedUsers ?? this.statusExcludedUsers,
     statusIncludedUsers: statusIncludedUsers ?? this.statusIncludedUsers,
     statusAllowReshare: statusAllowReshare ?? this.statusAllowReshare,
+    lastSeenExcept: lastSeenExcept ?? this.lastSeenExcept,
+    onlineSameAsLastSeen: onlineSameAsLastSeen ?? this.onlineSameAsLastSeen,
   );
 }
 

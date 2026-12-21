@@ -20,7 +20,17 @@ import '../data/chat_repository.dart';
 import '../domain/chat_models.dart';
 import '../providers/chat_providers.dart';
 import '../widgets/chat_peek.dart';
+import '../../profile/providers/display_name.dart';
 import '../widgets/chat_tile.dart';
+import '../widgets/label_editor.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../core/platform/platform_info.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/avatar.dart';
+import '../../../core/widgets/highlight_text.dart';
+import '../../contacts/data/contacts_repository.dart';
+import '../widgets/report_sheet.dart';
 import 'chat_screen.dart';
 import '../../profile/data/profile_repository.dart';
 
@@ -37,6 +47,30 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
   _Filter _filter = _Filter.all;
   String? _labelId;
   String _query = '';
+  // Smooth reordering: where each row was last time, and a counter per row
+  // that changes when it moves (it restarts that row's slide).
+  Map<String, int> _lastIndex = const {};
+  final Map<String, int> _moves = {};
+  /// chatId -> rows it moved the last time it moved (old - new).
+  final Map<String, int> _shift = {};
+  String _lastView = '';
+  void _trackMoves(List<InboxEntry> rows) {
+    final view = '${widget.archived}|$_filter|$_labelId|$_query';
+    if (view == _lastView) {
+      for (var i = 0; i < rows.length; i++) {
+        final id = rows[i].chatId;
+        final old = _lastIndex[id];
+        if (old != null && old != i) {
+          _shift[id] = (old - i).clamp(-12, 12);
+          _moves[id] = (_moves[id] ?? 0) + 1;
+        }
+      }
+    } else {
+      _shift.clear();
+    }
+    _lastView = view;
+    _lastIndex = {for (var i = 0; i < rows.length; i++) rows[i].chatId: i};
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -76,6 +110,23 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                           chatTitle(ref, e).title.toLowerCase().contains(_query) ||
                           (e.lastMessage?.text.toLowerCase().contains(_query) ?? false))
                       .toList();
+              _trackMoves(filtered);
+              // Searching: people in the phone book not written to yet (on
+              // ChitChat: open a chat; not on it: invite).
+              final me = ref.watch(currentUidProvider);
+              final book = _query.isEmpty || widget.archived ? null : ref.watch(contactsProvider).value;
+              final chatted = {for (final e in all) ?e.otherUid};
+              final digits = _query.replaceAll(RegExp(r'[^0-9+]'), '');
+              bool hit(AppContact c) => c.name.toLowerCase().contains(_query) || (digits.length >= 3 && c.phone.contains(digits));
+              final contactHits = book == null
+                  ? const <AppContact>[]
+                  : (book.onApp.where((c) => c.uid != me && !chatted.contains(c.uid) && hit(c)).toList()
+                    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
+              final inviteHits = book == null || !brand.features.smsInvite
+                  ? const <AppContact>[]
+                  : (book.toInvite.where(hit).take(40).toList()
+                    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())));
+              final nothing = filtered.isEmpty && contactHits.isEmpty && inviteHits.isEmpty;
               // Only one row stays swiped open at a time.
               return SlidableAutoCloseBehavior(child: CustomScrollView(slivers: [
                 SliverToBoxAdapter(
@@ -135,7 +186,11 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                                 _labelId = _labelId == l.id ? null : l.id;
                                 _filter = _Filter.all;
                               }),
+                              // Hold: rename, change who is in it, delete.
+                              onLongPress: () => openLabelEditor(context, label: l),
                             ),
+                          // New label, with the people in it.
+                          if (brand.features.chatLabels) _AddLabelPill(onTap: () => openLabelEditor(context)),
                         ],
                       ),
                     ),
@@ -155,7 +210,7 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                       ),
                     ),
                   ),
-                if (filtered.isEmpty)
+                if (nothing)
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: EmptyState(
@@ -174,12 +229,17 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                       actionLabel: 'Start a chat',
                     ),
                   )
-                else
+                else ...[
+                  if (_query.isNotEmpty && filtered.isNotEmpty && (contactHits.isNotEmpty || inviteHits.isNotEmpty))
+                    const SliverToBoxAdapter(child: _SearchHeader('Chats')),
                   SliverList.builder(
                     itemCount: filtered.length,
                     itemBuilder: (ctx, i) {
                       final e = filtered[i];
-                      return _SwipeRow(
+                      return _SlideIn(
+                        key: ValueKey('${e.chatId}#${_moves[e.chatId] ?? 0}'),
+                        rows: _shift[e.chatId] ?? 0,
+                        child: _SwipeRow(
                         key: ValueKey(e.chatId),
                         entry: e,
                         onRead: () => _run(context, 'read', e),
@@ -189,6 +249,7 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                         child: Builder(
                           builder: (tileContext) => ChatTile(
                             entry: e,
+                            highlight: _query,
                             showDivider: i < filtered.length - 1,
                             onTap: () => wide
                                 ? ref.read(selectedChatProvider.notifier).state = e.chatId
@@ -196,9 +257,33 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                             onLongPress: () => _sheetActions(context, e, anchor: anchorOf(tileContext)),
                           ),
                         ),
-                      );
+                      ));
                     },
                   ),
+                  if (contactHits.isNotEmpty) ...[
+                    const SliverToBoxAdapter(child: _SearchHeader('Contacts')),
+                    SliverList.builder(
+                      itemCount: contactHits.length,
+                      itemBuilder: (_, i) => _ContactHit(
+                        contact: contactHits[i],
+                        query: _query,
+                        onTap: () => _openContact(context, contactHits[i].uid!, wide),
+                      ),
+                    ),
+                  ],
+                  if (inviteHits.isNotEmpty) ...[
+                    SliverToBoxAdapter(child: _SearchHeader('Invite to ${brand.appName}')),
+                    SliverList.builder(
+                      itemCount: inviteHits.length,
+                      itemBuilder: (_, i) => _ContactHit(
+                        contact: inviteHits[i],
+                        query: _query,
+                        onTap: () => _invite(context, inviteHits[i]),
+                        invite: true,
+                      ),
+                    ),
+                  ],
+                ],
                 tabBarClearance,
               ]));
             });
@@ -226,6 +311,32 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
     return listPane;
   }
 
+  /// A contact found by the search: their chat (made the first time).
+  Future<void> _openContact(BuildContext context, String uid, bool wide) async {
+    final router = GoRouter.of(context);
+    final chatId = await runWithProgress(context, () => ref.read(chatRepositoryProvider).openDirectChat(uid), label: 'Opening chat...');
+    if (chatId == null || !mounted) return;
+    if (wide) {
+      ref.read(selectedChatProvider.notifier).state = chatId;
+    } else {
+      router.push(Routes.chat(chatId));
+    }
+  }
+  /// Not on ChitChat yet: the invite by SMS (else the share sheet).
+  Future<void> _invite(BuildContext context, AppContact c) async {
+    final message = ref.read(brandProvider).inviteMessage;
+    final encoded = Uri.encodeComponent(message);
+    // iOS Messages reads `&body=`, Android reads `?body=`.
+    final uri = Uri.parse(PlatformInfo.isIOS ? 'sms:${c.phone}&body=$encoded' : 'sms:${c.phone}?body=$encoded');
+    try {
+      if (await launchUrl(uri)) return;
+    } catch (_) {}
+    try {
+      await SharePlus.instance.share(ShareParams(text: message));
+    } catch (_) {
+      if (context.mounted) showSnack(context, 'Unable to send invite. Please try again.', error: true);
+    }
+  }
   /// "…" menu (WhatsApp: top-left on iOS).
   Future<void> _more(BuildContext context) async {
     final brand = ref.read(brandProvider);
@@ -295,8 +406,10 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
         GlassMenuItem('info', e.isGroup ? 'Group info' : 'Contact info', icon: Icons.info_outline_rounded),
         if (brand.features.chatLabels) const GlassMenuItem('label', 'Change list', icon: Icons.label_outline_rounded),
         const GlassMenuItem('clear', 'Clear chat', icon: Icons.cancel_outlined),
-        if (!e.isGroup && e.otherUid != null)
-          GlassMenuItem('block', 'Block ${t.title}', icon: Icons.block_rounded, groupStart: true),
+        if (!e.isGroup && e.otherUid != null) ...[
+          GlassMenuItem('report', 'Report ${t.title}', icon: Icons.flag_outlined, destructive: true, groupStart: true),
+          GlassMenuItem('block', 'Block ${t.title}', icon: Icons.block_rounded),
+        ],
         if (e.isGroup && !e.removed)
           GlassMenuItem('leave', 'Exit group', icon: Icons.logout_rounded, destructive: true, groupStart: e.isGroup)
         else
@@ -313,10 +426,14 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
       context.push(e.isGroup ? Routes.chatInfo(e.chatId) : Routes.user(e.otherUid!));
       return;
     }
+    if (action == 'report') {
+      await showReportSheet(context, ref, reportedId: e.otherUid!, chatId: e.chatId);
+      return;
+    }
     if (action == 'block') {
       final other = ref.read(userProfileProvider(e.otherUid!)).value;
       if (other == null) return;
-      if (await confirm(context, title: 'Block ${other.bestName}?', message: 'Blocked contacts cannot call you or send you messages.', confirmLabel: 'Block', destructive: true)) {
+      if (await confirm(context, title: 'Block ${ref.read(displayNameProvider(other.uid))}?', message: 'Blocked contacts cannot call you or send you messages.', confirmLabel: 'Block', destructive: true)) {
         await ref.read(profileRepositoryProvider).block(uid, other);
       }
       return;
@@ -440,10 +557,11 @@ class _DetailPlaceholder extends StatelessWidget {
 
 /// WhatsApp filter chip: grey pill, brand-tinted when selected.
 class _FilterPill extends StatelessWidget {
-  const _FilterPill({required this.label, required this.selected, required this.onTap});
+  const _FilterPill({required this.label, required this.selected, required this.onTap, this.onLongPress});
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -457,6 +575,7 @@ class _FilterPill extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
             child: Text(
@@ -531,3 +650,91 @@ class _SwipeRow extends StatelessWidget {
 
 /// "Connecting..." while the phone has a network but Firebase is not
 /// reachable, "Waiting for connection" with no network, nothing when online.
+
+/// A chat row that changed place animates there instead of jumping: a chat
+/// that came up (a new message, a reminder) fades in at its new place as it
+/// settles, and the rows it passed slide down one by one.
+class _SlideIn extends StatelessWidget {
+  const _SlideIn({super.key, required this.rows, required this.child});
+  /// > 0: moved up that many rows; < 0: moved down.
+  final int rows;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final up = rows > 0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: rows == 0 ? 0 : 1, end: 0),
+      duration: Duration(milliseconds: up ? 380 : 300),
+      curve: Curves.easeOutCubic,
+      builder: (_, v, c) => up
+          ? Opacity(
+              opacity: (1 - v).clamp(0.0, 1.0),
+              child: FractionalTranslation(translation: Offset(0, -0.35 * v), child: c),
+            )
+          : FractionalTranslation(translation: Offset(0, rows * v), child: c),
+      child: child,
+    );
+  }
+}
+
+/// "+" at the end of All / Unread / Groups: a new label.
+class _AddLabelPill extends StatelessWidget {
+  const _AddLabelPill({required this.onTap});
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Tooltip(
+      message: 'New label',
+      child: Material(
+        color: dark ? const Color(0xFF1F2633) : const Color(0xFFF0F2F5),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: Icon(Icons.add_rounded, size: 20, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchHeader extends StatelessWidget {
+  const _SearchHeader(this.title);
+  final String title;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+        child: Text(title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      );
+}
+
+/// A phone-book contact in the search results, the match in bold.
+class _ContactHit extends StatelessWidget {
+  const _ContactHit({required this.contact, required this.query, required this.onTap, this.invite = false});
+  final AppContact contact;
+  final String query;
+  final VoidCallback onTap;
+  final bool invite;
+  @override
+  Widget build(BuildContext context) {
+    final c = contact;
+    final scheme = Theme.of(context).colorScheme;
+    final digits = query.replaceAll(RegExp(r'[^0-9+]'), '');
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: Avatar(name: c.name, photoPath: c.photoPath, size: 50),
+      title: HighlightText(c.name, query: query, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w500)),
+      subtitle: c.phone.contains(digits) && digits.length >= 3
+          ? HighlightText(c.phone, query: digits, style: TextStyle(color: scheme.onSurfaceVariant))
+          : Text(c.about?.isNotEmpty == true && !invite ? c.about! : prettyPhone(c.phone),
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.onSurfaceVariant)),
+      trailing: invite ? TextButton(onPressed: onTap, child: const Text('Invite')) : null,
+      onTap: onTap,
+    );
+  }
+}

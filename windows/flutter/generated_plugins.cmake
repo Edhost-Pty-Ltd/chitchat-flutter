@@ -16,6 +16,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   flutter_secure_storage_windows
   flutter_webrtc
   livekit_client
+  no_screenshot
   permission_handler_windows
   record_windows
   screen_brightness_windows

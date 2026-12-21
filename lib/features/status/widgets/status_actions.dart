@@ -1,0 +1,84 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photo_manager/photo_manager.dart';
+import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/storage/media_service.dart';
+import '../../../core/widgets/dialogs.dart';
+import '../../chats/data/chat_repository.dart';
+import '../../chats/domain/chat_models.dart';
+import '../../chats/providers/chat_providers.dart';
+import '../../chats/screens/forward_screen.dart';
+import '../data/status_media_cache.dart';
+import '../domain/status_models.dart';
+
+/// Save and Forward for a status, offered only when its owner allows
+/// resharing (or it is my own). The file comes from the status cache when
+/// it was already played, else it is downloaded once.
+abstract final class StatusActions {
+  static Future<File?> _file(WidgetRef ref, StatusItem s) async {
+    final path = s.mediaPath;
+    if (path == null) return null;
+    return await ref.read(statusMediaCacheProvider).cached(path) ?? await ref.read(mediaServiceProvider).download(path);
+  }
+
+  /// Into the phone's gallery (Photos on iPhone), photos and videos.
+  static Future<void> save(BuildContext context, WidgetRef ref, StatusItem s) async {
+    if (s.isText || s.isVoice || s.mediaPath == null) return;
+    final perm = await PhotoManager.requestPermissionExtend(
+      requestOption: const PermissionRequestOption(iosAccessLevel: IosAccessLevel.addOnly),
+    );
+    if (!perm.hasAccess && perm != PermissionState.limited) {
+      if (context.mounted) showSnack(context, 'Allow ChitChat to add photos in Settings to save statuses.', error: true);
+      return;
+    }
+    if (!context.mounted) return;
+    final ok = await runWithProgress<bool>(context, () async {
+      final f = await _file(ref, s);
+      if (f == null) return false;
+      final name = 'ChitChat_status_${s.id}';
+      if (s.isVideo) {
+        await PhotoManager.editor.saveVideo(f, title: name);
+      } else {
+        await PhotoManager.editor.saveImageWithPath(f.path, title: name);
+      }
+      return true;
+    }, label: 'Saving...');
+    if (!context.mounted) return;
+    if (ok == true) {
+      showSnack(context, s.isVideo ? 'Video saved to your gallery' : 'Saved to your gallery');
+    } else if (ok == false) {
+      showSnack(context, 'This status could not be saved.', error: true);
+    }
+  }
+
+  /// To up to five chats, as a normal message (photo, video, voice or text).
+  static Future<void> forward(BuildContext context, WidgetRef ref, StatusItem s) async {
+    final targets = await Navigator.of(context, rootNavigator: true).push<List<String>>(
+      MaterialPageRoute(builder: (_) => const ForwardScreen()),
+    );
+    if (targets == null || targets.isEmpty || !context.mounted) return;
+    final uid = ref.read(currentUidProvider);
+    if (uid == null) return;
+    final sent = await runWithProgress<int>(context, () async {
+      if (s.isText) {
+        final text = (s.text ?? '').trim();
+        if (text.isEmpty) return 0;
+        await Future.wait(targets.map((c) => ref.read(chatRepositoryProvider).sendText(c, uid, text)));
+        return targets.length;
+      }
+      final f = await _file(ref, s);
+      if (f == null) return 0;
+      final queue = ref.read(uploadQueueProvider.notifier);
+      final type = s.isVideo ? MessageType.video : s.isVoice ? MessageType.voice : MessageType.image;
+      for (final c in targets) {
+        unawaited(queue.enqueue(chatId: c, file: f, type: type, caption: s.caption, durationMs: s.durationMs));
+      }
+      return targets.length;
+    }, label: 'Forwarding...');
+    if (sent != null && sent > 0 && context.mounted) {
+      showSnack(context, 'Forwarded to $sent ${sent == 1 ? 'chat' : 'chats'}');
+    }
+  }
+}

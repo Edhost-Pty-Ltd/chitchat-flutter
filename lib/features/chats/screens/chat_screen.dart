@@ -1,7 +1,10 @@
+import 'dart:io';
 import 'dart:async';
 
 import 'package:chat_bubbles/chat_bubbles.dart' show DateChip, TypingIndicator;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,17 +19,19 @@ import '../../../core/routing/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/storage/local_prefs.dart';
+import '../../contacts/data/contacts_repository.dart';
 import '../../../core/widgets/avatar.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../calls/providers/call_controller.dart';
 import '../../profile/data/profile_repository.dart';
-import '../../profile/domain/user_profile.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/chat_repository.dart';
 import '../data/presence_service.dart';
 import '../../notifications/services/push_service.dart';
 import '../domain/chat_models.dart';
+import '../domain/message_status.dart' show myReadReceiptsProvider;
 import '../providers/chat_providers.dart';
 import '../providers/voice_playback.dart';
 import '../../../core/widgets/ios_chrome.dart';
@@ -35,6 +40,12 @@ import '../widgets/composer.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/report_sheet.dart';
 import 'forward_screen.dart';
+import '../../media/screens/chat_media_viewer.dart';
+import '../providers/chat_wallpaper_store.dart';
+import '../../calendar/data/calendar_chat.dart' show isCalendarAccount;
+import '../widgets/task_list.dart' show ActiveTasksBar;
+import '../widgets/message_info_sheet.dart';
+import '../../calendar/widgets/calendar_account.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, required this.chatId, this.embedded = false});
@@ -79,6 +90,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _voice.chatOpened(widget.chatId);
   }
 
+  /// Messages count as read only while this chat is what the person sees:
+  /// the app in the foreground and no other screen on top of it.
+  bool _visible() {
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != null && life != AppLifecycleState.resumed) return false;
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Back on top (a screen over it closed): read what arrived meanwhile.
+    if (ModalRoute.of(context)?.isCurrent ?? false) _scheduleRead();
+  }
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -117,16 +141,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final uid = ref.read(currentUidProvider);
     if (uid == null) return;
     final messages = ref.read(messagesProvider(widget.chatId)).value ?? const [];
-    final readReceipts = ref.read(mySettingsProvider).value?.privacy.readReceipts ?? true;
+    final readReceipts = ref.read(myReadReceiptsProvider);
     final repo = ref.read(chatRepositoryProvider);
-    final unreadNow = ref.read(inboxEntryProvider(widget.chatId)).value?.unreadCount ?? 0;
+    final row = ref.read(inboxEntryProvider(widget.chatId)).value;
+    final group = ref.read(chatInfoProvider(widget.chatId)).value?.isGroup ?? false;
+    // Only while the chat is really on screen (not behind a sheet or with
+    // the app in the background): that is when messages count as read.
+    if (!_visible()) return;
     _readDebounce = Timer(const Duration(milliseconds: 400), () async {
       await repo
-          .markReceipts(widget.chatId, uid, messages.take(100), read: readReceipts)
+          .markSeen(widget.chatId, uid, messages.take(100),
+              group: group, shareReads: readReceipts, privateReadAt: row?.privateReadAt, unread: row?.unreadCount ?? 0)
           .catchError((_) {});
-      if (unreadNow > 0) {
-        await repo.markChatRead(uid, widget.chatId).catchError((_) {});
-      }
     });
   }
 
@@ -163,6 +189,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .watch(uploadQueueProvider)
         .where((u) => u.chatId == widget.chatId)
         .toList();
+    // Uploads as rows, oldest first: an album is one row (one grid bubble
+    // while it uploads), anything else one row each.
+    final uploadRows = <List<PendingUpload>>[];
+    for (final u in uploads) {
+      final row = u.albumId == null ? null : uploadRows.where((r) => r.first.albumId == u.albumId).firstOrNull;
+      row == null ? uploadRows.add([u]) : row.add(u);
+    }
+    final uploadingAlbums = {for (final u in uploads) ?u.albumId};
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
 
@@ -210,11 +244,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             chatId: widget.chatId,
             onTap: (id) => _jumpToMessage(id, messages.value ?? const []),
           ),
+          // Task lists that have not ended (gone when their time is up).
+          ActiveTasksBar(chatId: widget.chatId),
+          if (otherUid != null && otherUid != uid && !blocked) _AddContactBanner(otherUid: otherUid),
           Expanded(
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: ChatWallpaper(tint: theme.colorScheme.primary),
+                  // A photo set as wallpaper (this chat or all), else the doodles.
+                  child: switch (ref.watch(chatWallpaperProvider(widget.chatId))) {
+                    final File f => Stack(fit: StackFit.expand, children: [
+                        Image.file(f, fit: BoxFit.cover, gaplessPlayback: true),
+                        if (dark) const ColoredBox(color: Color(0x55000000)),
+                      ]),
+                    _ => ChatWallpaper(tint: theme.colorScheme.primary),
+                  },
                 ),
                 AsyncValueView(
                   value: messages,
@@ -252,7 +296,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             ),
                             ...list,
                           ];
-                    final items = _buildItems(messages);
+                    // Album items already sent stay inside the uploading grid
+                    // until the whole album is sent.
+                    final items = _buildItems(uploadingAlbums.isEmpty
+                        ? messages
+                        : messages.where((m) => m.albumId == null || m.senderId != uid || !uploadingAlbums.contains(m.albumId)).toList());
                     return ListView.builder(
                       controller: _scroll,
                       reverse: true,
@@ -260,7 +308,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           ScrollViewKeyboardDismissBehavior.onDrag,
                       padding: const EdgeInsets.symmetric(vertical: Gap.sm),
                       // +1 for the typing indicator slot at the top (index 0 when reversed)
-                      itemCount: items.length + uploads.length + 1,
+                      itemCount: items.length + uploadRows.length + 1,
                       itemBuilder: (ctx, i) {
                         // Typing indicator at the top of the conversation (index 0 in reverse list).
                         if (i == 0) {
@@ -290,12 +338,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               : const SizedBox.shrink();
                         }
                         final adjustedI = i - 1;
-                        if (adjustedI < uploads.length) {
-                          return _UploadBubble(
-                            upload: uploads[uploads.length - 1 - adjustedI],
-                          );
+                        if (adjustedI < uploadRows.length) {
+                          final row = uploadRows[uploadRows.length - 1 - adjustedI];
+                          final visual = !kIsWeb && row.every((u) => u.type == MessageType.image || u.type == MessageType.video);
+                          return visual
+                              ? UploadAlbumBubble(key: ValueKey('up_${row.first.albumId ?? row.first.id}'), uploads: row)
+                              : _UploadBubble(upload: row.first);
                         }
-                        final item = items[adjustedI - uploads.length];
+                        final item = items[adjustedI - uploadRows.length];
                         if (item is DateTime) {
                           return DateChip(
                             date: item,
@@ -303,12 +353,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 .withValues(alpha: 0.85),
                           );
                         }
-                        final m = item as ChatMessage;
                         // Items are newest first: +1 is older, -1 is newer.
-                        final k = adjustedI - uploads.length;
+                        final k = adjustedI - uploadRows.length;
+                        if (item is AlbumGroup) {
+                          return Builder(
+                            key: ValueKey(item.id),
+                            builder: (albumContext) => AlbumBubble(
+                              album: item,
+                              isMine: item.senderId == uid,
+                              otherMembers: others,
+                              group: info.isGroup,
+                              onOpen: (index) => Navigator.of(context).push(MaterialPageRoute<void>(
+                                builder: (_) => AlbumViewerScreen(items: item.ordered, chatId: widget.chatId),
+                              )),
+                              onLongPress: () => _albumActions(context, item, anchor: anchorOf(albumContext), others: others),
+                            ),
+                          );
+                        }
+                        final m = item as ChatMessage;
                         bool sameSender(int j) {
                           if (j < 0 || j >= items.length) return false;
                           final o = items[j];
+                          if (o is AlbumGroup) return o.senderId == m.senderId;
                           return o is ChatMessage && !o.isSystem && o.type != MessageType.call && o.senderId == m.senderId;
                         }
                         return Builder(
@@ -379,7 +445,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   List<Object> _buildItems(List<ChatMessage> list) {
     final out = <Object>[];
     for (var i = 0; i < list.length; i++) {
-      final m = list[i];
+      var m = list[i];
+      // 4+ photos/videos sent together: one grid bubble (WhatsApp album).
+      if (AlbumGroup.fits(m)) {
+        var j = i + 1;
+        while (j < list.length && AlbumGroup.fits(list[j]) && list[j].albumId == m.albumId && list[j].senderId == m.senderId) {
+          j++;
+        }
+        if (j - i >= AlbumGroup.minItems) {
+          out.add(AlbumGroup(list.sublist(i, j)));
+          i = j - 1;
+          m = list[i];
+          final day = _day(m.createdAt ?? DateTime.now());
+          final next = i + 1 < list.length ? _day(list[i + 1].createdAt ?? DateTime.now()) : null;
+          if (next == null || next != day) out.add(day);
+          continue;
+        }
+      }
       out.add(m);
       final day = _day(m.createdAt ?? DateTime.now());
       final next = i + 1 < list.length
@@ -391,6 +473,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   static DateTime _day(DateTime t) => DateTime(t.year, t.month, t.day);
+
+  /// Long press on an album (WhatsApp): reply, forward or save all of it,
+  /// or delete it.
+  Future<void> _albumActions(BuildContext context, AlbumGroup album, {Rect? anchor, List<String> others = const []}) async {
+    final uid = ref.read(currentUidProvider)!;
+    final at = anchor ?? Rect.fromCenter(center: MediaQuery.sizeOf(context).center(Offset.zero), width: 200, height: 60);
+    final action = await showGlassMenu<String>(
+      context,
+      anchor: at,
+      preview: AlbumBubble(album: album, isMine: album.senderId == uid, otherMembers: others, onOpen: (_) {}, onLongPress: () {}),
+      items: [
+        const GlassMenuItem('reply', 'Reply', icon: Ionicons.arrowUndoOutline),
+        const GlassMenuItem('forward', 'Forward', icon: Ionicons.arrowRedoOutline),
+        GlassMenuItem('save', 'Save all (${album.items.length})', icon: Ionicons.downloadOutline),
+        const GlassMenuItem('open', 'View all', icon: Ionicons.imagesOutline),
+        const GlassMenuItem('delete', 'Delete', icon: Ionicons.trashOutline, destructive: true, groupStart: true),
+      ],
+    );
+    if (!context.mounted || action == null) return;
+    switch (action) {
+      case 'reply':
+        ref.read(composerProvider(widget.chatId).notifier).reply(album.newest);
+      case 'forward':
+        await ChatMediaActions.forward(context, ref, album.ordered, widget.chatId);
+      case 'save':
+        await ChatMediaActions.save(context, ref, album.ordered);
+      case 'open':
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => AlbumViewerScreen(items: album.ordered, chatId: widget.chatId),
+        ));
+      case 'delete':
+        await ChatMediaActions.delete(context, ref, album.ordered);
+    }
+  }
 
   Future<void> _messageActions(
     BuildContext context,
@@ -488,7 +604,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       ),
       items: [
         const GlassMenuItem('reply', 'Reply', icon: Ionicons.arrowUndoOutline),
-        const GlassMenuItem('forward', 'Forward', icon: Ionicons.arrowRedoOutline),
+        // A view-once voice note is not passed on (WhatsApp).
+        if (!m.viewOnce && m.type != MessageType.tasks) const GlassMenuItem('forward', 'Forward', icon: Ionicons.arrowRedoOutline),
         if (!m.pending)
           GlassMenuItem(
             'pin',
@@ -566,7 +683,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         case 'edit':
           ref.read(composerProvider(widget.chatId).notifier).edit(m);
         case 'info':
-          _messageInfo(context, m, info);
+          showMessageInfo(context, m, info);
         case 'report':
           await showReportSheet(
             context,
@@ -620,55 +737,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
       );
 
-  void _messageInfo(BuildContext context, ChatMessage m, ChatInfo info) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => Consumer(
-        builder: (ctx, ref, _) {
-          final me = ref.watch(currentUidProvider);
-          final members = info.members.where((u) => u != me).toList();
-          return SafeArea(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(Gap.lg),
-                  child: Text(
-                    'Message info',
-                    style: Theme.of(ctx).textTheme.titleMedium,
-                  ),
-                ),
-                for (final u in members)
-                  ListTile(
-                    title: Text(ref.watch(displayNameProvider(u))),
-                    subtitle: Text(
-                      m.readBy[u] != null
-                          ? 'Read ${chatListStamp(m.readBy[u])} ${timeOfDay(m.readBy[u])}'
-                          : m.deliveredTo[u] != null
-                          ? 'Delivered ${chatListStamp(m.deliveredTo[u])} ${timeOfDay(m.deliveredTo[u])}'
-                          : 'Not delivered yet',
-                    ),
-                    leading: Icon(
-                      m.readBy[u] != null
-                          ? Ionicons.checkmarkDone
-                          : Ionicons.checkmark,
-                      color: m.readBy[u] != null ? AppColors.read : null,
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.all(Gap.lg),
-                  child: Text(
-                    'Read receipts are hidden for people who turned them off.',
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
 }
 
 class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
@@ -685,19 +753,27 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
     final brand = ref.watch(brandProvider);
     final uid = ref.watch(currentUidProvider);
     final typing = ref.watch(typingProvider(info.id)).value ?? const {};
+    final recording = ref.watch(recordingProvider(info.id)).value ?? const {};
     final other = otherUid == null
         ? null
         : ref.watch(userProfileProvider(otherUid!)).value;
+    final self = !info.isGroup && otherUid != null && otherUid == uid;
     final title = info.isGroup
         ? (info.groupName ?? 'Group')
-        : ref.watch(displayNameProvider(otherUid ?? ''));
+        : self
+            ? '${ref.watch(displayNameProvider(otherUid!)).ifEmpty('Me')} (You)'
+            : ref.watch(displayNameProvider(otherUid ?? ''));
     final photo = info.isGroup ? info.groupPhotoPath : other?.photoPath;
     final presence = otherUid == null
         ? null
         : ref.watch(presenceProvider(otherUid!)).value;
 
     String? subtitle;
-    if (typing.isNotEmpty) {
+    if (recording.isNotEmpty) {
+      subtitle = info.isGroup
+          ? '${recording.map((u) => ref.watch(displayNameProvider(u))).join(', ')} recording audio...'
+          : 'recording audio...';
+    } else if (typing.isNotEmpty) {
       subtitle = info.isGroup
           ? '${typing.map((u) => ref.watch(displayNameProvider(u))).join(', ')} typing...'
           : 'typing...';
@@ -708,14 +784,14 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
           if (m != uid) ref.watch(displayNameProvider(m)),
       ].where((n) => n.isNotEmpty).toList();
       subtitle = [...names, 'You'].join(', ');
-    } else if (other != null &&
-        other.privacy.lastSeen != PrivacyLevel.nobody &&
-        presence != null &&
-        !presence.hidden) {
+    } else if (presence != null && (presence.online || presence.lastSeen != null)) {
+      // Only what their privacy lets me read (database rules) and mine allows.
       subtitle = presence.online ? 'online' : lastSeenLabel(presence.lastSeen);
     } else if (other?.isBusiness ?? false) {
       subtitle = 'Business account';
     }
+    if (isCalendarAccount(otherUid) && typing.isEmpty && recording.isEmpty) subtitle = 'Official ChitChat account';
+    if (self) subtitle = 'Message yourself';
     final blocked =
         otherUid != null && ref.watch(blockedIdsProvider).contains(otherUid);
     final calls = ref.watch(callControllerProvider.notifier);
@@ -792,7 +868,7 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
           if (other != null &&
               await confirm(
                 context,
-                title: 'Block ${other.bestName}?',
+                title: 'Block ${ref.read(displayNameProvider(other.uid))}?',
                 message:
                     'Blocked contacts cannot call you or send you messages.',
                 confirmLabel: 'Block',
@@ -857,6 +933,9 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                     onTap: openInfo,
                     child: Row(
                       children: [
+                        if (isCalendarAccount(otherUid))
+                          const CalendarAvatar(size: 40)
+                        else
                         StatusAvatar(
                           uid: info.isGroup ? null : otherUid,
                           name: title,
@@ -872,15 +951,20 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                title.isEmpty ? 'Loading...' : title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
+                              Row(children: [
+                                Flexible(
+                                  child: Text(
+                                    title.isEmpty ? 'Loading...' : title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                if (isCalendarAccount(otherUid)) const VerifiedBadge(size: 16),
+                              ]),
                               if (subtitle != null)
                               Text(
                                 subtitle,
@@ -905,8 +989,11 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // No calls to the official account.
                       if (!info.isGroup &&
                           otherUid != null &&
+                          !isCalendarAccount(otherUid) &&
+                          !self &&
                           !blocked &&
                           uid != null) ...[
                         if (brand.features.videoCalls)
@@ -966,6 +1053,98 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
 
 /// Pinned message under the header (WhatsApp): pin tile, type icon and a
 /// one-line preview. Tap jumps to it; the pin tile unpins.
+/// Direct chat with someone not saved in this phone's contacts (WhatsApp):
+/// "Add contact" opens the phone's own new-contact form with their number,
+/// "Not now" hides the banner for this person on this phone.
+class _AddContactBanner extends ConsumerStatefulWidget {
+  const _AddContactBanner({required this.otherUid});
+  final String otherUid;
+
+  @override
+  ConsumerState<_AddContactBanner> createState() => _AddContactBannerState();
+}
+
+class _AddContactBannerState extends ConsumerState<_AddContactBanner> {
+  String get _key => 'add_contact_dismissed:${widget.otherUid}';
+  late bool _dismissed = ref.read(sharedPrefsProvider).getBool(_key) ?? false;
+  bool _opening = false;
+
+  Future<void> _notNow() async {
+    setState(() => _dismissed = true);
+    await ref.read(sharedPrefsProvider).setBool(_key, true);
+  }
+
+  Future<void> _add(String phone, String name) async {
+    setState(() => _opening = true);
+    try {
+      await FlutterContacts.native.showCreator(
+        contact: Contact(
+          name: name.isEmpty ? null : Name(first: name),
+          phones: [Phone(number: phone)],
+        ),
+      );
+      // Ask for access if it was never given, so the saved name shows here.
+      final notifier = ref.read(contactsProvider.notifier);
+      final perm = ref.read(contactsProvider).value?.permission;
+      if (perm == ContactsPermission.granted) {
+        await notifier.refresh();
+      } else {
+        await notifier.requestAccess();
+      }
+    } catch (_) {
+      if (mounted) showSnack(context, 'Could not open the contacts app.', error: true);
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (kIsWeb || _dismissed) return const SizedBox.shrink();
+    final contacts = ref.watch(contactsProvider);
+    // Wait for the phone book: otherwise it would flash for saved people.
+    if (!contacts.hasValue) return const SizedBox.shrink();
+    final saved = ref.watch(savedNameProvider(widget.otherUid));
+    final profile = ref.watch(userProfileProvider(widget.otherUid)).value;
+    final phone = profile?.phoneNumber;
+    if ((saved != null && saved.isNotEmpty) || phone == null || phone.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: dark ? scheme.surface.withValues(alpha: 0.96) : const Color(0xFFF6F6F6).withValues(alpha: 0.97),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(
+            '${prettyPhone(phone)} is not in your contacts',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _opening ? null : _notNow,
+                child: const Text('Not now'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _opening ? null : () => _add(phone, profile?.displayName.trim() ?? ''),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                label: const Text('Add contact'),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
 class _PinnedBar extends ConsumerWidget {
   const _PinnedBar({required this.chatId, required this.onTap});
   final String chatId;
@@ -985,6 +1164,7 @@ class _PinnedBar extends ConsumerWidget {
       MessageType.location => (Ionicons.location, 'Location'),
       MessageType.contact => (Ionicons.person, 'Contact'),
       MessageType.poll => (Ionicons.statsChart, m.poll?.question ?? 'Poll'),
+      MessageType.tasks => (Ionicons.checkboxOutline, m.tasks?['title'] as String? ?? 'Task list'),
       _ => (null, m.text ?? ''),
     };
     return Material(
@@ -1304,4 +1484,8 @@ Future<void> openChatWith(
     label: 'Opening chat...',
   );
   if (chatId != null && context.mounted) context.push(Routes.chat(chatId));
+}
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }

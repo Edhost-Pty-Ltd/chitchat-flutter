@@ -10,6 +10,7 @@ import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mime/mime.dart';
@@ -19,6 +20,7 @@ import 'package:record/record.dart';
 import '../../../app/brand_config.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/firebase/functions_api.dart';
+import '../../../core/media/video_edit.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
@@ -33,8 +35,14 @@ import '../data/presence_service.dart';
 import '../data/quick_replies.dart';
 import '../domain/chat_models.dart';
 import '../providers/chat_providers.dart';
+import '../providers/drafts.dart';
 import '../providers/voice_playback.dart';
+import 'voice_note.dart' show WaveformPainter;
+import 'task_list.dart' show looksLikeTaskList, openTaskListEditor, parseTaskText;
 import '../screens/location_picker_screen.dart';
+import '../../sharing/incoming_share.dart' show donateSendMessage, donateWithAvatar;
+import '../../status/screens/status_composer_screen.dart' show ChatMediaTarget, StatusPick;
+import '../../status/screens/status_picker_screen.dart' show openChatMediaEditor, openChatMediaPicker;
 
 /// Reply / edit state shared between the message list and the composer.
 class ComposerTarget {
@@ -91,17 +99,67 @@ class _ComposerState extends ConsumerState<Composer>
 
   /// How far the finger has slid left (for "slide to cancel").
   final _slide = ValueNotifier<double>(0);
+
+  /// How far up towards the lock (0..1), for the lock hint above the mic.
+  final _lift = ValueNotifier<double>(0);
+
+  // The finger on the mic: recording starts on touch (no long press), a
+  // swipe up locks, left cancels, lifting sends; a quick tap goes hands-free.
+  bool _holding = false;
+  bool _lockRequested = false;
+  bool _moved = false;
+  DateTime? _pressAt;
+  Offset? _pressOrigin;
   double _smoothed = 0;
   Timer? _maxTimer;
   static const _maxVoice = Duration(minutes: 15);
   final List<double> _levels = [];
   StreamSubscription<Amplitude>? _ampSub;
 
+  // Pause / resume (hands-free recording, WhatsApp): each run between pauses
+  // is its own file; Send joins them (VideoEdit.concatAudio).
+  final List<String> _segments = [];
+  Duration _recordedBefore = Duration.zero;
+  DateTime? _segmentStart;
+  bool _paused = false;
+
+  /// Send as "view once": the recipient can play it one time.
+  bool _viewOnce = false;
+
+  /// Plays back what was recorded so far while paused.
+  final _preview = AudioPlayer();
+
+  /// Recording start / cancel and "sent" sounds (WhatsApp).
+  static final _sfx = AudioPlayer();
+
+  Future<void> _tone(String asset, {bool wait = false}) async {
+    try {
+      await _sfx.setAsset('assets/$asset');
+      final done = _sfx.play();
+      if (wait) await done.timeout(const Duration(milliseconds: 400), onTimeout: () {});
+    } catch (_) {}
+  }
+
+  Timer? _draftTimer;
+  bool get _drafts => widget.statusReply == null;
+
+  Duration get _recordedTotal =>
+      _recordedBefore + (_paused || _segmentStart == null ? Duration.zero : DateTime.now().difference(_segmentStart!));
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // What was typed here last time and not sent (drafts).
+    final draft = _drafts ? ref.read(draftsProvider)[widget.chatId] : null;
+    if (draft != null) _text.text = draft;
     _text.addListener(_onChanged);
+  }
+
+  void _saveDraft() {
+    _draftTimer?.cancel();
+    if (!_drafts || ref.read(composerProvider(widget.chatId)).editing != null) return;
+    ref.read(draftsProvider.notifier).save(widget.chatId, _text.text);
   }
 
   @override
@@ -110,11 +168,16 @@ class _ComposerState extends ConsumerState<Composer>
     _setTyping(false);
     _typingTimer?.cancel();
     _maxTimer?.cancel();
+    if (_recordingFlag != null) _setRecordingFlag(false);
+    // Keep what was typed for next time.
+    if (_draftTimer?.isActive ?? false) _saveDraft();
+    unawaited(_preview.dispose());
     // Explicitly stop before disposing so iOS releases the microphone even
     // when the user leaves the chat during a recording.
     unawaited(_disposeRecorder());
     _live.dispose();
     _slide.dispose();
+    _lift.dispose();
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -126,7 +189,12 @@ class _ComposerState extends ConsumerState<Composer>
         (state == AppLifecycleState.inactive ||
             state == AppLifecycleState.paused ||
             state == AppLifecycleState.detached)) {
-      unawaited(_stopRecording(send: false));
+      // Hands-free: keep it, paused (WhatsApp). Holding: the finger is gone.
+      if (_locked) {
+        if (!_paused) unawaited(_pauseRecording());
+      } else {
+        unawaited(_stopRecording(send: false));
+      }
     }
   }
 
@@ -139,16 +207,21 @@ class _ComposerState extends ConsumerState<Composer>
         path = await _recorder.stop();
       }
     } catch (_) {}
-    if (path != null) {
+    for (final p in [?path, ..._segments]) {
       try {
-        await File(path).delete();
+        await File(p).delete();
       } catch (_) {}
     }
+    _segments.clear();
     await _recorder.dispose().catchError((_) {});
   }
 
   void _onChanged() {
     setState(() {});
+    if (_drafts) {
+      _draftTimer?.cancel();
+      _draftTimer = Timer(const Duration(milliseconds: 400), _saveDraft);
+    }
     if (_text.text.isEmpty) {
       _setTyping(false);
       return;
@@ -172,6 +245,8 @@ class _ComposerState extends ConsumerState<Composer>
     final target = ref.read(composerProvider(widget.chatId));
     final repo = ref.read(chatRepositoryProvider);
     _text.clear();
+    _draftTimer?.cancel();
+    if (_drafts) ref.read(draftsProvider.notifier).clear(widget.chatId);
     _setTyping(false);
     ref.read(composerProvider(widget.chatId).notifier).clear();
     try {
@@ -190,12 +265,40 @@ class _ComposerState extends ConsumerState<Composer>
           unawaited(repo.sendText(widget.chatId, uid, text, replyTo: target.replyTo).catchError((Object e) {
             if (mounted) showError(context, e);
           }));
+          // Donate so iOS learns this contact and shows them in the share sheet.
+          _donateContact();
         }
         widget.onSent();
       }
     } catch (e) {
       if (mounted) showError(context, e);
     }
+  }
+
+  void _donateContact() {
+    final entry = ref.read(inboxEntryProvider(widget.chatId)).value;
+    final otherUid = entry?.otherUid;
+    if (otherUid == null || (entry?.isGroup ?? true)) return;
+    final name = ref.read(displayNameProvider(otherUid));
+    if (name.isEmpty) return;
+    final photoPath = entry?.photoPath;
+    
+    print('[Composer] Donating contact: $name, photoPath: $photoPath');
+    
+    // share_handler: register as a shortcut (the contacts row in share sheet).
+    donateSendMessage(
+      conversationId: widget.chatId,
+      recipientName: name,
+      recipientUid: otherUid,
+      avatarPath: photoPath,
+    );
+    // Native: donate with avatar photo for richer share sheet previews.
+    donateWithAvatar(
+      recipientUid: otherUid,
+      recipientName: name,
+      conversationId: widget.chatId,
+      avatarUrl: photoPath,
+    );
   }
 
   // ── Attachments ──
@@ -216,6 +319,7 @@ class _ComposerState extends ConsumerState<Composer>
               SheetTile(value: 'catalog', icon: Ionicons.storefront, label: 'Catalog', colour: grey),
             if (brand.isBusiness) SheetTile(value: 'quick', icon: Ionicons.flash, label: 'Quick replies', colour: yellow),
             SheetTile(value: 'poll', icon: Ionicons.statsChart, label: 'Poll', colour: orange),
+            SheetTile(value: 'tasks', icon: Ionicons.checkboxOutline, label: 'Task list', colour: AppColors.success),
             if (brand.isBusiness) SheetTile(value: 'event', icon: Ionicons.calendar, label: 'Event', colour: AppColors.danger),
             if (brand.isBusiness) SheetTile(value: 'payment', icon: Ionicons.cash, label: 'Payment request', colour: teal),
     ];
@@ -243,39 +347,42 @@ class _ComposerState extends ConsumerState<Composer>
         case 'camera':
           final got = await Navigator.of(context, rootNavigator: true)
               .push<CameraResult>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CameraCaptureScreen()));
-          if (got != null) {
-            // Several items when picked from the camera's gallery.
-            for (final (i, m) in [(file: got.file, isVideo: got.isVideo), ...got.more].indexed) {
-              unawaited(queue.enqueue(
-                chatId: widget.chatId,
-                file: m.file,
-                type: m.isVideo ? MessageType.video : MessageType.image,
-                replyTo: i == 0 ? reply : null,
-                statusReply: i == 0 ? statusReply : null,
-              ));
-            }
+          if (got != null && mounted) {
+            // Several items when picked from the camera's gallery: all of
+            // them in the preview first (one album when sent).
+            await _previewMedia([
+              for (final m in [(file: got.file, isVideo: got.isVideo), ...got.more]) (file: m.file, isVideo: m.isVideo, length: null),
+            ], reply, statusReply);
           }
         case 'gallery':
-          final picked = await ImagePicker().pickMultipleMedia(limit: 10);
-          for (final x in picked) {
-            final isVideo = (lookupMimeType(x.path) ?? '').startsWith('video/');
-            unawaited(queue.enqueue(
-              chatId: widget.chatId, 
-              file: File(x.path), 
-              type: isVideo ? MessageType.video : MessageType.image, 
-              replyTo: reply,
-              statusReply: statusReply,
-            ));
+          if (kIsWeb) {
+            final picked = await ImagePicker().pickMultipleMedia(limit: 10);
+            for (final x in picked) {
+              final isVideo = (lookupMimeType(x.path) ?? '').startsWith('video/');
+              unawaited(queue.enqueue(
+                chatId: widget.chatId,
+                file: File(x.path),
+                type: isVideo ? MessageType.video : MessageType.image,
+                replyTo: reply,
+                statusReply: statusReply,
+              ));
+            }
+          } else {
+            // Same grid, numbered picks and preview/editor as status (WhatsApp).
+            final info = ref.read(chatInfoProvider(widget.chatId)).value;
+            final me = ref.read(currentUidProvider);
+            final other = info == null || info.isGroup ? null : info.otherMember(me ?? '');
+            final title = info == null
+                ? 'Chat'
+                : info.isGroup
+                    ? (info.groupName ?? 'Group')
+                    : (other == null ? 'Chat' : ref.read(displayNameProvider(other)));
+            await openChatMediaPicker(context, ChatMediaTarget(chatId: widget.chatId, title: title, replyTo: reply, statusReply: statusReply));
+            ref.read(composerProvider(widget.chatId).notifier).clear();
           }
         case 'video':
           final x = await ImagePicker().pickVideo(source: ImageSource.camera, maxDuration: const Duration(minutes: 3));
-          if (x != null) unawaited(queue.enqueue(
-            chatId: widget.chatId, 
-            file: File(x.path), 
-            type: MessageType.video, 
-            replyTo: reply,
-            statusReply: statusReply,
-          ));
+          if (x != null && mounted) await _previewMedia([(file: File(x.path), isVideo: true, length: null)], reply, statusReply);
         case 'file':
           final files = await FilePicker.pickFiles();
           final f = files.isEmpty ? null : files.first;
@@ -305,6 +412,8 @@ class _ComposerState extends ConsumerState<Composer>
           await _shareContact();
         case 'poll':
           await _createPoll();
+        case 'tasks':
+          await openTaskListEditor(context, ref, widget.chatId);
         case 'catalog':
           await _shareCatalogItem();
         case 'quick':
@@ -402,15 +511,31 @@ class _ComposerState extends ConsumerState<Composer>
       MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CameraCaptureScreen()),
     );
     if (got == null || !mounted) return;
-    final queue = ref.read(uploadQueueProvider.notifier);
-    for (final m in [(file: got.file, isVideo: got.isVideo), ...got.more]) {
-      unawaited(queue.enqueue(
-        chatId: widget.chatId,
-        file: m.file,
-        type: m.isVideo ? MessageType.video : MessageType.image,
-      ));
-    }
+    final reply = ref.read(composerProvider(widget.chatId)).replyTo;
+    await _previewMedia([
+      for (final m in [(file: got.file, isVideo: got.isVideo), ...got.more]) (file: m.file, isVideo: m.isVideo, length: null),
+    ], reply, widget.statusReply);
+    ref.read(composerProvider(widget.chatId).notifier).clear();
     widget.onSent();
+  }
+  /// Photos and videos are always seen before they are sent: the same
+  /// preview and editor as status (crop, draw, caption, trim), then one
+  /// album when there are several.
+  Future<void> _previewMedia(List<StatusPick> items, ChatMessage? reply, Map<String, dynamic>? statusReply) async {
+    if (items.isEmpty || !mounted) return;
+    final info = ref.read(chatInfoProvider(widget.chatId)).value;
+    final me = ref.read(currentUidProvider);
+    final other = info == null || info.isGroup ? null : info.otherMember(me ?? '');
+    final title = info == null
+        ? 'Chat'
+        : info.isGroup
+            ? (info.groupName ?? 'Group')
+            : (other == null ? 'Chat' : ref.read(displayNameProvider(other)));
+    await openChatMediaEditor(
+      context,
+      ChatMediaTarget(chatId: widget.chatId, title: title, replyTo: reply, statusReply: statusReply),
+      items,
+    );
   }
 
   Future<void> _shareContact() async {
@@ -461,6 +586,17 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   // ── Voice notes ──
+  static const _voiceConfig = RecordConfig(
+    // Voice-grade AAC: ~4 KB/s, so notes upload fast on mobile data.
+    encoder: AudioEncoder.aacLc,
+    bitRate: 32000,
+    sampleRate: 22050,
+    numChannels: 1,
+    autoGain: true,
+    echoCancel: true,
+    noiseSuppress: true,
+  );
+
   /// Start recording. [locked]: hands-free (tap to start), else hold.
   Future<void> _startRecording({bool locked = false}) async {
     if (_recording) return;
@@ -470,26 +606,53 @@ class _ComposerState extends ConsumerState<Composer>
     }
     // Don't record over a voice note that is playing.
     await ref.read(voicePlaybackProvider.notifier).pause();
-    final dir = await getTemporaryDirectory();
-    final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    // Voice-grade AAC: ~4 KB/s, so notes upload fast on mobile data.
-    await _recorder.start(
-      const RecordConfig(
-        encoder: AudioEncoder.aacLc,
-        bitRate: 32000,
-        sampleRate: 22050,
-        numChannels: 1,
-        autoGain: true,
-        echoCancel: true,
-        noiseSuppress: true,
-      ),
-      path: path,
-    );
-    HapticFeedback.mediumImpact();
+    _segments.clear();
+    _recordedBefore = Duration.zero;
+    _paused = false;
+    _viewOnce = false;
     _levels.clear();
     _smoothed = 0;
     _live.value = const [];
     _slide.value = 0;
+    // The start sound plays out before the mic opens (it is not recorded).
+    await _tone('chat-record-start.wav', wait: true);
+    await _startSegment();
+    HapticFeedback.mediumImpact();
+    _recordStart = DateTime.now();
+    _maxTimer = Timer(_maxVoice, () => _stopRecording(send: true));
+    // Lifted before the mic was ready (a tap), or swiped up already: the
+    // recording carries on hands-free.
+    final handsFree = locked || _lockRequested || !_holding;
+    _lockRequested = false;
+    setState(() {
+      _recording = true;
+      _locked = handsFree;
+      _emoji = false;
+      _attachOpen = false;
+    });
+    _setRecordingFlag(true);
+  }
+  /// "recording audio..." for the others, refreshed while it lasts.
+  Timer? _recordingFlag;
+  void _setRecordingFlag(bool on) {
+    final uid = ref.read(currentUidProvider);
+    if (uid == null) return;
+    final presence = ref.read(presenceServiceProvider);
+    _recordingFlag?.cancel();
+    _recordingFlag = null;
+    presence.setRecording(widget.chatId, uid, on).catchError((_) {});
+    if (on) {
+      _recordingFlag = Timer.periodic(const Duration(seconds: 5), (_) {
+        presence.setRecording(widget.chatId, uid, true).catchError((_) {});
+      });
+    }
+  }
+
+  Future<void> _startSegment() async {
+    final dir = await getTemporaryDirectory();
+    final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    await _recorder.start(_voiceConfig, path: path);
+    _segmentStart = DateTime.now();
     _ampSub = _recorder.onAmplitudeChanged(const Duration(milliseconds: 50)).listen((a) {
       // Speech sits around -45..-5 dBFS; spread that over the bar height.
       final v = ((a.current + 45) / 40).clamp(0.04, 1.0);
@@ -499,63 +662,161 @@ class _ComposerState extends ConsumerState<Composer>
       final next = [..._live.value, _smoothed];
       _live.value = next.length > 90 ? next.sublist(next.length - 90) : next;
     });
-    _recordStart = DateTime.now();
-    _maxTimer = Timer(_maxVoice, () => _stopRecording(send: true));
-    setState(() {
-      _recording = true;
-      _locked = locked;
-      _emoji = false;
-      _attachOpen = false;
-    });
+  }
+
+  /// Pause (hands-free): the part so far is finished and can be played back.
+  Future<void> _pauseRecording() async {
+    if (!_recording || _paused) return;
+    await _ampSub?.cancel();
+    _ampSub = null;
+    final path = await _recorder.stop();
+    if (path != null) _segments.add(path);
+    _recordedBefore += DateTime.now().difference(_segmentStart ?? DateTime.now());
+    HapticFeedback.selectionClick();
+    if (!mounted) return;
+    setState(() => _paused = true);
+    try {
+      await _preview.setAudioSources([for (final p in _segments) AudioSource.file(p)]);
+    } catch (_) {}
+  }
+
+  /// Record on, after the part already recorded.
+  Future<void> _resumeRecording() async {
+    if (!_recording || !_paused) return;
+    await _preview.stop();
+    await _startSegment();
+    HapticFeedback.selectionClick();
+    if (mounted) setState(() => _paused = false);
+  }
+
+  Future<void> _togglePreview() async {
+    if (_preview.playing) {
+      await _preview.pause();
+    } else {
+      if (_preview.processingState == ProcessingState.completed) await _preview.seek(Duration.zero, index: 0);
+      unawaited(_preview.play());
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _stopRecording({required bool send}) async {
     if (!_recording) return;
     _maxTimer?.cancel();
+    _setRecordingFlag(false);
     await _ampSub?.cancel();
-    final path = await _recorder.stop();
-    final elapsed = DateTime.now().difference(_recordStart ?? DateTime.now());
+    _ampSub = null;
+    await _preview.stop();
+    final elapsed = _recordedTotal;
+    if (!_paused) {
+      final path = await _recorder.stop();
+      if (path != null) _segments.add(path);
+    }
+    final parts = [..._segments];
+    _segments.clear();
+    final viewOnce = _viewOnce;
     if (!mounted) return;
     setState(() {
       _recording = false;
       _locked = false;
+      _paused = false;
+      _viewOnce = false;
     });
     _slide.value = 0;
-    if (!send || path == null) {
+    void discard() {
+      for (final p in parts) {
+        File(p).delete().ignore();
+      }
+    }
+    if (!send || parts.isEmpty) {
       HapticFeedback.heavyImpact();
-      if (path != null) File(path).delete().ignore();
+      unawaited(_tone('chat-record-cancel.wav'));
+      discard();
       return;
     }
     if (elapsed < const Duration(milliseconds: 800)) {
       showSnack(context, 'Hold on a little longer to record a voice message.');
-      File(path).delete().ignore();
+      discard();
       return;
     }
+    File file;
+    if (parts.length == 1) {
+      file = File(parts.first);
+    } else {
+      try {
+        file = await VideoEdit.concatAudio(parts);
+        discard();
+      } catch (e) {
+        if (mounted) showSnack(context, 'The voice message could not be prepared. Try again.', error: true);
+        discard();
+        return;
+      }
+    }
     HapticFeedback.lightImpact();
+    unawaited(_tone('chat-sent.wav'));
     unawaited(ref.read(uploadQueueProvider.notifier).enqueue(
           chatId: widget.chatId,
-          file: File(path),
+          file: file,
           type: MessageType.voice,
           durationMs: elapsed.inMilliseconds,
           waveform: _downsample(_levels, 40),
           replyTo: ref.read(composerProvider(widget.chatId)).replyTo,
+          viewOnce: viewOnce,
         ));
     ref.read(composerProvider(widget.chatId).notifier).clear();
     widget.onSent();
   }
 
-  /// Finger moved while holding the mic: left cancels, up locks.
-  void _onHoldMove(LongPressMoveUpdateDetails d) {
-    if (!_recording || _locked) return;
-    final o = d.offsetFromOrigin;
+  void _onMicDown(PointerDownEvent e) {
+    if (_recording) return;
+    _holding = true;
+    _lockRequested = false;
+    _moved = false;
+    _pressAt = DateTime.now();
+    _pressOrigin = e.position;
+    _lift.value = 0;
+    unawaited(_startRecording());
+  }
+
+  /// Finger moved on the mic: up locks (hands-free), left cancels.
+  void _onMicMove(PointerMoveEvent e) {
+    if (!_holding || _pressOrigin == null) return;
+    final o = e.position - _pressOrigin!;
+    if (o.distance > 8) _moved = true;
+    _lift.value = (-o.dy / 70).clamp(0.0, 1.0);
+    if (!_recording) {
+      if (o.dy < -70) _lockRequested = true;
+      return;
+    }
+    if (_locked) return;
     _slide.value = o.dx.clamp(-200.0, 0.0);
     if (o.dx < -120) {
+      _holding = false;
       _stopRecording(send: false);
-    } else if (o.dy < -80) {
+    } else if (o.dy < -70) {
       HapticFeedback.selectionClick();
       setState(() => _locked = true);
       _slide.value = 0;
+      _lift.value = 0;
     }
+  }
+
+  void _onMicUp({bool cancelled = false}) {
+    if (!_holding) return;
+    _holding = false;
+    _lift.value = 0;
+    // Not started yet: _startRecording sees the finger is gone (hands-free).
+    if (!_recording || _locked) return;
+    if (cancelled) {
+      _stopRecording(send: false);
+      return;
+    }
+    // A quick tap: keep recording hands-free (tap the send button to send).
+    final quick = DateTime.now().difference(_pressAt ?? DateTime.now()) < const Duration(milliseconds: 350);
+    if (quick && !_moved) {
+      setState(() => _locked = true);
+      return;
+    }
+    _stopRecording(send: true);
   }
 
   /// Peak per bucket: the stored waveform keeps the loud syllables.
@@ -595,6 +856,39 @@ class _ComposerState extends ConsumerState<Composer>
             if (target.editing != null) _text.clear();
             ref.read(composerProvider(widget.chatId).notifier).clear();
           }),
+          // Lots of commas: offer it as a task list (checked before sending).
+          if (!_recording && target.editing == null && widget.statusReply == null && looksLikeTaskList(_text.text))
+            _TaskHint(
+              count: parseTaskText(_text.text).items.length,
+              colour: brand.primary,
+              onTap: () async {
+                final sent = await openTaskListEditor(context, ref, widget.chatId, text: _text.text);
+                if (!sent || !mounted) return;
+                _text.clear();
+                _draftTimer?.cancel();
+                if (_drafts) ref.read(draftsProvider.notifier).clear(widget.chatId);
+                _setTyping(false);
+                widget.onSent();
+              },
+            ),
+          if (_recording && _locked)
+            _LockedRecorder(
+              recorded: () => _recordedTotal,
+              levels: _live,
+              allLevels: _levels,
+              paused: _paused,
+              preview: _preview,
+              viewOnce: _viewOnce,
+              accent: brand.accent,
+              send: brand.primary,
+              onDelete: () => _stopRecording(send: false),
+              onPause: _pauseRecording,
+              onResume: _resumeRecording,
+              onPlay: _togglePreview,
+              onViewOnce: () => setState(() => _viewOnce = !_viewOnce),
+              onSend: () => _stopRecording(send: true),
+            )
+          else
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -683,30 +977,41 @@ class _ComposerState extends ConsumerState<Composer>
                           ? _RoundButton(icon: Ionicons.send, tooltip: 'Send voice message', onTap: () => _stopRecording(send: true), colour: brand.primary, size: 44)
                           : hasText || target.editing != null
                           ? _RoundButton(icon: target.editing != null ? Ionicons.checkmark : Ionicons.send, tooltip: 'Send', onTap: _send, colour: brand.primary)
-                          : GestureDetector(
-                              // Hold to record and release to send; slide left
-                              // to cancel, up to lock. A tap records hands-free.
-                              onLongPressStart: (_) => _startRecording(),
-                              onLongPressMoveUpdate: _onHoldMove,
-                              onLongPressEnd: (_) {
-                                if (_recording && !_locked) _stopRecording(send: true);
-                              },
-                              onTap: () => _recording ? _stopRecording(send: true) : _startRecording(locked: true),
-                              child: AnimatedScale(
-                                scale: _recording ? 1.25 : 1,
-                                duration: const Duration(milliseconds: 160),
-                                child: _RoundButton(
-                                  icon: Ionicons.mic,
-                                  tooltip: 'Hold to record a voice message',
-                                  onTap: null,
-                                  colour: _recording
-                                      ? AppColors.danger
-                                      : (theme.brightness == Brightness.dark ? Colors.white : brand.primary),
-                                  iconColour: _recording || theme.brightness != Brightness.dark ? Colors.white : Colors.black,
-                                  size: 40,
+                          : Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
+                              // Lock hint above the mic while holding (WhatsApp).
+                              if (_recording && !_locked)
+                                Positioned(
+                                  bottom: 54,
+                                  child: ValueListenableBuilder<double>(
+                                    valueListenable: _lift,
+                                    builder: (_, lift, _) => _LockHint(lift: lift, accent: brand.primary),
+                                  ),
+                                ),
+                              Listener(
+                                // Recording starts on touch: hold and lift to
+                                // send, swipe up to lock, left to cancel, tap
+                                // for hands-free.
+                                onPointerDown: _onMicDown,
+                                onPointerMove: _onMicMove,
+                                onPointerUp: (_) => _onMicUp(),
+                                onPointerCancel: (_) => _onMicUp(cancelled: true),
+                                child: AnimatedScale(
+                                  scale: _recording ? 1.25 : 1,
+                                  duration: const Duration(milliseconds: 160),
+                                  child: _RoundButton(
+                                    icon: Ionicons.mic,
+                                    tooltip: 'Hold to record a voice message',
+                                    showTooltip: false,
+                                    onTap: null,
+                                    colour: _recording
+                                        ? AppColors.danger
+                                        : (theme.brightness == Brightness.dark ? Colors.white : brand.primary),
+                                    iconColour: _recording || theme.brightness != Brightness.dark ? Colors.white : Colors.black,
+                                    size: 40,
+                                  ),
                                 ),
                               ),
-                            ),
+                            ]),
                     ),
                   ]),
           ),
@@ -719,6 +1024,215 @@ class _ComposerState extends ConsumerState<Composer>
             _AttachGrid(tiles: _attachTiles(), onPick: (v) => _attach(direct: v)),
         ]),
       ),
+    );
+  }
+}
+
+/// The padlock above the mic while holding: rises and fills as the finger
+/// moves up; at the top the recording locks.
+class _LockHint extends StatelessWidget {
+  const _LockHint({required this.lift, required this.accent});
+  final double lift;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Transform.translate(
+      offset: Offset(0, -lift * 18),
+      child: Container(
+        width: 38,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF1F2633) : Colors.white,
+          borderRadius: BorderRadius.circular(19),
+          boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 8)],
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(lift >= 1 ? Ionicons.lockClosed : Ionicons.lockOpenOutline, size: 18, color: lift > 0.5 ? accent : scheme.onSurfaceVariant),
+          const SizedBox(height: 6),
+          Icon(Ionicons.chevronUp, size: 14, color: scheme.onSurfaceVariant.withValues(alpha: 0.4 + 0.6 * lift)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Hands-free recording (WhatsApp): time and live bars (or, paused, a
+/// player for what was recorded) with the view-once "1" on the right; below,
+/// delete, pause / record on, and send.
+class _LockedRecorder extends StatefulWidget {
+  const _LockedRecorder({
+    required this.recorded,
+    required this.levels,
+    required this.allLevels,
+    required this.paused,
+    required this.preview,
+    required this.viewOnce,
+    required this.accent,
+    required this.send,
+    required this.onDelete,
+    required this.onPause,
+    required this.onResume,
+    required this.onPlay,
+    required this.onViewOnce,
+    required this.onSend,
+  });
+  final Duration Function() recorded;
+  final ValueListenable<List<double>> levels;
+  final List<double> allLevels;
+  final bool paused;
+  final AudioPlayer preview;
+  final bool viewOnce;
+  final Color accent;
+  final Color send;
+  final VoidCallback onDelete, onPause, onResume, onPlay, onViewOnce, onSend;
+
+  @override
+  State<_LockedRecorder> createState() => _LockedRecorderState();
+}
+
+class _LockedRecorderState extends State<_LockedRecorder> {
+  // Ten times a second, so the seconds change right on time.
+  late final Timer _clock = Timer.periodic(const Duration(milliseconds: 100), (_) {
+    if (mounted && !widget.paused) setState(() {});
+  });
+
+  @override
+  void dispose() {
+    _clock.cancel();
+    super.dispose();
+  }
+
+  /// The whole recording as ~48 bars (peak per bucket) for the paused player.
+  List<double> _bars() {
+    final v = widget.allLevels;
+    const n = 48;
+    if (v.isEmpty) return const [];
+    if (v.length <= n) return v;
+    final step = v.length / n;
+    return [
+      for (var i = 0; i < n; i++) v.sublist((i * step).floor(), math.min(v.length, ((i + 1) * step).ceil())).reduce(math.max),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final total = widget.recorded();
+    final viewOnceBtn = Tooltip(
+      message: widget.viewOnce ? 'View once on' : 'View once',
+      child: InkResponse(
+        onTap: widget.onViewOnce,
+        radius: 22,
+        child: Container(
+          width: 30,
+          height: 30,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: widget.viewOnce ? widget.accent : Colors.transparent,
+            border: Border.all(color: widget.viewOnce ? widget.accent : scheme.onSurface, width: 1.6),
+          ),
+          child: Text('1',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: widget.viewOnce ? Colors.white : scheme.onSurface,
+              )),
+        ),
+      ),
+    );
+
+    final Widget top = widget.paused
+        // Paused: play back what was recorded.
+        ? Container(
+            height: 48,
+            padding: const EdgeInsets.only(left: 4, right: 14),
+            decoration: BoxDecoration(
+              color: dark ? const Color(0xFF1F2633) : Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.6), width: 0.6),
+            ),
+            child: StreamBuilder<Duration>(
+              stream: widget.preview.positionStream,
+              builder: (context, snap) {
+                final playing = widget.preview.playing && widget.preview.processingState != ProcessingState.completed;
+                // Position over the whole recording (several parts).
+                var at = snap.data ?? Duration.zero;
+                final index = widget.preview.currentIndex ?? 0;
+                final seq = widget.preview.sequence;
+                for (var i = 0; i < index && i < seq.length; i++) {
+                  at += seq[i].duration ?? Duration.zero;
+                }
+                final progress = total.inMilliseconds == 0 ? 0.0 : at.inMilliseconds / total.inMilliseconds;
+                return Row(children: [
+                  IconButton(
+                    tooltip: playing ? 'Pause' : 'Play',
+                    icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 30),
+                    onPressed: widget.onPlay,
+                  ),
+                  Expanded(
+                    child: CustomPaint(
+                      painter: WaveformPainter(_bars(), playing || at > Duration.zero ? progress : 0, widget.accent,
+                          rest: scheme.onSurface.withValues(alpha: 0.3), thumb: widget.accent),
+                      size: const Size(double.infinity, 28),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(durationLabel(playing || at > Duration.zero ? at : total),
+                      style: const TextStyle(fontSize: 15, fontFeatures: [FontFeature.tabularFigures()])),
+                ]);
+              },
+            ),
+          )
+        // Recording: running time and live bars.
+        : SizedBox(
+            height: 48,
+            child: Row(children: [
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 56,
+                child: Text(durationLabel(total),
+                    style: const TextStyle(fontSize: 18, fontFeatures: [FontFeature.tabularFigures()])),
+              ),
+              Expanded(
+                child: RepaintBoundary(
+                  child: CustomPaint(painter: _LiveBars(widget.levels, scheme.onSurface.withValues(alpha: 0.8)), size: const Size(double.infinity, 34)),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ]),
+          );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Expanded(child: top),
+          const SizedBox(width: 10),
+          viewOnceBtn,
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          IconButton(
+            tooltip: 'Delete recording',
+            icon: const Icon(Ionicons.trashOutline, size: 26),
+            onPressed: widget.onDelete,
+          ),
+          const Spacer(),
+          // Pause (red outline) while recording; the red mic records on.
+          IconButton(
+            tooltip: widget.paused ? 'Continue recording' : 'Pause recording',
+            iconSize: 34,
+            icon: Icon(widget.paused ? Ionicons.mic : Icons.pause_circle_outline_rounded, color: AppColors.danger),
+            onPressed: widget.paused ? widget.onResume : widget.onPause,
+          ),
+          const Spacer(),
+          _RoundButton(icon: Ionicons.send, tooltip: 'Send voice message', onTap: widget.onSend, colour: widget.send, size: 48),
+        ]),
+      ]),
     );
   }
 }
@@ -749,7 +1263,7 @@ class _RecordingPanel extends StatefulWidget {
 class _RecordingPanelState extends State<_RecordingPanel> with SingleTickerProviderStateMixin {
   late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
     ..repeat(reverse: true);
-  late final Timer _clock = Timer.periodic(const Duration(milliseconds: 500), (_) => setState(() {}));
+  late final Timer _clock = Timer.periodic(const Duration(milliseconds: 100), (_) => setState(() {}));
 
   @override
   void dispose() {
@@ -909,26 +1423,29 @@ class _AttachGrid extends StatelessWidget {
 }
 
 class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.onTap, required this.colour, required this.tooltip, this.iconColour = Colors.white, this.size = 48});
+  const _RoundButton({required this.icon, required this.onTap, required this.colour, required this.tooltip, this.iconColour = Colors.white, this.size = 48, this.showTooltip = true});
   final IconData icon;
   final VoidCallback? onTap;
   final Color colour;
   final String tooltip;
   final Color iconColour;
   final double size;
+
+  /// Off for the mic: a tooltip opens on long press, i.e. while recording.
+  final bool showTooltip;
   @override
-  Widget build(BuildContext context) => Tooltip(
-        message: tooltip,
-        child: Material(
-          color: colour,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: SizedBox(width: size, height: size, child: Icon(icon, color: iconColour, size: size * 0.5)),
-          ),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final button = Material(
+      color: colour,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(width: size, height: size, child: Icon(icon, color: iconColour, size: size * 0.5)),
+      ),
+    );
+    return showTooltip ? Tooltip(message: tooltip, child: button) : Semantics(button: true, label: tooltip, child: button);
+  }
 }
 
 class _TargetBanner extends ConsumerWidget {
@@ -960,6 +1477,45 @@ class _TargetBanner extends ConsumerWidget {
       ]),
     );
   }
+}
+
+/// "Send as a task list" above the text field when the text has many commas.
+class _TaskHint extends StatelessWidget {
+  const _TaskHint({required this.count, required this.colour, required this.onTap});
+  final int count;
+  final Color colour;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+        child: Material(
+          color: colour.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(children: [
+                Icon(Icons.checklist_rounded, color: colour, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: 'Send as a task list', style: TextStyle(color: colour, fontWeight: FontWeight.w800)),
+                      TextSpan(text: '  ·  $count tasks, tickable'),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5),
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: colour),
+              ]),
+            ),
+          ),
+        ),
+      );
 }
 
 class _PollSheet extends StatefulWidget {

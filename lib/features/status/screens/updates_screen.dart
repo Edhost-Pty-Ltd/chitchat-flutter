@@ -21,6 +21,7 @@ import '../providers/status_upload.dart';
 import '../data/status_repository.dart';
 import '../domain/status_models.dart';
 import '../widgets/status_privacy_sheet.dart';
+import '../widgets/status_video_thumb.dart';
 import 'status_picker_screen.dart';
 
 /// The Updates tab, laid out like WhatsApp: my status, then Recent, Viewed
@@ -425,8 +426,15 @@ class _Preview extends StatelessWidget {
         ),
       );
     }
-    if (item.type == StatusType.image && item.mediaPath != null) {
-      return ClipOval(child: StorageImage(item.mediaPath!, width: size, height: size));
+    // The small thumbnail when there is one (photos posted since it was
+    // added); the full photo otherwise.
+    final picture = item.thumbPath ?? (item.type == StatusType.image ? item.mediaPath : null);
+    if (item.type == StatusType.image && picture != null) {
+      return ClipOval(child: StorageImage(picture, width: size, height: size));
+    }
+    // Videos: a frame of the video (WhatsApp), never the profile photo.
+    if (item.isVideo) {
+      return ClipOval(child: StatusVideoThumb(item: item, width: size, height: size));
     }
     if (item.isVoice) {
       return CircleAvatar(

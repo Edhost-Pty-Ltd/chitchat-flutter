@@ -1,8 +1,10 @@
 import 'dart:async';
+import '../core/firebase/functions_api.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     as legacy_l10n;
+import 'package:flutter_inapp_notifications/flutter_inapp_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,11 +20,16 @@ import '../features/auth/providers/session.dart';
 import '../features/calendar/data/meeting_repository.dart';
 import '../features/calls/providers/call_controller.dart';
 import '../features/calls/services/incoming_calls.dart';
+import '../features/calls/widgets/floating_call.dart';
+import '../features/calendar/data/calendar_chat.dart';
 import '../features/chats/data/presence_service.dart';
+import '../features/contacts/data/contacts_repository.dart';
+import '../features/notifications/services/in_app_banner_watcher.dart';
+import '../features/status/data/status_media_cache.dart';
 import '../features/notifications/services/push_service.dart';
-import '../features/profile/data/profile_repository.dart';
-import '../features/profile/domain/user_profile.dart';
 import 'brand_config.dart';
+import '../features/sharing/incoming_share.dart';
+import '../features/sharing/incoming_share_sheet.dart';
 import '../features/chats/services/delivery_receipts.dart';
 
 class ChitChatApp extends ConsumerStatefulWidget {
@@ -47,25 +54,22 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
     ref.read(incomingCallWatcherProvider).start();
     // Second tick while the app is open on any screen.
     ref.read(deliveryReceiptsProvider).start();
+    // In-app banner for new messages, from the same live chat list.
+    ref.read(inAppBannerWatcherProvider).start();
+    // Statuses download as they are posted, so they open instantly.
+    ref.read(statusPrefetcherProvider).start();
+    // Android: a video call keeps showing in picture-in-picture outside the app.
+    ref.read(callPipProvider).start();
+    // The ChitChat Calendar chat, and reminders kept on the server for it.
+    ref.read(calendarChatProvider).start();
+    ref.read(incomingShareWatcherProvider).start();
     ref.listenManual(
       sessionProvider,
       (_, next) => _onSession(next),
       fireImmediately: true,
     );
-    // Last-seen privacy can change while signed in.
-    ref.listenManual(mySettingsProvider, (_, next) {
-      final session = ref.read(sessionProvider);
-      if (session is SignedIn &&
-          next.hasValue &&
-          !ref.read(isCompanionProvider)) {
-        ref
-            .read(presenceServiceProvider)
-            .start(
-              session.profile.uid,
-              hideLastSeen: next.value!.privacy.lastSeen == PrivacyLevel.nobody,
-            );
-      }
-    });
+    // Who sees my last seen and online is kept on the server (presence
+    // access lists, functions presence.ts) and enforced by the database rules.
     // Keep meetings synced so this phone schedules their reminders.
     ref.listenManual(meetingsProvider, (_, _) {});
   }
@@ -84,6 +88,8 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
     if (state == AppLifecycleState.resumed) {
       presence.setOnline(true);
       unawaited(ref.read(callControllerProvider.notifier).onAppResumed());
+      // Contacts added or renamed in the phone book while the app was away.
+      ref.read(contactsProvider.notifier).reloadDevice();
       // "Last active" on the Linked Devices screen (RN updateDeviceLastActive).
       ref
           .read(linkedDevicesRepositoryProvider)
@@ -104,12 +110,10 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       final companion = claims?.isCompanion ?? false;
       // Companions never write presence (RN rule; database.rules.json too).
       if (!companion) {
-        final hideLastSeen =
-            ref.read(mySettingsProvider).value?.privacy.lastSeen ==
-            PrivacyLevel.nobody;
-        ref
-            .read(presenceServiceProvider)
-            .start(uid, hideLastSeen: hideLastSeen);
+        ref.read(presenceServiceProvider).start(uid);
+        // Who may see my presence, from my privacy settings (once per start;
+        // also kept up to date by the functions when settings change).
+        unawaited(ref.read(functionsApiProvider).refreshPresenceAccess().catchError((_) {}));
       }
       if (_startedFor != uid) {
         _startedFor = uid;
@@ -185,7 +189,13 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       scaffoldMessengerKey: rootMessengerKey,
       // A live call keeps a banner above every route (pip); tapping it
       // reopens the full call screen.
-      builder: (context, child) => ActiveCallFrame(child: child ?? const SizedBox.shrink()),
+      // Messages while the app is open slide in as the app's own banner
+      // (flutter_inapp_notifications, InAppBanner).
+      builder: (context, child) => ActiveCallFrame(
+        child: IncomingShareListener(
+          child: InAppNotifications.init()(context, child ?? const SizedBox.shrink()),
+        ),
+      ),
       localizationsDelegates: const [
         ...GlobalMaterialLocalizations.delegates,
         // Packages still built on package:flutter/material (the face

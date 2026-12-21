@@ -42,23 +42,43 @@ Future<void> openStatusCamera(BuildContext context) async {
 
 /// The editor for whatever came back: one item or several, each with the
 /// full editing tools.
-Route<void> _editorFor(CameraResult got) => MaterialPageRoute<void>(
-      builder: (_) => StatusMediaComposer.many(items: [
+Route<void> _editorFor(CameraResult got, {ChatMediaTarget? chat}) => MaterialPageRoute<void>(
+      builder: (_) => StatusMediaComposer.many(chat: chat, items: [
         for (final m in [(file: got.file, isVideo: got.isVideo), ...got.more]) (file: m.file, isVideo: m.isVideo, length: null),
       ]),
     );
 
 /// Opens the media editor for a picked file, replacing the picker.
-Future<void> _openComposer(BuildContext context, File file, bool isVideo) async {
+Future<void> _openComposer(BuildContext context, File file, bool isVideo, {ChatMediaTarget? chat}) async {
   await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-    builder: (_) => StatusMediaComposer(file: file, isVideo: isVideo),
+    builder: (_) => StatusMediaComposer(file: file, isVideo: isVideo, chat: chat),
   ));
 }
+
+/// Photos or videos that came from elsewhere (the chat camera, the system
+/// picker): the same preview and editor before they go to [chat]. Nothing
+/// is sent to a chat without being seen first.
+Future<void> openChatMediaEditor(BuildContext context, ChatMediaTarget chat, List<StatusPick> items) {
+  if (items.isEmpty) return Future.value();
+  return Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+    fullscreenDialog: true,
+    builder: (_) => StatusMediaComposer.many(chat: chat, items: items),
+  ));
+}
+/// The chat's "Photos" (WhatsApp): the same grid as status, numbered picks
+/// from the start, then the same preview and editor, sent to [chat].
+Future<void> openChatMediaPicker(BuildContext context, ChatMediaTarget chat) =>
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => StatusPickerScreen(chat: chat)),
+    );
 
 /// Add status (WhatsApp): close, Photos | Albums, Text / Layout / Voice
 /// tiles, a camera tile and the phone's photos and videos, newest first.
 class StatusPickerScreen extends StatefulWidget {
-  const StatusPickerScreen({super.key});
+  const StatusPickerScreen({super.key, this.chat});
+
+  /// Set: picking for a chat (no Text / Layout / Voice, numbered picks).
+  final ChatMediaTarget? chat;
 
   @override
   State<StatusPickerScreen> createState() => _StatusPickerScreenState();
@@ -79,7 +99,7 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
 
   // Multi-select (long-press a tile or tap Select): ordered picks.
   static const _maxPick = 30;
-  bool _selecting = false;
+  late bool _selecting = widget.chat != null;
   final List<AssetEntity> _picked = [];
 
   void _toggle(AssetEntity a) {
@@ -105,7 +125,7 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
       final f = await a.file;
       final video = a.type == AssetType.video;
       // Long videos are cut to 60 s on upload; without trimming, skip them.
-      if (f == null || (video && !VideoEdit.supported && a.videoDuration > const Duration(seconds: 60))) {
+      if (f == null || (widget.chat == null && video && !VideoEdit.supported && a.videoDuration > const Duration(seconds: 60))) {
         skipped++;
         continue;
       }
@@ -117,7 +137,7 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$skipped item${skipped == 1 ? '' : 's'} could not be added.')));
     }
     if (items.isEmpty) return;
-    await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => StatusMediaComposer.many(items: items)));
+    await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => StatusMediaComposer.many(items: items, chat: widget.chat)));
   }
 
   @override
@@ -180,13 +200,13 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This item could not be opened. It may still be downloading from iCloud.')));
       return;
     }
-    await _openComposer(context, file, video);
+    await _openComposer(context, file, video, chat: widget.chat);
   }
 
   Future<void> _camera() async {
     final got = await Navigator.of(context).push(_statusCameraRoute());
     if (got == null || !mounted) return;
-    await Navigator.of(context).pushReplacement(_editorFor(got));
+    await Navigator.of(context).pushReplacement(_editorFor(got, chat: widget.chat));
   }
 
   /// Limited/denied access fallback: the system picker still works.
@@ -199,6 +219,7 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
     final items = [for (final x in picked) (file: File(x.path), isVideo: isVideo(x))];
     await Navigator.of(context).pushReplacement(_editorFor(
       (file: items.first.file, isVideo: items.first.isVideo, videoNote: false, more: items.skip(1).toList()),
+      chat: widget.chat,
     ));
   }
 
@@ -226,6 +247,9 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
                     ),
                   ),
                 ),
+                if (widget.chat != null)
+                  const SizedBox(width: 64)
+                else
                 SizedBox(
                   width: 64,
                   child: TextButton(
@@ -237,6 +261,7 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
                   ),
                 ),
               ]),
+              if (widget.chat == null) ...[
               const SizedBox(height: 14),
               Row(children: [
                 Expanded(
@@ -272,6 +297,7 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
                   ),
                 ),
               ]),
+              ],
             ]),
           ),
           Expanded(child: Stack(children: [_body(), if (_opening) const Center(child: CircularProgressIndicator.adaptive())])),

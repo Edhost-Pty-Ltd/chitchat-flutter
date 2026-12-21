@@ -8,6 +8,7 @@ import '../../../core/device/device_identity.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/firebase/functions_api.dart';
+import '../../../core/storage/local_db.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/dialogs.dart';
@@ -55,7 +56,10 @@ class _FaceVerificationScreenState
   Future<void> _checkStatus() async {
     // Test accounts bypass face verification entirely.
     final user = ref.read(firebaseAuthProvider).currentUser;
+    // Not after a report: then even a test number does the real scan, the
+    // only thing that clears the server's recheck (confirmFaceVerification).
     if (user != null &&
+        !faceRecheckNotice(ref.read(localDbProvider), user.uid) &&
         TestAccounts.shouldSkipFaceVerification(user.phoneNumber ?? '')) {
       debugPrint(
         '[FaceVerification] Test account detected: ${user.phoneNumber}',
@@ -291,11 +295,15 @@ class _FaceVerificationScreenState
     final busy = _phase != _Phase.ready && _phase != _Phase.done;
     final done = _phase == _Phase.done;
 
+    // Sent here because someone reported this account (onReportCreated).
+    final reported = user != null && faceRecheckNotice(ref.watch(localDbProvider), user.uid);
     final title = done
         ? 'Welcome back'
         : (_needsSetup ? 'Add your face to continue' : 'Verify your identity');
     final subtitle = done
         ? 'Your face was verified and you are now signed in. Your ChitChat session is secure.'
+        : reported && !_needsSetup
+        ? 'Your account was reported. To keep using ChitChat, confirm you are the account holder with a quick face scan.'
         : _needsSetup
         ? 'This account has no face registered yet. Scan your face once to secure it: the camera enrolls your face, asks for two quick movements, then the secure server confirms the match and signs you in.'
         : 'The camera will perform a liveness check to confirm you are the account holder before granting access.';

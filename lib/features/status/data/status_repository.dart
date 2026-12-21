@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/media/video_edit.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../../../core/firebase/firebase_providers.dart';
@@ -90,10 +93,12 @@ class StatusRepository {
     required int textColor,
     required List<String> viewers,
     required PrivacySettings privacy,
+    String? resharedFrom,
   }) async {
     final id = newId();
     await _statuses.doc(id).set({
       ..._base(uid, ownerName, StatusType.text, viewers, privacy),
+      'resharedFrom': ?resharedFrom,
       'text': _clean(text),
       'backgroundColor': backgroundColor,
       'textColor': textColor,
@@ -130,11 +135,15 @@ class StatusRepository {
     required List<String> viewers,
     required PrivacySettings privacy,
     void Function(double progress)? onProgress,
+    String? resharedFrom,
   }) async {
     final id = newId();
     final source = isVideo ? file : await _media.compressImage(file, maxEdge: 1600);
     final upload = await _media.upload(source, folder: 'statuses/$uid/$id', maxBytes: MediaLimits.statusBytes, onProgress: onProgress);
     String? overlayPath;
+    // Small preview for the Updates list (and reshares of it), so the list
+    // never downloads the full photo or video. Best effort.
+    final thumbPath = await _thumb(source, isVideo: isVideo, folder: 'statuses/$uid/$id');
     try {
       if (overlay != null) {
         overlayPath = (await _media.upload(overlay, folder: 'statuses/$uid/$id', maxBytes: 8 * 1024 * 1024)).path;
@@ -142,9 +151,11 @@ class StatusRepository {
       await _statuses.doc(id).set({
         ..._base(uid, ownerName, isVideo ? StatusType.video : StatusType.image, _withMentions(viewers, mentions), privacy),
         'mediaPath': upload.path,
+        'resharedFrom': ?resharedFrom,
         'caption': _clean(caption),
         'durationMs': isVideo ? durationMs : 5000,
         'overlayPath': ?overlayPath,
+        'thumbPath': ?thumbPath,
         if (isVideo && muted) 'muted': true,
         ..._mentionFields(mentions),
       });
@@ -152,7 +163,28 @@ class StatusRepository {
     } catch (e) {
       await _media.delete(upload.path);
       if (overlayPath != null) await _media.delete(overlayPath);
+      if (thumbPath != null) await _media.delete(thumbPath);
       throw AppException.from(e);
+    }
+  }
+
+  /// A ~320 px JPEG of a photo, or of a video's first frame, uploaded next
+  /// to the status. Null if it could not be made.
+  Future<String?> _thumb(File source, {required bool isVideo, required String folder}) async {
+    try {
+      final File thumb;
+      if (isVideo) {
+        final frames = await VideoEdit.thumbnails(source.path, count: 1, height: 320);
+        if (frames.isEmpty) return null;
+        thumb = File('${(await getTemporaryDirectory()).path}/status_thumb_${DateTime.now().microsecondsSinceEpoch}.jpg');
+        await thumb.writeAsBytes(frames.first);
+      } else {
+        thumb = await _media.compressImage(source, maxEdge: 320, quality: 70);
+      }
+      final up = await _media.upload(thumb, folder: folder, maxBytes: 2 * 1024 * 1024, fileName: 'thumb.jpg');
+      return up.path;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -166,12 +198,14 @@ class StatusRepository {
     required List<String> viewers,
     required PrivacySettings privacy,
     void Function(double progress)? onProgress,
+    String? resharedFrom,
   }) async {
     final id = newId();
     final upload = await _media.upload(file, folder: 'statuses/$uid/$id', maxBytes: MediaLimits.statusBytes, onProgress: onProgress);
     try {
       await _statuses.doc(id).set({
         ..._base(uid, ownerName, StatusType.voice, viewers, privacy),
+        'resharedFrom': ?resharedFrom,
         'mediaPath': upload.path,
         'durationMs': durationMs.clamp(1000, 60000),
         'backgroundColor': backgroundColor,
@@ -231,6 +265,13 @@ class StatusRepository {
     }
   }
 
+  /// Who reshared my status (functions onStatusReshared; owner only).
+  Stream<Set<String>> watchReshares(String statusId) => _statuses
+      .doc(statusId)
+      .collection('reshares')
+      .snapshots()
+      .map((q) => q.docs.map((d) => d.id).toSet());
+
   Stream<List<StatusView>> watchViews(String statusId) => _statuses
       .doc(statusId)
       .collection('views')
@@ -276,6 +317,18 @@ class StatusRepository {
     });
   }
 
+  // ── "Get notifications" (users/{owner}/statusSubscribers/{me}) ──
+  /// Am I told when [ownerUid] posts a status?
+  Stream<bool> watchStatusAlerts(String ownerUid, String me) =>
+      _db.collection('users').doc(ownerUid).collection('statusSubscribers').doc(me).snapshots().map((d) => d.exists);
+
+  /// Turn the alerts for [ownerUid]'s new statuses on or off (functions
+  /// onStatusReshared sends them, only for statuses I may see).
+  Future<void> setStatusAlerts(String ownerUid, String me, bool on) {
+    final ref = _db.collection('users').doc(ownerUid).collection('statusSubscribers').doc(me);
+    return on ? ref.set({'at': FieldValue.serverTimestamp()}) : ref.delete();
+  }
+
   // ── Hidden people (users/{uid}/statusMutes) ──
   Stream<Set<String>> watchMuted(String uid) =>
       _db.collection('users').doc(uid).collection('statusMutes').snapshots().map((q) => q.docs.map((d) => d.id).toSet());
@@ -309,8 +362,28 @@ final statusArchiveProvider = StreamProvider<List<StatusItem>>((ref) {
 final _feedProvider = StreamProvider<List<StatusItem>>((ref) {
   final uid = ref.watch(currentUidProvider);
   if (uid == null) return const Stream.empty();
-  return ref.watch(statusRepositoryProvider).watchFeed(uid);
+  // The query's time bound (now + 5 min) has to be later than the server's
+  // clock for the rules to allow it. A listener that stays open (the feed
+  // is listened to app-wide) is checked again later, e.g. on reconnect, and
+  // is then refused (PERMISSION_DENIED). Start a fresh listener with a new
+  // bound instead of losing the feed; the last statuses stay on screen.
+  Timer? retry;
+  ref.onDispose(() => retry?.cancel());
+  return ref.watch(statusRepositoryProvider).watchFeed(uid).map((items) {
+    _feedRetries = 0;
+    return items;
+  }).handleError((Object e) {
+    if (e is FirebaseException && e.code == 'permission-denied') {
+      // 3 s, 6 s, 12 s ... up to a minute, if it is refused for real.
+      final wait = Duration(seconds: (3 << _feedRetries.clamp(0, 4)).clamp(3, 60));
+      _feedRetries++;
+      retry ??= Timer(wait, ref.invalidateSelf);
+    } else {
+      throw e;
+    }
+  });
 });
+int _feedRetries = 0;
 
 final mutedStatusOwnersProvider = StreamProvider<Set<String>>((ref) {
   final uid = ref.watch(currentUidProvider);
@@ -366,3 +439,10 @@ final statusFeedProvider = Provider<AsyncValue<({List<StatusGroup> recent, List<
 
 /// Dot on the Updates tab (RN useUnviewedStatus).
 final hasUnviewedStatusProvider = Provider<bool>((ref) => ref.watch(statusFeedProvider).value?.recent.isNotEmpty ?? false);
+
+/// Whether I get a notification when [ownerUid] posts a status.
+final statusAlertsProvider = StreamProvider.autoDispose.family<bool, String>((ref, ownerUid) {
+  final me = ref.watch(currentUidProvider);
+  if (me == null) return Stream.value(false);
+  return ref.watch(statusRepositoryProvider).watchStatusAlerts(ownerUid, me);
+});

@@ -43,8 +43,15 @@ end
 
 target 'Runner' do
   use_frameworks!
-
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  
+  # share_handler addition start
+  target 'ShareExtension' do
+    inherit! :search_paths
+    pod "share_handler_ios_models", :path => ".symlinks/plugins/share_handler_ios/ios/Models"
+  end
+  # share_handler addition end
+  
   target 'RunnerTests' do
     inherit! :search_paths
   end
@@ -54,6 +61,10 @@ post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     target.build_configurations.each do |config|
+      # Set explicit Swift version for ShareExtension to avoid CocoaPods conflict
+      if target.name == 'share_handler_ios_models'
+        config.build_settings['SWIFT_VERSION'] = '5.0'
+      end
       # permission_handler compiles each permission in only when asked to
       # (CocoaPods). These match the usage strings in Runner/Info.plist.
       if target.name == 'permission_handler_apple'

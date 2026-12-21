@@ -1,4 +1,8 @@
+import '../domain/message_status.dart';
+import 'delivery_ticks.dart';
+import '../../../core/widgets/highlight_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ionicons/ionicons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../status/widgets/status_avatar.dart';
@@ -9,11 +13,13 @@ import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../calls/providers/call_controller.dart';
 import '../../profile/data/profile_repository.dart';
-import '../../profile/domain/user_profile.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/presence_service.dart';
 import '../domain/chat_models.dart';
 import '../providers/chat_providers.dart';
+import '../providers/drafts.dart';
+import '../../calendar/data/calendar_chat.dart' show isCalendarAccount;
+import '../../calendar/widgets/calendar_account.dart';
 
 /// Title / photo of a chat for the current user.
 ({String title, String? photoPath}) chatTitle(WidgetRef ref, InboxEntry e) {
@@ -22,11 +28,17 @@ import '../providers/chat_providers.dart';
   if (other == null) return (title: 'Unknown', photoPath: null);
   final profile = ref.watch(userProfileProvider(other)).value;
   final name = ref.watch(displayNameProvider(other));
+  // My own chat (notes, meeting reminders): "Name (You)", WhatsApp.
+  if (other == ref.watch(currentUidProvider)) {
+    return (title: '${name.isEmpty ? 'Me' : name} (You)', photoPath: profile?.photoPath);
+  }
   return (title: name.isEmpty ? 'Loading...' : name, photoPath: profile?.photoPath);
 }
 
 class ChatTile extends ConsumerWidget {
-  const ChatTile({super.key, required this.entry, required this.onTap, this.onLongPress, this.selected = false, this.showDivider = false});
+  const ChatTile({super.key, required this.entry, required this.onTap, this.onLongPress, this.selected = false, this.showDivider = false, this.highlight = ''});
+  /// Search text: shown in bold where it appears in the name and the message.
+  final String highlight;
   final InboxEntry entry;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -40,11 +52,13 @@ class ChatTile extends ConsumerWidget {
     final theme = Theme.of(context);
     final me = ref.watch(currentUidProvider);
     final t = chatTitle(ref, entry);
+    final official = isCalendarAccount(entry.otherUid);
     final typing = ref.watch(typingProvider(entry.chatId)).value ?? const {};
-    final otherProfile = entry.otherUid == null ? null : ref.watch(userProfileProvider(entry.otherUid!)).value;
+    final recording = ref.watch(recordingProvider(entry.chatId)).value ?? const {};
+    // Online dot: only when their privacy lets me read it (database rules).
     final online = !entry.isGroup &&
         entry.otherUid != null &&
-        otherProfile?.privacy.lastSeen != PrivacyLevel.nobody &&
+        entry.otherUid != me &&
         (ref.watch(presenceProvider(entry.otherUid!)).value?.online ?? false);
     final last = entry.lastMessage;
     final unread = entry.unreadCount > 0;
@@ -78,9 +92,26 @@ class ChatTile extends ConsumerWidget {
       ]);
     } else if (entry.removed) {
       subtitle = const Text("You're no longer a participant", maxLines: 1);
+    } else if (recording.isNotEmpty) {
+      subtitle = Row(children: [
+        Icon(Icons.mic_rounded, size: 16, color: theme.colorScheme.primary),
+        const SizedBox(width: 3),
+        Text(entry.isGroup ? '${recording.length == 1 ? 'Someone is' : '${recording.length} people are'} recording audio...' : 'recording audio...',
+            maxLines: 1, style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w600)),
+      ]);
     } else if (typing.isNotEmpty) {
       subtitle = Text(entry.isGroup ? '${typing.length == 1 ? 'Someone is' : '${typing.length} people are'} typing...' : 'typing...',
           maxLines: 1, style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w600));
+    } else if (ref.watch(chatDraftProvider(entry.chatId)) case final draft?) {
+      // Typed here and not sent (WhatsApp): "Draft: ..." until it is.
+      subtitle = Text.rich(
+        TextSpan(children: [
+          TextSpan(text: 'Draft: ', style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w600)),
+          TextSpan(text: draft.replaceAll('\n', ' '), style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+        ]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
     } else if (_showReaction(entry)) {
       // WhatsApp: the latest reaction until a newer message arrives.
       final r = entry.lastReaction!;
@@ -97,7 +128,8 @@ class ChatTile extends ConsumerWidget {
     } else {
       final sender = entry.isGroup && !mine && last.senderId != 'system' ? ref.watch(displayNameProvider(last.senderId)) : null;
       final muted = theme.colorScheme.onSurfaceVariant;
-      final typeIcon = switch (last.type) {
+      // A reply to a status: the status icon (as on the Updates tab) first.
+      final typeIcon = last.statusReply ? Ionicons.aperture : switch (last.type) {
         'image' => Icons.photo_camera_rounded,
         'video' => Icons.videocam_rounded,
         'voice' => Icons.mic_rounded,
@@ -114,8 +146,9 @@ class ChatTile extends ConsumerWidget {
       };
       subtitle = Row(children: [
         if (sender != null && sender.isNotEmpty) Text('~$sender: ', style: TextStyle(color: muted)),
-        if (mine && last.type != 'deleted') ...[
-          Icon(Icons.done_all_rounded, size: 17, color: muted),
+        // The real state of my latest message, the same as its bubble.
+        if (mine && last.type != 'deleted' && last.type != 'call' && entry.otherUid != me) ...[
+          DeliveryTicks(lastMessageStatus(ref, entry), size: 17),
           const SizedBox(width: 3),
         ],
         if (typeIcon != null) ...[
@@ -127,10 +160,9 @@ class ChatTile extends ConsumerWidget {
           const SizedBox(width: 3),
         ],
         Expanded(
-          child: Text(
+          child: HighlightText(
             last.text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            query: highlight,
             style: TextStyle(
               fontStyle: last.type == 'deleted' ? FontStyle.italic : FontStyle.normal,
               color: muted,
@@ -157,6 +189,9 @@ class ChatTile extends ConsumerWidget {
           padding: const EdgeInsets.only(left: 16),
           child: Row(children: [
             // Own tap target: unseen statuses play, else the photo opens.
+            if (official)
+              const CalendarAvatar(size: 54)
+            else
             StatusAvatar(
               uid: entry.isGroup ? null : entry.otherUid,
               name: t.title,
@@ -176,12 +211,24 @@ class ChatTile extends ConsumerWidget {
                       : null,
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  // Name (and badge) take all the free space, so every
+                  // time sits flush at the right end, sent or received.
                   Row(children: [
                     Expanded(
-                      child: Text(t.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+                      child: Row(children: [
+                        Flexible(
+                          child: highlight.isEmpty
+                              ? Text(t.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, letterSpacing: -0.2))
+                              // Searching: the name in normal weight, the match bold.
+                              : HighlightText(t.title,
+                                  query: highlight,
+                                  style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w500, letterSpacing: -0.2)),
+                        ),
+                        if (official) const VerifiedBadge(),
+                      ]),
                     ),
                     const SizedBox(width: 8),
                     Text(
@@ -190,12 +237,19 @@ class ChatTile extends ConsumerWidget {
                         fontSize: 13.5,
                         color: unread && !entry.isMuted ? brandColor : theme.colorScheme.onSurfaceVariant,
                         fontWeight: unread ? FontWeight.w600 : FontWeight.w400,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ]),
                   const SizedBox(height: 3),
                   Row(children: [
-                    Expanded(child: DefaultTextStyle.merge(style: const TextStyle(fontSize: 15), child: subtitle)),
+                    Expanded(
+                      child: DefaultTextStyle.merge(
+                        style: const TextStyle(fontSize: 15),
+                        // Countdown to the next meeting or reminder.
+                        child: official ? CalendarCountdown(fallback: subtitle) : subtitle,
+                      ),
+                    ),
                     if (entry.isMuted) ...[const SizedBox(width: 6), Icon(Icons.volume_off_rounded, size: 17, color: theme.colorScheme.onSurfaceVariant)],
                     if (entry.pinned) ...[const SizedBox(width: 6), Transform.rotate(angle: 0.6, child: Icon(Icons.push_pin_rounded, size: 17, color: theme.colorScheme.onSurfaceVariant))],
                     if (unread) ...[

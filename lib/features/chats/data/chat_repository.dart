@@ -204,6 +204,8 @@ class ChatRepository {
     Map<String, dynamic>? statusReply,
     void Function(double)? onProgress,
     String? messageId,
+    bool viewOnce = false,
+    String? albumId,
   }) async {
     final folder = switch (type) {
       MessageType.voice => 'chats/$chatId/voice',
@@ -243,8 +245,14 @@ class ChatRepository {
       ).toMap(),
       'replyTo': ?_reply(replyTo),
       if (statusReply != null) 'statusReply': statusReply,
+      if (viewOnce) 'viewOnce': true,
+      'albumId': ?albumId,
     });
   }
+
+  /// I played a view-once voice note: it cannot be played again (rules).
+  Future<void> markOpened(String chatId, String messageId, String uid) =>
+      _messages(chatId).doc(messageId).update({'openedBy.$uid': FieldValue.serverTimestamp()});
 
   /// Poster frame for a video message, uploaded next to it so the bubble can
   /// show a thumbnail instead of a black tile.
@@ -328,6 +336,34 @@ class ChatRepository {
     },
   });
 
+  /// A task list: pinned at the top of the chat until [expiresAt]; anyone in
+  /// the chat ticks items (toggleTask), the others are told and reminded.
+  Future<void> sendTaskList(
+    String chatId,
+    String senderId, {
+    required String title,
+    required List<String> items,
+    required DateTime expiresAt,
+  }) => _messages(chatId).add({
+    ..._base(senderId, MessageType.tasks),
+    'tasks': {
+      'title': _clean(title),
+      'items': [
+        for (var i = 0; i < items.length; i++) {'id': 't$i', 'text': _clean(items[i])},
+      ],
+      'expiresAt': Timestamp.fromDate(expiresAt),
+    },
+  });
+  /// Task lists in the chat that have not ended yet (the bar at the top).
+  Stream<List<ChatMessage>> watchActiveTasks(String chatId) => _messages(chatId)
+      .where('tasks.expiresAt', isGreaterThan: Timestamp.now())
+      .orderBy('tasks.expiresAt')
+      .limit(10)
+      .snapshots()
+      .map((q) => [
+            for (final d in q.docs)
+              if (d.data()['deletedForEveryone'] != true) ChatMessage.fromDoc(chatId, d),
+          ]);
   Future<void> sendCatalogItem(
     String chatId,
     String senderId,
@@ -495,28 +531,70 @@ class ChatRepository {
         },
       );
 
-  /// Receipts for messages I can see. `read` also marks delivered.
+  /// Receipts for messages I can see (written by my device, so delivered
+  /// means this phone has them). `read` also marks delivered. Messages up
+  /// to [privateReadAt] were read with read receipts off and never get one.
   Future<void> markReceipts(
     String chatId,
     String uid,
     Iterable<ChatMessage> messages, {
     required bool read,
+    DateTime? privateReadAt,
   }) async {
-    final batch = _db.batch();
-    var n = 0;
+    final updates = <String, Map<String, Object>>{};
     for (final m in messages) {
-      if (m.senderId == uid || m.isSystem || m.pending) continue;
+      if (m.senderId == uid || m.isSystem || m.pending || m.deletedForEveryone) continue;
+      final privately = privateReadAt != null && m.createdAt != null && !m.createdAt!.isAfter(privateReadAt);
       final needsDelivered = !m.deliveredTo.containsKey(uid);
-      final needsRead = read && !m.readBy.containsKey(uid);
+      final needsRead = read && !privately && !m.readBy.containsKey(uid);
       if (!needsDelivered && !needsRead) continue;
-      batch.update(_messages(chatId).doc(m.id), {
+      updates[m.id] = {
         if (needsDelivered) 'deliveredTo.$uid': FieldValue.serverTimestamp(),
         if (needsRead) 'readBy.$uid': FieldValue.serverTimestamp(),
-      });
-      if (++n >= 450) break;
+      };
+      if (updates.length >= 450) break;
     }
-    if (n > 0) await batch.commit();
+    if (updates.isEmpty) return;
+    final batch = _db.batch();
+    updates.forEach((id, u) => batch.update(_messages(chatId).doc(id), u));
+    try {
+      await batch.commit();
+    } catch (_) {
+      // One receipt already on the server (another device of mine, a stale
+      // cache) fails the whole batch in the rules: send them one by one.
+      await Future.wait([
+        for (final e in updates.entries) _messages(chatId).doc(e.key).update(e.value).catchError((_) {}),
+      ]);
+    }
   }
+
+  /// I looked at the chat: delivered and read receipts as my settings allow
+  /// (groups always share reads, WhatsApp), and the unread count cleared.
+  /// With read receipts off, the time is kept on my inbox row so turning
+  /// them on later never reveals what I read meanwhile.
+  Future<void> markSeen(
+    String chatId,
+    String uid,
+    Iterable<ChatMessage> messages, {
+    required bool group,
+    required bool shareReads,
+    DateTime? privateReadAt,
+    int unread = 0,
+  }) async {
+    final read = group || shareReads;
+    await markReceipts(chatId, uid, messages, read: read, privateReadAt: read && !group ? privateReadAt : null);
+    final unseenFromOthers = messages.any((m) =>
+        m.senderId != uid && !m.isSystem && m.createdAt != null && (privateReadAt == null || m.createdAt!.isAfter(privateReadAt)));
+    final row = <String, Object>{
+      if (unread > 0) 'unreadCount': 0,
+      if (!read && unseenFromOthers) 'privateReadAt': FieldValue.serverTimestamp(),
+    };
+    if (row.isNotEmpty) await _inbox(uid, chatId).update(row);
+  }
+
+  /// I played someone's voice message (blue microphone for them).
+  Future<void> markPlayed(String chatId, String messageId, String uid) =>
+      _messages(chatId).doc(messageId).update({'playedBy.$uid': FieldValue.serverTimestamp()});
 
   /// "Delivered" (second tick) for messages from others in [chatId] sent
   /// since [since], without opening the chat (DeliveryReceipts). Read

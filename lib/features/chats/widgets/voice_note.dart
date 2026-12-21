@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+
 import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,36 +7,55 @@ import 'package:material_ui/material_ui.dart';
 /// [VoicePlaybackController] in providers/voice_playback.dart.
 class VoicePlayback {
   static final player = AudioPlayer();
+
+  /// Playback speed for every note (WhatsApp keeps it between notes).
+  static double speed = 1;
+  static const speeds = [1.0, 1.5, 2.0];
+
+  static Future<double> nextSpeed() async {
+    speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
+    await player.setSpeed(speed);
+    return speed;
+  }
 }
 
+/// WhatsApp-style waveform: thin rounded bars, the played part in [color],
+/// the rest in [rest], and a round thumb at the play position ([thumb] null
+/// draws none).
 class WaveformPainter extends CustomPainter {
-  WaveformPainter(this.bars, this.progress, this.color);
+  WaveformPainter(this.bars, this.progress, this.color, {Color? rest, this.thumb})
+      : rest = rest ?? color.withValues(alpha: 0.35);
   final List<double> bars;
   final double progress;
   final Color color;
+  final Color rest;
+  final Color? thumb;
+
+  static const thumbRadius = 6.0;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (bars.isEmpty) return;
-    final step = size.width / bars.length;
-    final barWidth = math.max(2.0, step * 0.55);
+    // Room at both ends so the thumb is never cut off.
+    final inset = thumb == null ? 0.0 : thumbRadius;
+    final width = size.width - 2 * inset;
+    final step = width / bars.length;
+    final barWidth = math.max(1.8, math.min(3.0, step * 0.55));
+    final at = inset + width * progress.clamp(0.0, 1.0);
     for (var i = 0; i < bars.length; i++) {
-      final h = (bars[i].clamp(0.08, 1.0)) * size.height;
-      final played = i / bars.length <= progress;
+      final h = math.max(3.0, bars[i].clamp(0.08, 1.0) * size.height);
+      final x = inset + i * step + step / 2;
       final paint = Paint()
-        ..color = played ? color : color.withValues(alpha: 0.35)
+        ..color = x <= at ? color : rest
         ..strokeCap = StrokeCap.round
         ..strokeWidth = barWidth;
-      final x = i * step + step / 2;
-      canvas.drawLine(
-        Offset(x, (size.height - h) / 2),
-        Offset(x, (size.height + h) / 2),
-        paint,
-      );
+      canvas.drawLine(Offset(x, (size.height - h) / 2), Offset(x, (size.height + h) / 2), paint);
     }
+    final t = thumb;
+    if (t != null) canvas.drawCircle(Offset(at, size.height / 2), thumbRadius, Paint()..color = t);
   }
 
   @override
   bool shouldRepaint(WaveformPainter old) =>
-      old.progress != progress || old.bars != bars || old.color != color;
+      old.progress != progress || old.bars != bars || old.color != color || old.rest != rest || old.thumb != thumb;
 }

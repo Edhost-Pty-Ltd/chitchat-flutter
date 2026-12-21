@@ -17,6 +17,13 @@ abstract final class VideoEdit {
     return list ?? const [];
   }
 
+  /// One .m4a from voice-note segments recorded with pauses (no re-encode).
+  static Future<File> concatAudio(List<String> paths) async {
+    final out = await _channel.invokeMethod<String>('concatAudio', {'path': paths.first, 'paths': paths});
+    if (out == null) throw const FileSystemException('Could not join the recording');
+    return File(out);
+  }
+
   /// A new .mp4 with only [start]..[end] of the video (no re-encode).
   static Future<File> trim(String path, Duration start, Duration end) async {
     final out = await _channel.invokeMethod<String>('trim', {'path': path, 'startMs': start.inMilliseconds, 'endMs': end.inMilliseconds});

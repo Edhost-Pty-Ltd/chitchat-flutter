@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -12,6 +13,7 @@ import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/firebase/functions_api.dart';
 import '../../../core/storage/local_prefs.dart';
 import '../../../core/utils/formatters.dart';
+import '../../profile/data/profile_repository.dart';
 
 class AppContact {
   const AppContact({required this.name, required this.phone, this.uid, this.photoPath, this.about, this.accountType});
@@ -57,6 +59,7 @@ class ContactsRepository {
   final FunctionsApi _api;
   final SharedPreferences _prefs;
   static const cacheKey = 'contacts_cache_v1';
+  static const ownNameKey = 'contacts_own_name_v1';
   static const _cacheKey = cacheKey;
   static const _syncedAtKey = 'contacts_synced_at_v1';
 
@@ -91,8 +94,9 @@ class ContactsRepository {
     }
   }
 
-  /// Read the phone book, match it against accounts, cache the result.
-  Future<List<AppContact>> sync({required String? myPhone}) async {
+  /// This phone's contacts: E.164 number -> name as saved here. Read on the
+  /// device only; names never go to the server.
+  Future<Map<String, String>> readDevice({required String? myPhone}) async {
     final region = _regionOf(myPhone);
     final device = await FlutterContacts.getAll(properties: {ContactProperty.name, ContactProperty.phone});
     final byPhone = <String, String>{};
@@ -100,31 +104,66 @@ class ContactsRepository {
       final name = (c.displayName ?? '').trim();
       for (final p in c.phones) {
         final e164 = toE164(p.number, defaultCountry: region);
+        if (e164 != null && e164 == myPhone && name.isNotEmpty) {
+          // What I saved my own number as: my chat is "<that> (You)".
+          unawaited(_prefs.setString(ownNameKey, name));
+        }
         if (e164 != null && e164 != myPhone) byPhone.putIfAbsent(e164, () => name.isEmpty ? prettyPhone(e164) : name);
       }
     }
-    final phones = byPhone.keys.toList();
-    final matches = <String, Map<String, dynamic>>{};
-    for (var i = 0; i < phones.length; i += 1000) {
-      final chunk = phones.sublist(i, (i + 1000).clamp(0, phones.length));
-      for (final m in await _api.matchContacts(chunk)) {
-        matches[m['phoneNumber'] as String] = m;
-      }
-    }
-    final contacts = [
-      for (final e in byPhone.entries)
-        AppContact(
-          name: e.value,
-          phone: e.key,
-          uid: matches[e.key]?['uid'] as String?,
-          photoPath: matches[e.key]?['photoPath'] as String?,
-          about: matches[e.key]?['about'] as String?,
-          accountType: matches[e.key]?['accountType'] as String?,
-        ),
-    ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return byPhone;
+  }
+
+  /// Contacts from [byPhone] (this phone's names) with who is on ChitChat
+  /// taken from the last match ([known], by number).
+  List<AppContact> combine(Map<String, String> byPhone, Map<String, AppContact> known) => [
+        for (final e in byPhone.entries)
+          AppContact(
+            name: e.value,
+            phone: e.key,
+            uid: known[e.key]?.uid,
+            photoPath: known[e.key]?.photoPath,
+            about: known[e.key]?.about,
+            accountType: known[e.key]?.accountType,
+          ),
+      ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  Future<void> save(List<AppContact> contacts, {bool matched = false}) async {
     await _prefs.setString(_cacheKey, jsonEncode(contacts.map((c) => c.toJson()).toList()));
-    await _prefs.setInt(_syncedAtKey, DateTime.now().millisecondsSinceEpoch);
-    return contacts;
+    if (matched) await _prefs.setInt(_syncedAtKey, DateTime.now().millisecondsSinceEpoch);
+  }
+
+  /// Read the phone book and ask the server which numbers have accounts.
+  /// The names always come from this phone; if the server cannot be reached
+  /// the previous matches are kept, so names never disappear.
+  Future<List<AppContact>> sync({required String? myPhone}) async {
+    final byPhone = await readDevice(myPhone: myPhone);
+    final known = {for (final c in cached()) c.phone: c};
+    final phones = byPhone.keys.toList();
+    try {
+      final matched = <String, AppContact>{};
+      for (var i = 0; i < phones.length; i += 1000) {
+        final chunk = phones.sublist(i, (i + 1000).clamp(0, phones.length));
+        for (final m in await _api.matchContacts(chunk)) {
+          final phone = m['phoneNumber'] as String;
+          matched[phone] = AppContact(
+            name: '',
+            phone: phone,
+            uid: m['uid'] as String?,
+            photoPath: m['photoPath'] as String?,
+            about: m['about'] as String?,
+            accountType: m['accountType'] as String?,
+          );
+        }
+      }
+      final contacts = combine(byPhone, matched);
+      await save(contacts, matched: true);
+      return contacts;
+    } catch (e) {
+      final contacts = combine(byPhone, known);
+      await save(contacts);
+      rethrow;
+    }
   }
 
   String _regionOf(String? e164) {
@@ -141,27 +180,38 @@ final contactsRepositoryProvider = Provider<ContactsRepository>(
   (ref) => ContactsRepository(ref.watch(functionsApiProvider), ref.watch(sharedPrefsProvider)),
 );
 
-/// Contacts with a cached first paint and a background sync.
+/// This phone's contacts, read fresh from the phone book on every load (and
+/// when the app comes back to the foreground), with who is on ChitChat from
+/// the server match (at most daily in the background).
 class ContactsController extends AsyncNotifier<ContactsSnapshot> {
   static const autoSyncEvery = Duration(hours: 24);
 
   @override
   Future<ContactsSnapshot> build() async {
+    // Again after sign-in: the server match needs an unlocked session.
+    final uid = ref.watch(currentUidProvider);
     final repo = ref.watch(contactsRepositoryProvider);
     final perm = await repo.permission();
-    final cached = repo.cached();
+    // No access to this phone's contacts: nobody has a saved name here.
     if (perm != ContactsPermission.granted) {
-      return ContactsSnapshot(permission: perm, contacts: cached);
+      return ContactsSnapshot(permission: perm, contacts: const []);
     }
-    if (cached.isNotEmpty) {
-      // matchContacts reads one account per number, so the automatic
-      // background match runs at most once a day. Pull to refresh (and adding
-      // a contact) still match straight away.
-      final last = repo.syncedAt;
-      if (last == null || DateTime.now().difference(last) > autoSyncEvery) Future.microtask(refresh);
-      return ContactsSnapshot(permission: perm, contacts: cached, syncedAt: last);
+    final phone = ref.read(authUserProvider).value?.phoneNumber;
+    final known = {for (final c in repo.cached()) c.phone: c};
+    final Map<String, String> byPhone;
+    try {
+      byPhone = await repo.readDevice(myPhone: phone);
+    } catch (_) {
+      return ContactsSnapshot(permission: perm, contacts: known.values.toList(), syncedAt: repo.syncedAt);
     }
-    return _sync(perm);
+    final contacts = repo.combine(byPhone, known);
+    await repo.save(contacts);
+    final last = repo.syncedAt;
+    final newNumbers = byPhone.keys.any((p) => !known.containsKey(p));
+    if (uid != null && (last == null || newNumbers || DateTime.now().difference(last) > autoSyncEvery)) {
+      Future.microtask(refresh);
+    }
+    return ContactsSnapshot(permission: perm, contacts: contacts, syncedAt: last);
   }
 
   Future<ContactsSnapshot> _sync(ContactsPermission perm) async {
@@ -170,15 +220,25 @@ class ContactsController extends AsyncNotifier<ContactsSnapshot> {
     return ContactsSnapshot(permission: perm, contacts: list, syncedAt: DateTime.now());
   }
 
+  /// Phone book again plus a server match (pull to refresh, contact added).
   Future<void> refresh() async {
-    final perm = await ref.read(contactsRepositoryProvider).permission();
+    final repo = ref.read(contactsRepositoryProvider);
+    final perm = await repo.permission();
     if (perm != ContactsPermission.granted) return;
     try {
       state = AsyncData(await _sync(perm));
     } catch (e, st) {
-      if (!state.hasValue) state = AsyncError(e, st);
+      // The match failed; sync() kept this phone's names with the last matches.
+      final kept = repo.cached();
+      state = kept.isNotEmpty || state.hasValue
+          ? AsyncData(ContactsSnapshot(permission: perm, contacts: kept, syncedAt: repo.syncedAt))
+          : AsyncError(e, st);
     }
   }
+
+  /// Back in the foreground: pick up contacts added or renamed meanwhile.
+  /// Reads the phone book only; the server is asked only for new numbers.
+  void reloadDevice() => ref.invalidateSelf();
 
   Future<void> requestAccess() async {
     await ref.read(localPrefsProvider).setContactsExplained();
@@ -194,7 +254,13 @@ class ContactsController extends AsyncNotifier<ContactsSnapshot> {
 
 final contactsProvider = AsyncNotifierProvider<ContactsController, ContactsSnapshot>(ContactsController.new);
 
-/// Phone-book name for a uid, if I saved them.
-final savedNameProvider = Provider.family<String?, String>(
-  (ref, uid) => ref.watch(contactsProvider).value?.namesByUid[uid],
-);
+/// Name saved in this phone's contacts for a person, if any: by account,
+/// else by their number (works before the server match has run).
+final savedNameProvider = Provider.family<String?, String>((ref, uid) {
+  final snap = ref.watch(contactsProvider).value;
+  if (snap == null) return null;
+  final byUid = snap.namesByUid[uid];
+  if (byUid != null) return byUid;
+  final phone = ref.watch(userProfileProvider(uid).select((p) => p.value?.phoneNumber));
+  return phone == null ? null : snap.namesByPhone[phone];
+});

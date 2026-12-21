@@ -249,7 +249,8 @@ export const deleteAccount = onCall({ region: REGION, timeoutSeconds: 300 }, asy
   if (phone) await db.collection('phoneIndex').doc(phone).delete();
 
   // 4. Presence and media.
-  await rtdb().ref(`presence/${uid}`).remove().catch(() => undefined);
+  await Promise.all(['presence', 'lastSeen', 'activeChat', 'presenceAccess'].map((p) =>
+    rtdb().ref(`${p}/${uid}`).remove().catch(() => undefined)));
   for (const prefix of [`avatars/${uid}/`, `statuses/${uid}/`, `catalog/${uid}/`]) {
     await bucket().deleteFiles({ prefix }).catch((err) => log.warn('media delete failed', { prefix, err: String(err) }));
   }

@@ -1,13 +1,17 @@
 import AVFoundation
+import AVKit
 import CallKit
 import FirebaseAuth
 import FirebaseCore
 import FirebaseFirestore
 import Flutter
+import Intents
 import PushKit
 import UIKit
 import UserNotifications
+import WebRTC
 import flutter_callkit_incoming
+import flutter_webrtc
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, PKPushRegistryDelegate, CallkitIncomingAppDelegate {
@@ -44,6 +48,17 @@ import flutter_callkit_incoming
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatApnsToken") {
       ApnsTokenChannel.shared.attach(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatCallPip") {
+      CallPipChannel.shared.attach(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatForegroundPush") {
+      ForegroundPushChannel.shared.attach(messenger: registrar.messenger())
+    }
+    // INSendMessageIntent donations: surfaces ChitChat contacts in the
+    // iOS share sheet (the faces row) alongside WhatsApp.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatIntentDonation") {
+      IntentDonationChannel.shared.attach(messenger: registrar.messenger())
     }
     // Plugins take over the notification delegate as they register; sit in
     // front of whichever one won, on this pass and the next run loop.
@@ -130,11 +145,12 @@ import flutter_callkit_incoming
     data.extra = ["callId": callId, "room": p["room"] as? String ?? ""]
     data.duration = 60000
     data.supportsVideo = true
-    data.maximumCallGroups = 1
+    // Call waiting: iOS offers "Hold & Accept" when a second call comes in.
+    data.maximumCallGroups = 2
     data.handleType = "generic"
     data.ringtonePath = "system_ringtone_default"
     data.supportsDTMF = false
-    data.supportsHolding = false
+    data.supportsHolding = true
     data.supportsGrouping = false
     data.supportsUngrouping = false
     // Show the app icon inside the CallKit lock-screen UI.
@@ -188,6 +204,38 @@ enum VideoEditChannel {
       }
       let asset = AVURLAsset(url: URL(fileURLWithPath: path))
       switch call.method {
+      case "concatAudio":
+        // Voice note recorded with pauses: one .m4a from its segments.
+        let paths = args["paths"] as? [String] ?? [path]
+        let composition = AVMutableComposition()
+        guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+          result(FlutterError(code: "concat_failed", message: "Could not join the recording", details: nil))
+          return
+        }
+        var cursor = CMTime.zero
+        for p in paths {
+          let part = AVURLAsset(url: URL(fileURLWithPath: p))
+          guard let source = part.tracks(withMediaType: .audio).first else { continue }
+          let range = CMTimeRange(start: .zero, duration: part.duration)
+          try? track.insertTimeRange(range, of: source, at: cursor)
+          cursor = CMTimeAdd(cursor, part.duration)
+        }
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
+          result(FlutterError(code: "concat_failed", message: "Could not join the recording", details: nil))
+          return
+        }
+        let out = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("voice_\(UUID().uuidString).m4a")
+        export.outputURL = out
+        export.outputFileType = .m4a
+        export.exportAsynchronously {
+          DispatchQueue.main.async {
+            if export.status == .completed {
+              result(out.path)
+            } else {
+              result(FlutterError(code: "concat_failed", message: export.error?.localizedDescription ?? "Could not join the recording", details: nil))
+            }
+          }
+        }
       case "thumbnails":
         let count = max(1, args["count"] as? Int ?? 10)
         let height = CGFloat(args["height"] as? Double ?? 120)
@@ -285,11 +333,11 @@ final class NotificationReplyHandler: NSObject, UNUserNotificationCenterDelegate
     center.delegate = self
   }
 
-  /// Messages, reactions and status reactions show while the app is open
-  /// too (banner, sound, Notification Centre), with the sender's photo from
-  /// the notification extension. The functions do not push the chat the user
-  /// is looking at (presence activeChat), so there is no banner for it.
+  /// Shown by iOS only if Dart is not listening yet. Normally a push that
+  /// arrives while the app is open is drawn by the app itself (Dart
+  /// InAppNotificationOverlay) and iOS shows nothing but the badge.
   private static let showInApp: UNNotificationPresentationOptions = [.banner, .list, .sound, .badge]
+  private static let inAppTypes: Set<String> = ["message", "reaction", "status_reaction"]
 
   func userNotificationCenter(
     _ center: UNUserNotificationCenter,
@@ -297,9 +345,16 @@ final class NotificationReplyHandler: NSObject, UNUserNotificationCenterDelegate
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     let isPush = notification.request.trigger is UNPushNotificationTrigger
+    let userInfo = notification.request.content.userInfo
+    // Chat pushes go to the app's own banner when Dart takes them.
+    let inApp = isPush
+      && !inWillPresent
+      && Self.inAppTypes.contains(userInfo["type"] as? String ?? "")
+      && ForegroundPushChannel.shared.deliver(notification.request.content)
+    let options: UNNotificationPresentationOptions = inApp ? [.badge] : Self.showInApp
     // Pushes decide here; local notifications keep the plugins' choice.
     let decide: (UNNotificationPresentationOptions) -> Void = isPush
-      ? { _ in completionHandler(Self.showInApp) }
+      ? { _ in completionHandler(options) }
       : completionHandler
     if inWillPresent { return decide([]) }
     inWillPresent = true
@@ -432,3 +487,305 @@ final class ApnsTokenChannel {
     }
   }
 }
+
+/// Pushes that arrive while the app is open, for Dart's in-app banner:
+/// "message"(Map) with the push's data fields plus title and body.
+final class ForegroundPushChannel {
+  static let shared = ForegroundPushChannel()
+  private var channel: FlutterMethodChannel?
+
+  func attach(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "chitchat/foreground_push", binaryMessenger: messenger)
+  }
+
+  /// False when Dart is not attached, so iOS shows the notification itself.
+  func deliver(_ content: UNNotificationContent) -> Bool {
+    guard let channel = channel else { return false }
+    var data: [String: Any] = [:]
+    for (key, value) in content.userInfo {
+      if let k = key as? String, k != "aps", let v = value as? String { data[k] = v }
+    }
+    if data["title"] == nil { data["title"] = content.title }
+    if data["body"] == nil { data["body"] = content.body }
+    DispatchQueue.main.async { channel.invokeMethod("message", arguments: data) }
+    return true
+  }
+}
+
+// MARK: - Picture-in-picture for video calls
+
+/// Dart side: lib/features/calls/widgets/floating_call.dart (CallPip).
+///   setEnabled(Bool)   a video call is going on
+///   setTrack(String?)  the other person's video track (flutter_webrtc id)
+/// iOS 15+ shows the other person in the system picture-in-picture window
+/// when the app goes to the background during the call.
+final class CallPipChannel {
+  static let shared = CallPipChannel()
+  private var channel: FlutterMethodChannel?
+  private var pip: AnyObject?
+
+  func attach(messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "chitchat/pip", binaryMessenger: messenger)
+    ch.setMethodCallHandler { [weak self] call, result in
+      guard #available(iOS 15.0, *) else { return result(nil) }
+      let controller = (self?.pip as? CallPip) ?? CallPip()
+      self?.pip = controller
+      switch call.method {
+      case "setEnabled": controller.setEnabled(call.arguments as? Bool ?? false)
+      case "setTrack": controller.setTrack(call.arguments as? String)
+      default: return result(FlutterMethodNotImplemented)
+      }
+      result(nil)
+    }
+    channel = ch
+  }
+}
+
+/// AVSampleBufferDisplayLayer as a view.
+private final class SampleBufferView: UIView {
+  override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+  var displayLayer: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+}
+
+/// Holds the video, turned to the frame's rotation (WebRTC sends it apart).
+private final class PipContainerView: UIView {
+  let video = SampleBufferView()
+  var rotation = 0 { didSet { setNeedsLayout() } }
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .black
+    video.displayLayer.videoGravity = .resizeAspectFill
+    addSubview(video)
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let b = bounds
+    let sideways = rotation == 90 || rotation == 270
+    video.bounds = sideways ? CGRect(x: 0, y: 0, width: b.height, height: b.width) : b
+    video.center = CGPoint(x: b.midX, y: b.midY)
+    video.transform = CGAffineTransform(rotationAngle: CGFloat(rotation) * .pi / 180)
+  }
+}
+
+@available(iOS 15.0, *)
+final class CallPip: NSObject, RTCVideoRenderer, AVPictureInPictureControllerDelegate {
+  private let container = PipContainerView(frame: CGRect(x: 0, y: 0, width: 360, height: 640))
+  /// Must sit in the app's window for iOS to start PiP from it.
+  private let sourceView = UIView(frame: CGRect(x: 0, y: 0, width: 4, height: 4))
+  private var controller: AVPictureInPictureController?
+  private var track: RTCVideoTrack?
+  private var trackId: String?
+  private var enabled = false
+  private var lastFrame: CFTimeInterval = 0
+
+  func setEnabled(_ on: Bool) {
+    enabled = on
+    if on { setUp() } else { tearDown() }
+  }
+
+  func setTrack(_ id: String?) {
+    if id == trackId, track != nil { return }
+    detach()
+    trackId = id
+    if enabled { setUp() }
+  }
+
+  private func keyWindow() -> UIWindow? {
+    UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first { $0.isKeyWindow }
+  }
+
+  private func setUp() {
+    if controller == nil, AVPictureInPictureController.isPictureInPictureSupported(),
+       let root = keyWindow()?.rootViewController?.view {
+      sourceView.isUserInteractionEnabled = false
+      sourceView.backgroundColor = .clear
+      root.addSubview(sourceView)
+      let call = AVPictureInPictureVideoCallViewController()
+      call.preferredContentSize = CGSize(width: 1080, height: 1920)
+      container.frame = call.view.bounds
+      container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      call.view.addSubview(container)
+      let source = AVPictureInPictureController.ContentSource(activeVideoCallSourceView: sourceView, contentViewController: call)
+      let c = AVPictureInPictureController(contentSource: source)
+      // Leaving the app during the call opens the PiP window by itself.
+      c.canStartPictureInPictureAutomaticallyFromInline = true
+      c.delegate = self
+      controller = c
+    }
+    attach()
+  }
+
+  private func tearDown() {
+    controller?.stopPictureInPicture()
+    controller = nil
+    detach()
+    sourceView.removeFromSuperview()
+    container.video.displayLayer.flushAndRemoveImage()
+  }
+
+  private func attach() {
+    guard track == nil, let id = trackId,
+          let t = FlutterWebRTCPlugin.sharedSingleton()?.remoteTrack(forId: id) as? RTCVideoTrack else { return }
+    t.add(self)
+    track = t
+  }
+
+  private func detach() {
+    track?.remove(self)
+    track = nil
+  }
+
+  // MARK: RTCVideoRenderer (WebRTC's decode thread)
+
+  func setSize(_ size: CGSize) {}
+
+  func renderFrame(_ frame: RTCVideoFrame?) {
+    guard let frame = frame else { return }
+    // ~20 fps is plenty for the small window.
+    let now = CACurrentMediaTime()
+    if now - lastFrame < 0.05 { return }
+    lastFrame = now
+    guard let pixels = Self.pixelBuffer(frame), let sample = Self.sampleBuffer(pixels) else { return }
+    let rotation = frame.rotation.rawValue
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      if self.container.rotation != rotation { self.container.rotation = rotation }
+      let layer = self.container.video.displayLayer
+      if layer.status == .failed { layer.flush() }
+      layer.enqueue(sample)
+    }
+  }
+
+  private static func pixelBuffer(_ frame: RTCVideoFrame) -> CVPixelBuffer? {
+    if let cv = frame.buffer as? RTCCVPixelBuffer { return cv.pixelBuffer }
+    // Software-decoded (VP8 etc.): I420 into a bi-planar buffer.
+    let i420 = frame.buffer.toI420()
+    let w = Int(i420.width), h = Int(i420.height)
+    var out: CVPixelBuffer?
+    let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+    guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, attrs, &out) == kCVReturnSuccess,
+          let buffer = out else { return nil }
+    CVPixelBufferLockBaseAddress(buffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+    guard let yDst = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)?.assumingMemoryBound(to: UInt8.self),
+          let uvDst = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    let yStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+    let uvStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+    for row in 0..<h {
+      memcpy(yDst + row * yStride, i420.dataY + row * Int(i420.strideY), w)
+    }
+    let cw = (w + 1) / 2, ch = (h + 1) / 2
+    for row in 0..<ch {
+      let u = i420.dataU + row * Int(i420.strideU)
+      let v = i420.dataV + row * Int(i420.strideV)
+      let dst = uvDst + row * uvStride
+      for col in 0..<cw {
+        dst[2 * col] = u[col]
+        dst[2 * col + 1] = v[col]
+      }
+    }
+    return buffer
+  }
+
+  private static func sampleBuffer(_ pixels: CVPixelBuffer) -> CMSampleBuffer? {
+    var format: CMVideoFormatDescription?
+    guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixels, formatDescriptionOut: &format) == noErr,
+          let format = format else { return nil }
+    var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+    var sample: CMSampleBuffer?
+    guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pixels, formatDescription: format,
+                                                   sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
+          let sample = sample else { return nil }
+    if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+       CFArrayGetCount(attachments) > 0 {
+      let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+      CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                           Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+    }
+    return sample
+  }
+}
+
+// MARK: - IntentDonationChannel
+// Donates an INSendMessageIntent for every message sent so iOS surfaces the
+// recipient in the share sheet contacts row (the faces row in your screenshot).
+// Called from Dart via donateSendMessage() in incoming_share.dart.
+final class IntentDonationChannel {
+  static let shared = IntentDonationChannel()
+  private var channel: FlutterMethodChannel?
+
+  func attach(messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "com.edhost.chitchat/intent_donate",
+                                  binaryMessenger: messenger)
+    ch.setMethodCallHandler { [weak self] call, result in
+      if call.method == "donate", let args = call.arguments as? [String: Any] {
+        self?.donate(args)
+      }
+      result(nil)
+    }
+    channel = ch
+  }
+
+  private func donate(_ args: [String: Any]) {
+    guard let name = args["name"] as? String, !name.isEmpty else { return }
+    let uid            = args["uid"] as? String ?? ""
+    let avatarUrl      = args["avatarUrl"] as? String ?? ""
+    let conversationId = args["conversationId"] as? String ?? uid
+
+    var personHandle: INPersonHandle
+    // Use the uid as the identifier so iOS groups messages from the same person.
+    personHandle = INPersonHandle(value: uid, type: .unknown)
+
+    var image: INImage? = nil
+    if let url = URL(string: avatarUrl), !avatarUrl.isEmpty {
+      // Download the avatar in the background; the first donation may have no photo.
+      URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+        guard let data = data else { return }
+        DispatchQueue.main.async {
+          let img = INImage(imageData: data)
+          self?.donateIntent(handle: personHandle, name: name,
+                             conversationId: conversationId, image: img)
+        }
+      }.resume()
+    }
+    donateIntent(handle: personHandle, name: name,
+                 conversationId: conversationId, image: image)
+  }
+
+  private func donateIntent(handle: INPersonHandle, name: String,
+                            conversationId: String, image: INImage?) {
+    let sender = INPerson(personHandle: handle,
+                         nameComponents: nil,
+                         displayName: name,
+                         image: image,
+                         contactIdentifier: nil,
+                         customIdentifier: conversationId,
+                         isMe: true)
+    let recipient = INPerson(personHandle: handle,
+                             nameComponents: nil,
+                             displayName: name,
+                             image: image,
+                             contactIdentifier: nil,
+                             customIdentifier: conversationId,
+                             isMe: false)
+    let intent = INSendMessageIntent(recipients: [recipient],
+                                     outgoingMessageType: .outgoingMessageText,
+                                     content: nil,
+                                     speakableGroupName: INSpeakableString(spokenPhrase: name),
+                                     conversationIdentifier: conversationId,
+                                     serviceName: "ChitChat",
+                                     sender: sender,
+                                     attachments: nil)
+    intent.setImage(image, forParameterNamed: \.speakableGroupName)
+    let interaction = INInteraction(intent: intent, response: nil)
+    interaction.direction = .outgoing
+    interaction.donate { _ in }
+  }
+}
+

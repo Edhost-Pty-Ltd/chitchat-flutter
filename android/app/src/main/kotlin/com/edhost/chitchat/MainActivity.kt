@@ -1,6 +1,10 @@
 package com.edhost.chitchat
 
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.os.Build
+import android.util.Rational
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -21,8 +25,48 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
+    // Picture-in-picture during a video call (lib/features/calls/widgets/
+    // floating_call.dart CallPip): leaving the app keeps the call in a small
+    // window over other apps.
+    private var pipEnabled = false
+    private var pipChannel: MethodChannel? = null
+
+    @androidx.annotation.RequiresApi(26)
+    private fun pipParams(): PictureInPictureParams {
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational(9, 16))
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipEnabled)
+        return b.build()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ enters by itself (setAutoEnterEnabled).
+        if (pipEnabled && Build.VERSION.SDK_INT in 26..30) {
+            try { enterPictureInPictureMode(pipParams()) } catch (_: Exception) {}
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipChannel?.invokeMethod("changed", isInPictureInPictureMode)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chitchat/pip").also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setEnabled" -> {
+                        pipEnabled = call.arguments == true
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            try { setPictureInPictureParams(pipParams()) } catch (_: Exception) {}
+                        }
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
 
         // Screen sharing (see ScreenShareService): CallController starts the
         // mediaProjection foreground service after the user accepts the capture
@@ -51,6 +95,18 @@ class MainActivity : FlutterActivity() {
                 return@setMethodCallHandler
             }
             when (call.method) {
+                // Voice note recorded with pauses: one .m4a from its segments.
+                "concatAudio" -> {
+                    val paths = call.argument<List<String>>("paths") ?: listOf(path)
+                    worker.execute {
+                        try {
+                            val out = concatAudio(paths)
+                            main.post { result.success(out) }
+                        } catch (e: Exception) {
+                            main.post { result.error("concat_failed", e.message ?: "Could not join the recording", null) }
+                        }
+                    }
+                }
                 "thumbnails" -> {
                     val count = (call.argument<Int>("count") ?: 10).coerceAtLeast(1)
                     val height = (call.argument<Double>("height") ?: 120.0).toInt()
@@ -112,6 +168,55 @@ class MainActivity : FlutterActivity() {
      * MediaExtractor + MediaMuxer: no re-encode, so it is fast and keeps the
      * quality. The cut starts at the key frame at or before [startUs].
      */
+    /// AAC segments (same recorder settings) appended into one MPEG-4 file,
+    /// without re-encoding. Each segment starts one AAC frame after the last.
+    private fun concatAudio(paths: List<String>): String {
+        val outFile = File(cacheDir, "voice_${UUID.randomUUID()}.m4a")
+        val muxer = MediaMuxer(outFile.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var track = -1
+        var offsetUs = 0L
+        val buffer = ByteBuffer.allocate(1 shl 20)
+        val info = MediaCodec.BufferInfo()
+        try {
+            for (p in paths) {
+                val extractor = MediaExtractor()
+                try {
+                    extractor.setDataSource(p)
+                    val index = (0 until extractor.trackCount).firstOrNull {
+                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                    } ?: continue
+                    val format = extractor.getTrackFormat(index)
+                    extractor.selectTrack(index)
+                    if (track < 0) {
+                        track = muxer.addTrack(format)
+                        muxer.start()
+                    }
+                    val rate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 22050
+                    val frameUs = 1024L * 1_000_000L / rate
+                    var lastUs = -frameUs
+                    while (true) {
+                        info.offset = 0
+                        info.size = extractor.readSampleData(buffer, 0)
+                        if (info.size < 0) break
+                        lastUs = extractor.sampleTime
+                        info.presentationTimeUs = offsetUs + lastUs
+                        info.flags = MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        muxer.writeSampleData(track, buffer, info)
+                        extractor.advance()
+                    }
+                    offsetUs += lastUs + frameUs
+                } finally {
+                    extractor.release()
+                }
+            }
+            if (track < 0) throw IllegalStateException("No audio in the recording")
+            muxer.stop()
+            return outFile.path
+        } finally {
+            try { muxer.release() } catch (_: Exception) {}
+        }
+    }
+
     private fun trim(path: String, startUs: Long, endUs: Long): String {
         val outFile = File(cacheDir, "trim_${UUID.randomUUID()}.mp4")
         val extractor = MediaExtractor()
