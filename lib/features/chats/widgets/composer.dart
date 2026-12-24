@@ -38,11 +38,15 @@ import '../providers/chat_providers.dart';
 import '../providers/drafts.dart';
 import '../providers/voice_playback.dart';
 import 'voice_note.dart' show WaveformPainter;
-import 'task_list.dart' show looksLikeTaskList, openTaskListEditor, parseTaskText;
+import 'task_list.dart'
+    show looksLikeTaskList, openTaskListEditor, parseTaskText;
 import '../screens/location_picker_screen.dart';
-import '../../sharing/incoming_share.dart' show donateSendMessage, donateWithAvatar;
-import '../../status/screens/status_composer_screen.dart' show ChatMediaTarget, StatusPick;
-import '../../status/screens/status_picker_screen.dart' show openChatMediaEditor, openChatMediaPicker;
+import '../../sharing/incoming_share.dart'
+    show donateSendMessage, donateWithAvatar;
+import '../../status/screens/status_composer_screen.dart'
+    show ChatMediaTarget, StatusPick;
+import '../../status/screens/status_picker_screen.dart'
+    show openChatMediaEditor, openChatMediaPicker;
 
 /// Reply / edit state shared between the message list and the composer.
 class ComposerTarget {
@@ -61,16 +65,24 @@ class ComposerController extends Notifier<ComposerTarget> {
   void clear() => state = const ComposerTarget();
 }
 
-final composerProvider = NotifierProvider.family<ComposerController, ComposerTarget, String>(ComposerController.new);
+final composerProvider =
+    NotifierProvider.family<ComposerController, ComposerTarget, String>(
+      ComposerController.new,
+    );
 
 class Composer extends ConsumerStatefulWidget {
-  const Composer({super.key, required this.chatId, required this.onSent, this.statusReply});
+  const Composer({
+    super.key,
+    required this.chatId,
+    required this.onSent,
+    this.statusReply,
+  });
   final String chatId;
   final VoidCallback onSent;
-  
+
   /// When replying to a status, this contains the status metadata to attach to messages.
   final Map<String, dynamic>? statusReply;
-  
+
   @override
   ConsumerState<Composer> createState() => _ComposerState();
 }
@@ -136,7 +148,8 @@ class _ComposerState extends ConsumerState<Composer>
     try {
       await _sfx.setAsset('assets/$asset');
       final done = _sfx.play();
-      if (wait) await done.timeout(const Duration(milliseconds: 400), onTimeout: () {});
+      if (wait)
+        await done.timeout(const Duration(milliseconds: 400), onTimeout: () {});
     } catch (_) {}
   }
 
@@ -144,7 +157,10 @@ class _ComposerState extends ConsumerState<Composer>
   bool get _drafts => widget.statusReply == null;
 
   Duration get _recordedTotal =>
-      _recordedBefore + (_paused || _segmentStart == null ? Duration.zero : DateTime.now().difference(_segmentStart!));
+      _recordedBefore +
+      (_paused || _segmentStart == null
+          ? Duration.zero
+          : DateTime.now().difference(_segmentStart!));
 
   @override
   void initState() {
@@ -158,7 +174,8 @@ class _ComposerState extends ConsumerState<Composer>
 
   void _saveDraft() {
     _draftTimer?.cancel();
-    if (!_drafts || ref.read(composerProvider(widget.chatId)).editing != null) return;
+    if (!_drafts || ref.read(composerProvider(widget.chatId)).editing != null)
+      return;
     ref.read(draftsProvider.notifier).save(widget.chatId, _text.text);
   }
 
@@ -235,7 +252,10 @@ class _ComposerState extends ConsumerState<Composer>
     final uid = ref.read(currentUidProvider);
     if (uid == null || _typing == value) return;
     _typing = value;
-    ref.read(presenceServiceProvider).setTyping(widget.chatId, uid, value).catchError((_) {});
+    ref
+        .read(presenceServiceProvider)
+        .setTyping(widget.chatId, uid, value)
+        .catchError((_) {});
   }
 
   Future<void> _send() async {
@@ -257,14 +277,22 @@ class _ComposerState extends ConsumerState<Composer>
         // the bubble shows a clock until then.
         if (widget.statusReply != null) {
           // Replying to a status
-          unawaited(repo.sendStatusReply(widget.chatId, uid, text, widget.statusReply!).catchError((Object e) {
-            if (mounted) showError(context, e);
-          }));
+          unawaited(
+            repo
+                .sendStatusReply(widget.chatId, uid, text, widget.statusReply!)
+                .catchError((Object e) {
+                  if (mounted) showError(context, e);
+                }),
+          );
         } else {
           // Regular message or reply to another message
-          unawaited(repo.sendText(widget.chatId, uid, text, replyTo: target.replyTo).catchError((Object e) {
-            if (mounted) showError(context, e);
-          }));
+          unawaited(
+            repo
+                .sendText(widget.chatId, uid, text, replyTo: target.replyTo)
+                .catchError((Object e) {
+                  if (mounted) showError(context, e);
+                }),
+          );
           // Donate so iOS learns this contact and shows them in the share sheet.
           _donateContact();
         }
@@ -282,9 +310,9 @@ class _ComposerState extends ConsumerState<Composer>
     final name = ref.read(displayNameProvider(otherUid));
     if (name.isEmpty) return;
     final photoPath = entry?.photoPath;
-    
+
     print('[Composer] Donating contact: $name, photoPath: $photoPath');
-    
+
     // share_handler: register as a shortcut (the contacts row in share sheet).
     donateSendMessage(
       conversationId: widget.chatId,
@@ -309,19 +337,78 @@ class _ComposerState extends ConsumerState<Composer>
     const teal = Color(0xFF2DD4BF);
     const orange = Color(0xFFF59E0B);
     return [
-            SheetTile(value: 'camera', icon: Ionicons.camera, label: 'Camera', colour: grey),
-            SheetTile(value: 'gallery', icon: Ionicons.images, label: 'Photos', colour: AppColors.blue),
-            SheetTile(value: 'file', icon: Ionicons.document, label: 'Document', colour: AppColors.blue),
-            SheetTile(value: 'location', icon: Ionicons.location, label: 'Location', colour: AppColors.success),
-            // Picks from the phone book, which browsers do not have.
-            if (!kIsWeb) SheetTile(value: 'contact', icon: Ionicons.person, label: 'Contact', colour: grey),
-            if (brand.features.catalog)
-              SheetTile(value: 'catalog', icon: Ionicons.storefront, label: 'Catalog', colour: grey),
-            if (brand.isBusiness) SheetTile(value: 'quick', icon: Ionicons.flash, label: 'Quick replies', colour: yellow),
-            SheetTile(value: 'poll', icon: Ionicons.statsChart, label: 'Poll', colour: orange),
-            SheetTile(value: 'tasks', icon: Ionicons.checkboxOutline, label: 'Task list', colour: AppColors.success),
-            if (brand.isBusiness) SheetTile(value: 'event', icon: Ionicons.calendar, label: 'Event', colour: AppColors.danger),
-            if (brand.isBusiness) SheetTile(value: 'payment', icon: Ionicons.cash, label: 'Payment request', colour: teal),
+      SheetTile(
+        value: 'camera',
+        icon: Ionicons.camera,
+        label: 'Camera',
+        colour: grey,
+      ),
+      SheetTile(
+        value: 'gallery',
+        icon: Ionicons.images,
+        label: 'Photos',
+        colour: AppColors.blue,
+      ),
+      SheetTile(
+        value: 'file',
+        icon: Ionicons.document,
+        label: 'Document',
+        colour: AppColors.blue,
+      ),
+      SheetTile(
+        value: 'location',
+        icon: Ionicons.location,
+        label: 'Location',
+        colour: AppColors.success,
+      ),
+      // Picks from the phone book, which browsers do not have.
+      if (!kIsWeb)
+        SheetTile(
+          value: 'contact',
+          icon: Ionicons.person,
+          label: 'Contact',
+          colour: grey,
+        ),
+      if (brand.features.catalog)
+        SheetTile(
+          value: 'catalog',
+          icon: Ionicons.storefront,
+          label: 'Catalog',
+          colour: grey,
+        ),
+      if (brand.isBusiness)
+        SheetTile(
+          value: 'quick',
+          icon: Ionicons.flash,
+          label: 'Quick replies',
+          colour: yellow,
+        ),
+      SheetTile(
+        value: 'poll',
+        icon: Ionicons.statsChart,
+        label: 'Poll',
+        colour: orange,
+      ),
+      SheetTile(
+        value: 'tasks',
+        icon: Ionicons.checkboxOutline,
+        label: 'Task list',
+        colour: AppColors.success,
+      ),
+      if (brand.isBusiness)
+        SheetTile(
+          value: 'event',
+          icon: Ionicons.calendar,
+          label: 'Event',
+          colour: AppColors.danger,
+        ),
+      if (brand.isBusiness)
+        SheetTile(
+          value: 'payment',
+          icon: Ionicons.cash,
+          label: 'Payment request',
+          colour: teal,
+        ),
     ];
   }
 
@@ -346,61 +433,107 @@ class _ComposerState extends ConsumerState<Composer>
       switch (choice) {
         case 'camera':
           final got = await Navigator.of(context, rootNavigator: true)
-              .push<CameraResult>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CameraCaptureScreen()));
+              .push<CameraResult>(
+                MaterialPageRoute(
+                  fullscreenDialog: true,
+                  builder: (_) => const CameraCaptureScreen(),
+                ),
+              );
           if (got != null && mounted) {
             // Several items when picked from the camera's gallery: all of
             // them in the preview first (one album when sent).
-            await _previewMedia([
-              for (final m in [(file: got.file, isVideo: got.isVideo), ...got.more]) (file: m.file, isVideo: m.isVideo, length: null),
-            ], reply, statusReply);
+            await _previewMedia(
+              [
+                for (final m in [
+                  (file: got.file, isVideo: got.isVideo),
+                  ...got.more,
+                ])
+                  (file: m.file, isVideo: m.isVideo, length: null),
+              ],
+              reply,
+              statusReply,
+            );
           }
         case 'gallery':
           if (kIsWeb) {
             final picked = await ImagePicker().pickMultipleMedia(limit: 10);
             for (final x in picked) {
-              final isVideo = (lookupMimeType(x.path) ?? '').startsWith('video/');
-              unawaited(queue.enqueue(
-                chatId: widget.chatId,
-                file: File(x.path),
-                type: isVideo ? MessageType.video : MessageType.image,
-                replyTo: reply,
-                statusReply: statusReply,
-              ));
+              final isVideo = (lookupMimeType(x.path) ?? '').startsWith(
+                'video/',
+              );
+              unawaited(
+                queue.enqueue(
+                  chatId: widget.chatId,
+                  file: File(x.path),
+                  type: isVideo ? MessageType.video : MessageType.image,
+                  replyTo: reply,
+                  statusReply: statusReply,
+                ),
+              );
             }
           } else {
             // Same grid, numbered picks and preview/editor as status (WhatsApp).
             final info = ref.read(chatInfoProvider(widget.chatId)).value;
             final me = ref.read(currentUidProvider);
-            final other = info == null || info.isGroup ? null : info.otherMember(me ?? '');
+            final other = info == null || info.isGroup
+                ? null
+                : info.otherMember(me ?? '');
             final title = info == null
                 ? 'Chat'
                 : info.isGroup
-                    ? (info.groupName ?? 'Group')
-                    : (other == null ? 'Chat' : ref.read(displayNameProvider(other)));
-            await openChatMediaPicker(context, ChatMediaTarget(chatId: widget.chatId, title: title, replyTo: reply, statusReply: statusReply));
+                ? (info.groupName ?? 'Group')
+                : (other == null
+                      ? 'Chat'
+                      : ref.read(displayNameProvider(other)));
+            await openChatMediaPicker(
+              context,
+              ChatMediaTarget(
+                chatId: widget.chatId,
+                title: title,
+                replyTo: reply,
+                statusReply: statusReply,
+              ),
+            );
             ref.read(composerProvider(widget.chatId).notifier).clear();
           }
         case 'video':
-          final x = await ImagePicker().pickVideo(source: ImageSource.camera, maxDuration: const Duration(minutes: 3));
-          if (x != null && mounted) await _previewMedia([(file: File(x.path), isVideo: true, length: null)], reply, statusReply);
+          final x = await ImagePicker().pickVideo(
+            source: ImageSource.camera,
+            maxDuration: const Duration(minutes: 3),
+          );
+          if (x != null && mounted)
+            await _previewMedia(
+              [(file: File(x.path), isVideo: true, length: null)],
+              reply,
+              statusReply,
+            );
         case 'file':
           final files = await FilePicker.pickFiles();
           final f = files.isEmpty ? null : files.first;
           if (f?.path != null) {
-            unawaited(queue.enqueue(
-              chatId: widget.chatId, 
-              file: File(f!.path!), 
-              type: MessageType.file, 
-              fileName: f.name, 
-              replyTo: reply,
-              statusReply: statusReply,
-            ));
+            unawaited(
+              queue.enqueue(
+                chatId: widget.chatId,
+                file: File(f!.path!),
+                type: MessageType.file,
+                fileName: f.name,
+                replyTo: reply,
+                statusReply: statusReply,
+              ),
+            );
           }
         case 'location':
           final place = await Navigator.of(context, rootNavigator: true)
-              .push<PickedPlace>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const LocationPickerScreen()));
+              .push<PickedPlace>(
+                MaterialPageRoute(
+                  fullscreenDialog: true,
+                  builder: (_) => const LocationPickerScreen(),
+                ),
+              );
           if (place != null) {
-            await ref.read(chatRepositoryProvider).sendLocation(
+            await ref
+                .read(chatRepositoryProvider)
+                .sendLocation(
                   widget.chatId,
                   ref.read(currentUidProvider)!,
                   name: place.name,
@@ -442,7 +575,11 @@ class _ComposerState extends ConsumerState<Composer>
       actions: [
         for (final q in replies)
           SheetAction(q, q.title, icon: Ionicons.flash, subtitle: q.text),
-        SheetAction(const QuickReply(id: '', title: '', text: ''), 'New quick reply', icon: Ionicons.add),
+        SheetAction(
+          const QuickReply(id: '', title: '', text: ''),
+          'New quick reply',
+          icon: Ionicons.add,
+        ),
       ],
     );
     if (action == null || !mounted) return;
@@ -451,13 +588,25 @@ class _ComposerState extends ConsumerState<Composer>
       return;
     }
     final uid = ref.read(currentUidProvider)!;
-    await ref.read(chatRepositoryProvider).sendText(widget.chatId, uid, action.text);
+    await ref
+        .read(chatRepositoryProvider)
+        .sendText(widget.chatId, uid, action.text);
   }
 
   Future<void> _addQuickReply() async {
-    final title = await promptText(context, title: 'Quick reply name', hint: 'e.g. Greeting', maxLength: 40);
+    final title = await promptText(
+      context,
+      title: 'Quick reply name',
+      hint: 'e.g. Greeting',
+      maxLength: 40,
+    );
     if (title == null || title.isEmpty || !mounted) return;
-    final text = await promptText(context, title: 'Quick reply message', hint: 'What gets sent', maxLength: 1000);
+    final text = await promptText(
+      context,
+      title: 'Quick reply message',
+      hint: 'What gets sent',
+      maxLength: 1000,
+    );
     if (text == null || text.isEmpty || !mounted) return;
     await ref.read(quickRepliesProvider.notifier).add(title, text);
     if (mounted) showSnack(context, 'Quick reply saved');
@@ -465,16 +614,28 @@ class _ComposerState extends ConsumerState<Composer>
 
   /// Business event: schedule a meeting with this chat's other members.
   Future<void> _createEvent() async {
-    final title = await promptText(context, title: 'Event title', hint: 'e.g. Site visit', maxLength: 200);
+    final title = await promptText(
+      context,
+      title: 'Event title',
+      hint: 'e.g. Site visit',
+      maxLength: 200,
+    );
     if (title == null || title.isEmpty || !mounted) return;
-    final start = await pickDateTime(context, initial: DateTime.now().add(const Duration(hours: 1)));
+    final start = await pickDateTime(
+      context,
+      initial: DateTime.now().add(const Duration(hours: 1)),
+    );
     if (start == null || !mounted) return;
     final uid = ref.read(currentUidProvider)!;
     final chat = await ref.read(chatRepositoryProvider).getChat(widget.chatId);
     if (!mounted) return;
     final others = (chat?.members ?? const []).where((m) => m != uid).toList();
     if (others.isEmpty) {
-      showSnack(context, 'There is no one else to invite in this chat.', error: true);
+      showSnack(
+        context,
+        'There is no one else to invite in this chat.',
+        error: true,
+      );
       return;
     }
     await runWithProgress(
@@ -493,11 +654,22 @@ class _ComposerState extends ConsumerState<Composer>
 
   /// Business payment request, sent as an order card.
   Future<void> _requestPayment() async {
-    final amount = await promptText(context, title: 'Payment request amount', hint: 'e.g. R250', maxLength: 40);
+    final amount = await promptText(
+      context,
+      title: 'Payment request amount',
+      hint: 'e.g. R250',
+      maxLength: 40,
+    );
     if (amount == null || amount.isEmpty || !mounted) return;
-    final note = await promptText(context, title: 'Note (optional)', maxLength: 300);
+    final note = await promptText(
+      context,
+      title: 'Note (optional)',
+      maxLength: 300,
+    );
     if (!mounted) return;
-    await ref.read(chatRepositoryProvider).sendPaymentRequest(
+    await ref
+        .read(chatRepositoryProvider)
+        .sendPaymentRequest(
           widget.chatId,
           ref.read(currentUidProvider)!,
           amount: amount,
@@ -507,82 +679,145 @@ class _ComposerState extends ConsumerState<Composer>
 
   /// In-app camera: photo or video comes back and goes straight to the queue.
   Future<void> _openCamera() async {
-    final got = await Navigator.of(context, rootNavigator: true).push<CameraResult>(
-      MaterialPageRoute(fullscreenDialog: true, builder: (_) => const CameraCaptureScreen()),
-    );
+    final got = await Navigator.of(context, rootNavigator: true)
+        .push<CameraResult>(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => const CameraCaptureScreen(),
+          ),
+        );
     if (got == null || !mounted) return;
     final reply = ref.read(composerProvider(widget.chatId)).replyTo;
-    await _previewMedia([
-      for (final m in [(file: got.file, isVideo: got.isVideo), ...got.more]) (file: m.file, isVideo: m.isVideo, length: null),
-    ], reply, widget.statusReply);
+    await _previewMedia(
+      [
+        for (final m in [(file: got.file, isVideo: got.isVideo), ...got.more])
+          (file: m.file, isVideo: m.isVideo, length: null),
+      ],
+      reply,
+      widget.statusReply,
+    );
     ref.read(composerProvider(widget.chatId).notifier).clear();
     widget.onSent();
   }
+
   /// Photos and videos are always seen before they are sent: the same
   /// preview and editor as status (crop, draw, caption, trim), then one
   /// album when there are several.
-  Future<void> _previewMedia(List<StatusPick> items, ChatMessage? reply, Map<String, dynamic>? statusReply) async {
+  Future<void> _previewMedia(
+    List<StatusPick> items,
+    ChatMessage? reply,
+    Map<String, dynamic>? statusReply,
+  ) async {
     if (items.isEmpty || !mounted) return;
     final info = ref.read(chatInfoProvider(widget.chatId)).value;
     final me = ref.read(currentUidProvider);
-    final other = info == null || info.isGroup ? null : info.otherMember(me ?? '');
+    final other = info == null || info.isGroup
+        ? null
+        : info.otherMember(me ?? '');
     final title = info == null
         ? 'Chat'
         : info.isGroup
-            ? (info.groupName ?? 'Group')
-            : (other == null ? 'Chat' : ref.read(displayNameProvider(other)));
+        ? (info.groupName ?? 'Group')
+        : (other == null ? 'Chat' : ref.read(displayNameProvider(other)));
     await openChatMediaEditor(
       context,
-      ChatMediaTarget(chatId: widget.chatId, title: title, replyTo: reply, statusReply: statusReply),
+      ChatMediaTarget(
+        chatId: widget.chatId,
+        title: title,
+        replyTo: reply,
+        statusReply: statusReply,
+      ),
       items,
     );
   }
 
   Future<void> _shareContact() async {
-    final contact = await FlutterContacts.native.showPicker(properties: {ContactProperty.name, ContactProperty.phone});
+    final contact = await FlutterContacts.native.showPicker(
+      properties: {ContactProperty.name, ContactProperty.phone},
+    );
     if (contact == null || contact.phones.isEmpty) return;
-    final phone = toE164(contact.phones.first.number) ?? contact.phones.first.number;
+    final phone =
+        toE164(contact.phones.first.number) ?? contact.phones.first.number;
     final uid = ref.read(currentUidProvider)!;
-    await ref.read(chatRepositoryProvider).sendContact(widget.chatId, uid, name: contact.displayName ?? phone, phone: phone);
+    await ref
+        .read(chatRepositoryProvider)
+        .sendContact(
+          widget.chatId,
+          uid,
+          name: contact.displayName ?? phone,
+          phone: phone,
+        );
   }
 
   Future<void> _createPoll() async {
-    final result = await showModalBottomSheet<({String question, List<String> options, bool multiple})>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => const _PollSheet(),
-    );
+    final result =
+        await showModalBottomSheet<
+          ({String question, List<String> options, bool multiple})
+        >(
+          context: context,
+          isScrollControlled: true,
+          builder: (_) => const _PollSheet(),
+        );
     if (result == null) return;
     final uid = ref.read(currentUidProvider)!;
-    await ref.read(chatRepositoryProvider).sendPoll(widget.chatId, uid, question: result.question, options: result.options, multiple: result.multiple);
+    await ref
+        .read(chatRepositoryProvider)
+        .sendPoll(
+          widget.chatId,
+          uid,
+          question: result.question,
+          options: result.options,
+          multiple: result.multiple,
+        );
   }
 
   Future<void> _shareCatalogItem() async {
     final uid = ref.read(currentUidProvider)!;
     final item = await showModalBottomSheet<CatalogItem>(
       context: context,
-      builder: (ctx) => Consumer(builder: (ctx, ref, _) {
-        final items = ref.watch(catalogProvider(uid)).value ?? const [];
-        if (items.isEmpty) {
-          return const SafeArea(child: Padding(padding: EdgeInsets.all(Gap.xl), child: Text('Your catalog is empty. Add products in Business > Catalog.')));
-        }
-        return SafeArea(
-          child: ListView(shrinkWrap: true, children: [
-            for (final i in items)
-              ListTile(
-                leading: i.imagePath == null
-                    ? const CircleAvatar(child: Icon(Ionicons.bagHandleOutline))
-                    : StorageImage(i.imagePath!, width: 48, height: 48, borderRadius: BorderRadius.circular(8)),
-                title: Text(i.name),
-                subtitle: Text(i.price),
-                onTap: () => Navigator.pop(ctx, i),
+      builder: (ctx) => Consumer(
+        builder: (ctx, ref, _) {
+          final items = ref.watch(catalogProvider(uid)).value ?? const [];
+          if (items.isEmpty) {
+            return const SafeArea(
+              child: Padding(
+                padding: EdgeInsets.all(Gap.xl),
+                child: Text(
+                  'Your catalog is empty. Add products in Business > Catalog.',
+                ),
               ),
-          ]),
-        );
-      }),
+            );
+          }
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final i in items)
+                  ListTile(
+                    leading: i.imagePath == null
+                        ? const CircleAvatar(
+                            child: Icon(Ionicons.bagHandleOutline),
+                          )
+                        : StorageImage(
+                            i.imagePath!,
+                            width: 48,
+                            height: 48,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                    title: Text(i.name),
+                    subtitle: Text(i.price),
+                    onTap: () => Navigator.pop(ctx, i),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     );
     if (item == null) return;
-    await ref.read(chatRepositoryProvider).sendCatalogItem(widget.chatId, uid, item.toMessage(uid));
+    await ref
+        .read(chatRepositoryProvider)
+        .sendCatalogItem(widget.chatId, uid, item.toMessage(uid));
   }
 
   // ── Voice notes ──
@@ -601,7 +836,12 @@ class _ComposerState extends ConsumerState<Composer>
   Future<void> _startRecording({bool locked = false}) async {
     if (_recording) return;
     if (!await _recorder.hasPermission()) {
-      if (mounted) showSnack(context, 'Allow microphone access in Settings to record voice messages.', error: true);
+      if (mounted)
+        showSnack(
+          context,
+          'Allow microphone access in Settings to record voice messages.',
+          error: true,
+        );
       return;
     }
     // Don't record over a voice note that is playing.
@@ -632,6 +872,7 @@ class _ComposerState extends ConsumerState<Composer>
     });
     _setRecordingFlag(true);
   }
+
   /// "recording audio..." for the others, refreshed while it lasts.
   Timer? _recordingFlag;
   void _setRecordingFlag(bool on) {
@@ -650,18 +891,23 @@ class _ComposerState extends ConsumerState<Composer>
 
   Future<void> _startSegment() async {
     final dir = await getTemporaryDirectory();
-    final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    final path =
+        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
     await _recorder.start(_voiceConfig, path: path);
     _segmentStart = DateTime.now();
-    _ampSub = _recorder.onAmplitudeChanged(const Duration(milliseconds: 50)).listen((a) {
-      // Speech sits around -45..-5 dBFS; spread that over the bar height.
-      final v = ((a.current + 45) / 40).clamp(0.04, 1.0);
-      _levels.add(v);
-      // Fast attack, smooth release, so the bars move with the voice.
-      _smoothed = v > _smoothed ? v : _smoothed * 0.72 + v * 0.28;
-      final next = [..._live.value, _smoothed];
-      _live.value = next.length > 90 ? next.sublist(next.length - 90) : next;
-    });
+    _ampSub = _recorder
+        .onAmplitudeChanged(const Duration(milliseconds: 50))
+        .listen((a) {
+          // Speech sits around -45..-5 dBFS; spread that over the bar height.
+          final v = ((a.current + 45) / 40).clamp(0.04, 1.0);
+          _levels.add(v);
+          // Fast attack, smooth release, so the bars move with the voice.
+          _smoothed = v > _smoothed ? v : _smoothed * 0.72 + v * 0.28;
+          final next = [..._live.value, _smoothed];
+          _live.value = next.length > 90
+              ? next.sublist(next.length - 90)
+              : next;
+        });
   }
 
   /// Pause (hands-free): the part so far is finished and can be played back.
@@ -671,12 +917,16 @@ class _ComposerState extends ConsumerState<Composer>
     _ampSub = null;
     final path = await _recorder.stop();
     if (path != null) _segments.add(path);
-    _recordedBefore += DateTime.now().difference(_segmentStart ?? DateTime.now());
+    _recordedBefore += DateTime.now().difference(
+      _segmentStart ?? DateTime.now(),
+    );
     HapticFeedback.selectionClick();
     if (!mounted) return;
     setState(() => _paused = true);
     try {
-      await _preview.setAudioSources([for (final p in _segments) AudioSource.file(p)]);
+      await _preview.setAudioSources([
+        for (final p in _segments) AudioSource.file(p),
+      ]);
     } catch (_) {}
   }
 
@@ -693,7 +943,8 @@ class _ComposerState extends ConsumerState<Composer>
     if (_preview.playing) {
       await _preview.pause();
     } else {
-      if (_preview.processingState == ProcessingState.completed) await _preview.seek(Duration.zero, index: 0);
+      if (_preview.processingState == ProcessingState.completed)
+        await _preview.seek(Duration.zero, index: 0);
       unawaited(_preview.play());
     }
     if (mounted) setState(() {});
@@ -727,6 +978,7 @@ class _ComposerState extends ConsumerState<Composer>
         File(p).delete().ignore();
       }
     }
+
     if (!send || parts.isEmpty) {
       HapticFeedback.heavyImpact();
       unawaited(_tone('chat-record-cancel.wav'));
@@ -746,22 +998,31 @@ class _ComposerState extends ConsumerState<Composer>
         file = await VideoEdit.concatAudio(parts);
         discard();
       } catch (e) {
-        if (mounted) showSnack(context, 'The voice message could not be prepared. Try again.', error: true);
+        if (mounted)
+          showSnack(
+            context,
+            'The voice message could not be prepared. Try again.',
+            error: true,
+          );
         discard();
         return;
       }
     }
     HapticFeedback.lightImpact();
     unawaited(_tone('chat-sent.wav'));
-    unawaited(ref.read(uploadQueueProvider.notifier).enqueue(
-          chatId: widget.chatId,
-          file: file,
-          type: MessageType.voice,
-          durationMs: elapsed.inMilliseconds,
-          waveform: _downsample(_levels, 40),
-          replyTo: ref.read(composerProvider(widget.chatId)).replyTo,
-          viewOnce: viewOnce,
-        ));
+    unawaited(
+      ref
+          .read(uploadQueueProvider.notifier)
+          .enqueue(
+            chatId: widget.chatId,
+            file: file,
+            type: MessageType.voice,
+            durationMs: elapsed.inMilliseconds,
+            waveform: _downsample(_levels, 40),
+            replyTo: ref.read(composerProvider(widget.chatId)).replyTo,
+            viewOnce: viewOnce,
+          ),
+    );
     ref.read(composerProvider(widget.chatId).notifier).clear();
     widget.onSent();
   }
@@ -811,7 +1072,9 @@ class _ComposerState extends ConsumerState<Composer>
       return;
     }
     // A quick tap: keep recording hands-free (tap the send button to send).
-    final quick = DateTime.now().difference(_pressAt ?? DateTime.now()) < const Duration(milliseconds: 350);
+    final quick =
+        DateTime.now().difference(_pressAt ?? DateTime.now()) <
+        const Duration(milliseconds: 350);
     if (quick && !_moved) {
       setState(() => _locked = true);
       return;
@@ -826,7 +1089,14 @@ class _ComposerState extends ConsumerState<Composer>
     final step = values.length / n;
     return [
       for (var i = 0; i < n; i++)
-        r(values.sublist((i * step).floor(), math.min(values.length, ((i + 1) * step).ceil())).reduce(math.max)),
+        r(
+          values
+              .sublist(
+                (i * step).floor(),
+                math.min(values.length, ((i + 1) * step).ceil()),
+              )
+              .reduce(math.max),
+        ),
     ];
   }
 
@@ -848,50 +1118,69 @@ class _ComposerState extends ConsumerState<Composer>
     });
 
     return Material(
-      color: theme.brightness == Brightness.dark ? theme.colorScheme.surface : const Color(0xFFF6F6F6),
+      color: theme.brightness == Brightness.dark
+          ? theme.colorScheme.surface
+          : const Color(0xFFF6F6F6),
       child: SafeArea(
         top: false,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (target.replyTo != null || target.editing != null) _TargetBanner(target: target, onClose: () {
-            if (target.editing != null) _text.clear();
-            ref.read(composerProvider(widget.chatId).notifier).clear();
-          }),
-          // Lots of commas: offer it as a task list (checked before sending).
-          if (!_recording && target.editing == null && widget.statusReply == null && looksLikeTaskList(_text.text))
-            _TaskHint(
-              count: parseTaskText(_text.text).items.length,
-              colour: brand.primary,
-              onTap: () async {
-                final sent = await openTaskListEditor(context, ref, widget.chatId, text: _text.text);
-                if (!sent || !mounted) return;
-                _text.clear();
-                _draftTimer?.cancel();
-                if (_drafts) ref.read(draftsProvider.notifier).clear(widget.chatId);
-                _setTyping(false);
-                widget.onSent();
-              },
-            ),
-          if (_recording && _locked)
-            _LockedRecorder(
-              recorded: () => _recordedTotal,
-              levels: _live,
-              allLevels: _levels,
-              paused: _paused,
-              preview: _preview,
-              viewOnce: _viewOnce,
-              accent: brand.accent,
-              send: brand.primary,
-              onDelete: () => _stopRecording(send: false),
-              onPause: _pauseRecording,
-              onResume: _resumeRecording,
-              onPlay: _togglePreview,
-              onViewOnce: () => setState(() => _viewOnce = !_viewOnce),
-              onSend: () => _stopRecording(send: true),
-            )
-          else
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (target.replyTo != null || target.editing != null)
+              _TargetBanner(
+                target: target,
+                onClose: () {
+                  if (target.editing != null) _text.clear();
+                  ref.read(composerProvider(widget.chatId).notifier).clear();
+                },
+              ),
+            // Lots of commas: offer it as a task list (checked before sending).
+            if (!_recording &&
+                target.editing == null &&
+                widget.statusReply == null &&
+                looksLikeTaskList(_text.text))
+              _TaskHint(
+                count: parseTaskText(_text.text).items.length,
+                colour: brand.primary,
+                onTap: () async {
+                  final sent = await openTaskListEditor(
+                    context,
+                    ref,
+                    widget.chatId,
+                    text: _text.text,
+                  );
+                  if (!sent || !mounted) return;
+                  _text.clear();
+                  _draftTimer?.cancel();
+                  if (_drafts)
+                    ref.read(draftsProvider.notifier).clear(widget.chatId);
+                  _setTyping(false);
+                  widget.onSent();
+                },
+              ),
+            if (_recording && _locked)
+              _LockedRecorder(
+                recorded: () => _recordedTotal,
+                levels: _live,
+                allLevels: _levels,
+                paused: _paused,
+                preview: _preview,
+                viewOnce: _viewOnce,
+                accent: brand.accent,
+                send: brand.primary,
+                onDelete: () => _stopRecording(send: false),
+                onPause: _pauseRecording,
+                onResume: _resumeRecording,
+                onPlay: _togglePreview,
+                onViewOnce: () => setState(() => _viewOnce = !_viewOnce),
+                onSend: () => _stopRecording(send: true),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
                     if (_recording)
                       Expanded(
                         child: _RecordingPanel(
@@ -904,125 +1193,178 @@ class _ComposerState extends ConsumerState<Composer>
                         ),
                       )
                     else ...[
-                    if (target.editing == null)
-                      IconButton(
-                        tooltip: _attachOpen ? 'Keyboard' : 'Attach',
-                        icon: Icon(_attachOpen ? Ionicons.keypadOutline : Ionicons.add, size: 28),
-                        onPressed: _attach,
-                      ),
-                    Expanded(
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 40),
-                        decoration: BoxDecoration(
-                          color: theme.brightness == Brightness.dark ? const Color(0xFF1F2633) : Colors.white,
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(color: theme.dividerColor.withValues(alpha: 0.6), width: 0.6),
+                      if (target.editing == null)
+                        IconButton(
+                          tooltip: _attachOpen ? 'Keyboard' : 'Attach',
+                          icon: Icon(
+                            _attachOpen ? Ionicons.keypadOutline : Ionicons.add,
+                            size: 28,
+                          ),
+                          onPressed: _attach,
                         ),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: TextField(
-                              controller: _text,
-                              focusNode: _focus,
-                              minLines: 1,
-                              maxLines: 6,
-                              textCapitalization: TextCapitalization.sentences,
-                              keyboardType: TextInputType.multiline,
-                              onTap: () => setState(() {
-                                _emoji = false;
-                                _attachOpen = false;
-                              }),
-                              style: const TextStyle(fontSize: 16.5),
-                              decoration: InputDecoration(
-                                hintText: target.editing != null ? 'Edit message' : '',
-                                filled: false,
-                                isDense: true,
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                              ),
+                      Expanded(
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 40),
+                          decoration: BoxDecoration(
+                            color: theme.brightness == Brightness.dark
+                                ? const Color(0xFF1F2633)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: theme.dividerColor.withValues(alpha: 0.6),
+                              width: 0.6,
                             ),
                           ),
-                          IconButton(
-                            tooltip: _emoji ? 'Keyboard' : 'Emoji',
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(_emoji ? Ionicons.keypadOutline : Ionicons.documentTextOutline),
-                            onPressed: () {
-                              setState(() {
-                                _emoji = !_emoji;
-                                _attachOpen = false;
-                              });
-                              if (_emoji) {
-                                _focus.unfocus();
-                              } else {
-                                _focus.requestFocus();
-                              }
-                            },
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: TextField(
+                                  controller: _text,
+                                  focusNode: _focus,
+                                  minLines: 1,
+                                  maxLines: 6,
+                                  textCapitalization:
+                                      TextCapitalization.sentences,
+                                  keyboardType: TextInputType.multiline,
+                                  onTap: () => setState(() {
+                                    _emoji = false;
+                                    _attachOpen = false;
+                                  }),
+                                  style: const TextStyle(fontSize: 16.5),
+                                  decoration: InputDecoration(
+                                    hintText: target.editing != null
+                                        ? 'Edit message'
+                                        : '',
+                                    filled: false,
+                                    isDense: true,
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 10,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: _emoji ? 'Keyboard' : 'Emoji',
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  _emoji
+                                      ? Ionicons.keypadOutline
+                                      : Ionicons.documentTextOutline,
+                                ),
+                                onPressed: () {
+                                  setState(() {
+                                    _emoji = !_emoji;
+                                    _attachOpen = false;
+                                  });
+                                  if (_emoji) {
+                                    _focus.unfocus();
+                                  } else {
+                                    _focus.requestFocus();
+                                  }
+                                },
+                              ),
+                            ],
                           ),
-                        ]),
+                        ),
                       ),
-                    ),
-                    if (!hasText && target.editing == null)
-                      IconButton(
-                        tooltip: 'Camera',
-                        icon: const Icon(Ionicons.cameraOutline, size: 26),
-                        onPressed: _openCamera,
-                      ),
+                      if (!hasText && target.editing == null)
+                        IconButton(
+                          tooltip: 'Camera',
+                          icon: const Icon(Ionicons.cameraOutline, size: 26),
+                          onPressed: _openCamera,
+                        ),
                     ],
                     Padding(
                       key: const ValueKey('composer-action'),
                       padding: const EdgeInsets.only(left: 2, right: 2),
                       child: _recording && _locked
-                          ? _RoundButton(icon: Ionicons.send, tooltip: 'Send voice message', onTap: () => _stopRecording(send: true), colour: brand.primary, size: 44)
+                          ? _RoundButton(
+                              icon: Ionicons.send,
+                              tooltip: 'Send voice message',
+                              onTap: () => _stopRecording(send: true),
+                              colour: brand.primary,
+                              size: 44,
+                            )
                           : hasText || target.editing != null
-                          ? _RoundButton(icon: target.editing != null ? Ionicons.checkmark : Ionicons.send, tooltip: 'Send', onTap: _send, colour: brand.primary)
-                          : Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
-                              // Lock hint above the mic while holding (WhatsApp).
-                              if (_recording && !_locked)
-                                Positioned(
-                                  bottom: 54,
-                                  child: ValueListenableBuilder<double>(
-                                    valueListenable: _lift,
-                                    builder: (_, lift, _) => _LockHint(lift: lift, accent: brand.primary),
+                          ? _RoundButton(
+                              icon: target.editing != null
+                                  ? Ionicons.checkmark
+                                  : Ionicons.send,
+                              tooltip: 'Send',
+                              onTap: _send,
+                              colour: brand.primary,
+                            )
+                          : Stack(
+                              clipBehavior: Clip.none,
+                              alignment: Alignment.bottomCenter,
+                              children: [
+                                // Lock hint above the mic while holding (WhatsApp).
+                                if (_recording && !_locked)
+                                  Positioned(
+                                    bottom: 54,
+                                    child: ValueListenableBuilder<double>(
+                                      valueListenable: _lift,
+                                      builder: (_, lift, _) => _LockHint(
+                                        lift: lift,
+                                        accent: brand.primary,
+                                      ),
+                                    ),
+                                  ),
+                                Listener(
+                                  // Recording starts on touch: hold and lift to
+                                  // send, swipe up to lock, left to cancel, tap
+                                  // for hands-free.
+                                  onPointerDown: _onMicDown,
+                                  onPointerMove: _onMicMove,
+                                  onPointerUp: (_) => _onMicUp(),
+                                  onPointerCancel: (_) =>
+                                      _onMicUp(cancelled: true),
+                                  child: AnimatedScale(
+                                    scale: _recording ? 1.25 : 1,
+                                    duration: const Duration(milliseconds: 160),
+                                    child: _RoundButton(
+                                      icon: Ionicons.mic,
+                                      tooltip: 'Hold to record a voice message',
+                                      showTooltip: false,
+                                      onTap: null,
+                                      colour: _recording
+                                          ? AppColors.danger
+                                          : (theme.brightness == Brightness.dark
+                                                ? Colors.white
+                                                : brand.primary),
+                                      iconColour:
+                                          _recording ||
+                                              theme.brightness !=
+                                                  Brightness.dark
+                                          ? Colors.white
+                                          : Colors.black,
+                                      size: 40,
+                                    ),
                                   ),
                                 ),
-                              Listener(
-                                // Recording starts on touch: hold and lift to
-                                // send, swipe up to lock, left to cancel, tap
-                                // for hands-free.
-                                onPointerDown: _onMicDown,
-                                onPointerMove: _onMicMove,
-                                onPointerUp: (_) => _onMicUp(),
-                                onPointerCancel: (_) => _onMicUp(cancelled: true),
-                                child: AnimatedScale(
-                                  scale: _recording ? 1.25 : 1,
-                                  duration: const Duration(milliseconds: 160),
-                                  child: _RoundButton(
-                                    icon: Ionicons.mic,
-                                    tooltip: 'Hold to record a voice message',
-                                    showTooltip: false,
-                                    onTap: null,
-                                    colour: _recording
-                                        ? AppColors.danger
-                                        : (theme.brightness == Brightness.dark ? Colors.white : brand.primary),
-                                    iconColour: _recording || theme.brightness != Brightness.dark ? Colors.white : Colors.black,
-                                    size: 40,
-                                  ),
-                                ),
-                              ),
-                            ]),
+                              ],
+                            ),
                     ),
-                  ]),
-          ),
-          if (_emoji)
-            SizedBox(
-              height: 280,
-              child: EmojiPicker(textEditingController: _text),
-            ),
-          if (_attachOpen && !_recording)
-            _AttachGrid(tiles: _attachTiles(), onPick: (v) => _attach(direct: v)),
-        ]),
+                  ],
+                ),
+              ),
+            if (_emoji)
+              SizedBox(
+                height: 280,
+                child: EmojiPicker(textEditingController: _text),
+              ),
+            if (_attachOpen && !_recording)
+              _AttachGrid(
+                tiles: _attachTiles(),
+                onPick: (v) => _attach(direct: v),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1044,15 +1386,30 @@ class _LockHint extends StatelessWidget {
         width: 38,
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: BoxDecoration(
-          color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF1F2633) : Colors.white,
+          color: Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF1F2633)
+              : Colors.white,
           borderRadius: BorderRadius.circular(19),
           boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 8)],
         ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(lift >= 1 ? Ionicons.lockClosed : Ionicons.lockOpenOutline, size: 18, color: lift > 0.5 ? accent : scheme.onSurfaceVariant),
-          const SizedBox(height: 6),
-          Icon(Ionicons.chevronUp, size: 14, color: scheme.onSurfaceVariant.withValues(alpha: 0.4 + 0.6 * lift)),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              lift >= 1 ? Ionicons.lockClosed : Ionicons.lockOpenOutline,
+              size: 18,
+              color: lift > 0.5 ? accent : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 6),
+            Icon(
+              Ionicons.chevronUp,
+              size: 14,
+              color: scheme.onSurfaceVariant.withValues(
+                alpha: 0.4 + 0.6 * lift,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1094,7 +1451,9 @@ class _LockedRecorder extends StatefulWidget {
 
 class _LockedRecorderState extends State<_LockedRecorder> {
   // Ten times a second, so the seconds change right on time.
-  late final Timer _clock = Timer.periodic(const Duration(milliseconds: 100), (_) {
+  late final Timer _clock = Timer.periodic(const Duration(milliseconds: 100), (
+    _,
+  ) {
     if (mounted && !widget.paused) setState(() {});
   });
 
@@ -1112,7 +1471,13 @@ class _LockedRecorderState extends State<_LockedRecorder> {
     if (v.length <= n) return v;
     final step = v.length / n;
     return [
-      for (var i = 0; i < n; i++) v.sublist((i * step).floor(), math.min(v.length, ((i + 1) * step).ceil())).reduce(math.max),
+      for (var i = 0; i < n; i++)
+        v
+            .sublist(
+              (i * step).floor(),
+              math.min(v.length, ((i + 1) * step).ceil()),
+            )
+            .reduce(math.max),
     ];
   }
 
@@ -1133,14 +1498,19 @@ class _LockedRecorderState extends State<_LockedRecorder> {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: widget.viewOnce ? widget.accent : Colors.transparent,
-            border: Border.all(color: widget.viewOnce ? widget.accent : scheme.onSurface, width: 1.6),
+            border: Border.all(
+              color: widget.viewOnce ? widget.accent : scheme.onSurface,
+              width: 1.6,
+            ),
           ),
-          child: Text('1',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: widget.viewOnce ? Colors.white : scheme.onSurface,
-              )),
+          child: Text(
+            '1',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: widget.viewOnce ? Colors.white : scheme.onSurface,
+            ),
+          ),
         ),
       ),
     );
@@ -1153,12 +1523,17 @@ class _LockedRecorderState extends State<_LockedRecorder> {
             decoration: BoxDecoration(
               color: dark ? const Color(0xFF1F2633) : Colors.white,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.6), width: 0.6),
+              border: Border.all(
+                color: Theme.of(context).dividerColor.withValues(alpha: 0.6),
+                width: 0.6,
+              ),
             ),
             child: StreamBuilder<Duration>(
               stream: widget.preview.positionStream,
               builder: (context, snap) {
-                final playing = widget.preview.playing && widget.preview.processingState != ProcessingState.completed;
+                final playing =
+                    widget.preview.playing &&
+                    widget.preview.processingState != ProcessingState.completed;
                 // Position over the whole recording (several parts).
                 var at = snap.data ?? Duration.zero;
                 final index = widget.preview.currentIndex ?? 0;
@@ -1166,73 +1541,125 @@ class _LockedRecorderState extends State<_LockedRecorder> {
                 for (var i = 0; i < index && i < seq.length; i++) {
                   at += seq[i].duration ?? Duration.zero;
                 }
-                final progress = total.inMilliseconds == 0 ? 0.0 : at.inMilliseconds / total.inMilliseconds;
-                return Row(children: [
-                  IconButton(
-                    tooltip: playing ? 'Pause' : 'Play',
-                    icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 30),
-                    onPressed: widget.onPlay,
-                  ),
-                  Expanded(
-                    child: CustomPaint(
-                      painter: WaveformPainter(_bars(), playing || at > Duration.zero ? progress : 0, widget.accent,
-                          rest: scheme.onSurface.withValues(alpha: 0.3), thumb: widget.accent),
-                      size: const Size(double.infinity, 28),
+                final progress = total.inMilliseconds == 0
+                    ? 0.0
+                    : at.inMilliseconds / total.inMilliseconds;
+                return Row(
+                  children: [
+                    IconButton(
+                      tooltip: playing ? 'Pause' : 'Play',
+                      icon: Icon(
+                        playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 30,
+                      ),
+                      onPressed: widget.onPlay,
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(durationLabel(playing || at > Duration.zero ? at : total),
-                      style: const TextStyle(fontSize: 15, fontFeatures: [FontFeature.tabularFigures()])),
-                ]);
+                    Expanded(
+                      child: CustomPaint(
+                        painter: WaveformPainter(
+                          _bars(),
+                          playing || at > Duration.zero ? progress : 0,
+                          widget.accent,
+                          rest: scheme.onSurface.withValues(alpha: 0.3),
+                          thumb: widget.accent,
+                        ),
+                        size: const Size(double.infinity, 28),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      durationLabel(playing || at > Duration.zero ? at : total),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                );
               },
             ),
           )
         // Recording: running time and live bars.
         : SizedBox(
             height: 48,
-            child: Row(children: [
-              const SizedBox(width: 12),
-              SizedBox(
-                width: 56,
-                child: Text(durationLabel(total),
-                    style: const TextStyle(fontSize: 18, fontFeatures: [FontFeature.tabularFigures()])),
-              ),
-              Expanded(
-                child: RepaintBoundary(
-                  child: CustomPaint(painter: _LiveBars(widget.levels, scheme.onSurface.withValues(alpha: 0.8)), size: const Size(double.infinity, 34)),
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 56,
+                  child: Text(
+                    durationLabel(total),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 6),
-            ]),
+                Expanded(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _LiveBars(
+                        widget.levels,
+                        scheme.onSurface.withValues(alpha: 0.8),
+                      ),
+                      size: const Size(double.infinity, 34),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ),
           );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(children: [
-          Expanded(child: top),
-          const SizedBox(width: 10),
-          viewOnceBtn,
-        ]),
-        const SizedBox(height: 8),
-        Row(children: [
-          IconButton(
-            tooltip: 'Delete recording',
-            icon: const Icon(Ionicons.trashOutline, size: 26),
-            onPressed: widget.onDelete,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(child: top),
+              const SizedBox(width: 10),
+              viewOnceBtn,
+            ],
           ),
-          const Spacer(),
-          // Pause (red outline) while recording; the red mic records on.
-          IconButton(
-            tooltip: widget.paused ? 'Continue recording' : 'Pause recording',
-            iconSize: 34,
-            icon: Icon(widget.paused ? Ionicons.mic : Icons.pause_circle_outline_rounded, color: AppColors.danger),
-            onPressed: widget.paused ? widget.onResume : widget.onPause,
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Delete recording',
+                icon: const Icon(Ionicons.trashOutline, size: 26),
+                onPressed: widget.onDelete,
+              ),
+              const Spacer(),
+              // Pause (red outline) while recording; the red mic records on.
+              IconButton(
+                tooltip: widget.paused
+                    ? 'Continue recording'
+                    : 'Pause recording',
+                iconSize: 34,
+                icon: Icon(
+                  widget.paused
+                      ? Ionicons.mic
+                      : Icons.pause_circle_outline_rounded,
+                  color: AppColors.danger,
+                ),
+                onPressed: widget.paused ? widget.onResume : widget.onPause,
+              ),
+              const Spacer(),
+              _RoundButton(
+                icon: Ionicons.send,
+                tooltip: 'Send voice message',
+                onTap: widget.onSend,
+                colour: widget.send,
+                size: 48,
+              ),
+            ],
           ),
-          const Spacer(),
-          _RoundButton(icon: Ionicons.send, tooltip: 'Send voice message', onTap: widget.onSend, colour: widget.send, size: 48),
-        ]),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -1260,10 +1687,16 @@ class _RecordingPanel extends StatefulWidget {
   State<_RecordingPanel> createState() => _RecordingPanelState();
 }
 
-class _RecordingPanelState extends State<_RecordingPanel> with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
-    ..repeat(reverse: true);
-  late final Timer _clock = Timer.periodic(const Duration(milliseconds: 100), (_) => setState(() {}));
+class _RecordingPanelState extends State<_RecordingPanel>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+  late final Timer _clock = Timer.periodic(
+    const Duration(milliseconds: 100),
+    (_) => setState(() {}),
+  );
 
   @override
   void dispose() {
@@ -1278,56 +1711,91 @@ class _RecordingPanelState extends State<_RecordingPanel> with SingleTickerProvi
     final elapsed = DateTime.now().difference(widget.startedAt);
     return SizedBox(
       height: 44,
-      child: Row(children: [
-        if (widget.locked)
-          IconButton(
-            tooltip: 'Delete recording',
-            icon: const Icon(Ionicons.trashOutline, color: AppColors.danger),
-            onPressed: widget.onCancel,
-          )
-        else
-          const SizedBox(width: 12),
-        FadeTransition(
-          opacity: Tween(begin: 0.25, end: 1.0).animate(_pulse),
-          child: const Icon(Ionicons.ellipse, color: AppColors.danger, size: 12),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 48,
-          child: Text(
-            durationLabel(elapsed),
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()]),
+      child: Row(
+        children: [
+          if (widget.locked)
+            IconButton(
+              tooltip: 'Delete recording',
+              icon: const Icon(Ionicons.trashOutline, color: AppColors.danger),
+              onPressed: widget.onCancel,
+            )
+          else
+            const SizedBox(width: 12),
+          FadeTransition(
+            opacity: Tween(begin: 0.25, end: 1.0).animate(_pulse),
+            child: const Icon(
+              Ionicons.ellipse,
+              color: AppColors.danger,
+              size: 12,
+            ),
           ),
-        ),
-        Expanded(
-          child: widget.locked
-              ? RepaintBoundary(
-                  child: CustomPaint(painter: _LiveBars(widget.levels, widget.accent), size: const Size(double.infinity, 36)),
-                )
-              : ValueListenableBuilder<double>(
-                  valueListenable: widget.slide,
-                  builder: (_, dx, _) => Transform.translate(
-                    offset: Offset(dx * 0.6, 0),
-                    child: Opacity(
-                      opacity: (1 + dx / 140).clamp(0.2, 1.0),
-                      child: Row(children: [
-                        Expanded(
-                          child: RepaintBoundary(
-                            child: CustomPaint(painter: _LiveBars(widget.levels, widget.accent), size: const Size(double.infinity, 36)),
-                          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 48,
+            child: Text(
+              durationLabel(elapsed),
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          Expanded(
+            child: widget.locked
+                ? RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _LiveBars(widget.levels, widget.accent),
+                      size: const Size(double.infinity, 36),
+                    ),
+                  )
+                : ValueListenableBuilder<double>(
+                    valueListenable: widget.slide,
+                    builder: (_, dx, _) => Transform.translate(
+                      offset: Offset(dx * 0.6, 0),
+                      child: Opacity(
+                        opacity: (1 + dx / 140).clamp(0.2, 1.0),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: RepaintBoundary(
+                                child: CustomPaint(
+                                  painter: _LiveBars(
+                                    widget.levels,
+                                    widget.accent,
+                                  ),
+                                  size: const Size(double.infinity, 36),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              Ionicons.chevronBack,
+                              size: 14,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            Text(
+                              'Slide to cancel',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              Ionicons.lockClosedOutline,
+                              size: 14,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Icon(Ionicons.chevronBack, size: 14, color: scheme.onSurfaceVariant),
-                        Text('Slide to cancel', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-                        const SizedBox(width: 6),
-                        Icon(Ionicons.lockClosedOutline, size: 14, color: scheme.onSurfaceVariant),
-                      ]),
+                      ),
                     ),
                   ),
-                ),
-        ),
-        const SizedBox(width: 8),
-      ]),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
     );
   }
 }
@@ -1343,7 +1811,9 @@ class _LiveBars extends CustomPainter {
     const step = 5.0;
     final values = levels.value;
     final count = (size.width / step).floor();
-    final shown = values.length > count ? values.sublist(values.length - count) : values;
+    final shown = values.length > count
+        ? values.sublist(values.length - count)
+        : values;
     final paint = Paint()
       ..color = colour
       ..strokeWidth = 3
@@ -1377,53 +1847,79 @@ class _AttachGrid extends StatelessWidget {
         color: dark ? const Color(0xFF1C1C1E) : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      child: LayoutBuilder(builder: (_, box) {
-        // Four across on phones, more on wide windows.
-        final cols = (box.maxWidth / 96).floor().clamp(4, 8);
-        final w = box.maxWidth / cols;
-        return Wrap(runSpacing: 18, children: [
-          for (final t in tiles)
-            SizedBox(
-              width: w,
-              child: Semantics(
-                button: true,
-                label: t.label,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    onPick(t.value);
-                  },
-                  child: Column(children: [
-                    Container(
-                      width: 62,
-                      height: 62,
-                      decoration: BoxDecoration(
-                        color: dark ? const Color(0xFF2C2C2E) : const Color(0xFFF2F2F7),
-                        shape: BoxShape.circle,
+      child: LayoutBuilder(
+        builder: (_, box) {
+          // Four across on phones, more on wide windows.
+          final cols = (box.maxWidth / 96).floor().clamp(4, 8);
+          final w = box.maxWidth / cols;
+          return Wrap(
+            runSpacing: 18,
+            children: [
+              for (final t in tiles)
+                SizedBox(
+                  width: w,
+                  child: Semantics(
+                    button: true,
+                    label: t.label,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        onPick(t.value);
+                      },
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 62,
+                            height: 62,
+                            decoration: BoxDecoration(
+                              color: dark
+                                  ? const Color(0xFF2C2C2E)
+                                  : const Color(0xFFF2F2F7),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              t.icon,
+                              color: dark || t.colour != const Color(0xFFE5E5EA)
+                                  ? t.colour
+                                  : Colors.black54,
+                              size: 30,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            t.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
+                        ],
                       ),
-                      child: Icon(t.icon, color: dark || t.colour != const Color(0xFFE5E5EA) ? t.colour : Colors.black54, size: 30),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      t.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurface),
-                    ),
-                  ]),
+                  ),
                 ),
-              ),
-            ),
-        ]);
-      }),
+            ],
+          );
+        },
+      ),
     );
   }
 }
 
 class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.onTap, required this.colour, required this.tooltip, this.iconColour = Colors.white, this.size = 48, this.showTooltip = true});
+  const _RoundButton({
+    required this.icon,
+    required this.onTap,
+    required this.colour,
+    required this.tooltip,
+    this.iconColour = Colors.white,
+    this.size = 48,
+    this.showTooltip = true,
+  });
   final IconData icon;
   final VoidCallback? onTap;
   final Color colour;
@@ -1441,10 +1937,16 @@ class _RoundButton extends StatelessWidget {
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: onTap,
-        child: SizedBox(width: size, height: size, child: Icon(icon, color: iconColour, size: size * 0.5)),
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Icon(icon, color: iconColour, size: size * 0.5),
+        ),
       ),
     );
-    return showTooltip ? Tooltip(message: tooltip, child: button) : Semantics(button: true, label: tooltip, child: button);
+    return showTooltip
+        ? Tooltip(message: tooltip, child: button)
+        : Semantics(button: true, label: tooltip, child: button);
   }
 }
 
@@ -1457,65 +1959,106 @@ class _TargetBanner extends ConsumerWidget {
     final theme = Theme.of(context);
     final m = target.editing ?? target.replyTo!;
     final me = ref.watch(currentUidProvider);
-    final who = target.editing != null ? 'Editing message' : (m.senderId == me ? 'Replying to yourself' : 'Replying to ${ref.watch(displayNameProvider(m.senderId))}');
+    final who = target.editing != null
+        ? 'Editing message'
+        : (m.senderId == me
+              ? 'Replying to yourself'
+              : 'Replying to ${ref.watch(displayNameProvider(m.senderId))}');
     return Container(
       margin: const EdgeInsets.fromLTRB(Gap.sm, Gap.sm, Gap.sm, 0),
       padding: const EdgeInsets.fromLTRB(Gap.md, Gap.sm, 0, Gap.sm),
       decoration: BoxDecoration(
         color: theme.colorScheme.primary.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(Radii.sm),
-        border: Border(left: BorderSide(color: theme.colorScheme.primary, width: 3)),
-      ),
-      child: Row(children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(who, style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w700, fontSize: 13)),
-            Text(m.text ?? m.type.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
-          ]),
+        border: Border(
+          left: BorderSide(color: theme.colorScheme.primary, width: 3),
         ),
-        IconButton(tooltip: 'Cancel', icon: const Icon(Ionicons.close), onPressed: onClose),
-      ]),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  who,
+                  style: TextStyle(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                Text(
+                  m.text ?? m.type.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Cancel',
+            icon: const Icon(Ionicons.close),
+            onPressed: onClose,
+          ),
+        ],
+      ),
     );
   }
 }
 
 /// "Send as a task list" above the text field when the text has many commas.
 class _TaskHint extends StatelessWidget {
-  const _TaskHint({required this.count, required this.colour, required this.onTap});
+  const _TaskHint({
+    required this.count,
+    required this.colour,
+    required this.onTap,
+  });
   final int count;
   final Color colour;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-        child: Material(
-          color: colour.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              child: Row(children: [
-                Icon(Icons.checklist_rounded, color: colour, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(children: [
-                      TextSpan(text: 'Send as a task list', style: TextStyle(color: colour, fontWeight: FontWeight.w800)),
+    padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+    child: Material(
+      color: colour.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              Icon(Icons.checklist_rounded, color: colour, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: 'Send as a task list',
+                        style: TextStyle(
+                          color: colour,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                       TextSpan(text: '  ·  $count tasks, tickable'),
-                    ]),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13.5),
+                    ],
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13.5),
                 ),
-                Icon(Icons.chevron_right_rounded, color: colour),
-              ]),
-            ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: colour),
+            ],
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _PollSheet extends StatefulWidget {
@@ -1543,42 +2086,64 @@ class _PollSheetState extends State<_PollSheet> {
     final filled = _options.where((c) => c.text.trim().isNotEmpty).length;
     final valid = _question.text.trim().isNotEmpty && filled >= 2;
     return Padding(
-      padding: EdgeInsets.only(left: Gap.lg, right: Gap.lg, bottom: MediaQuery.viewInsetsOf(context).bottom + Gap.lg),
+      padding: EdgeInsets.only(
+        left: Gap.lg,
+        right: Gap.lg,
+        bottom: MediaQuery.viewInsetsOf(context).bottom + Gap.lg,
+      ),
       child: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Create poll', style: Theme.of(context).textTheme.titleLarge),
-          Gap.h16,
-          TextField(controller: _question, maxLength: 300, decoration: const InputDecoration(labelText: 'Question'), onChanged: (_) => setState(() {})),
-          for (var i = 0; i < _options.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: Gap.sm),
-              child: TextField(
-                controller: _options[i],
-                maxLength: 100,
-                decoration: InputDecoration(labelText: 'Option ${i + 1}', counterText: ''),
-                onChanged: (_) => setState(() {
-                  if (i == _options.length - 1 && _options[i].text.isNotEmpty && _options.length < 12) _options.add(TextEditingController());
-                }),
-              ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Create poll', style: Theme.of(context).textTheme.titleLarge),
+            Gap.h16,
+            TextField(
+              controller: _question,
+              maxLength: 300,
+              decoration: const InputDecoration(labelText: 'Question'),
+              onChanged: (_) => setState(() {}),
             ),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Allow multiple answers'),
-            value: _multiple,
-            onChanged: (v) => setState(() => _multiple = v),
-          ),
-          Gap.h8,
-          FilledButton(
-            onPressed: valid
-                ? () => Navigator.pop(context, (
+            for (var i = 0; i < _options.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Gap.sm),
+                child: TextField(
+                  controller: _options[i],
+                  maxLength: 100,
+                  decoration: InputDecoration(
+                    labelText: 'Option ${i + 1}',
+                    counterText: '',
+                  ),
+                  onChanged: (_) => setState(() {
+                    if (i == _options.length - 1 &&
+                        _options[i].text.isNotEmpty &&
+                        _options.length < 12)
+                      _options.add(TextEditingController());
+                  }),
+                ),
+              ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Allow multiple answers'),
+              value: _multiple,
+              onChanged: (v) => setState(() => _multiple = v),
+            ),
+            Gap.h8,
+            FilledButton(
+              onPressed: valid
+                  ? () => Navigator.pop(context, (
                       question: _question.text.trim(),
-                      options: _options.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList(),
+                      options: _options
+                          .map((c) => c.text.trim())
+                          .where((t) => t.isNotEmpty)
+                          .toList(),
                       multiple: _multiple,
                     ))
-                : null,
-            child: const Text('Send poll'),
-          ),
-        ]),
+                  : null,
+              child: const Text('Send poll'),
+            ),
+          ],
+        ),
       ),
     );
   }

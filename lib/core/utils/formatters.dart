@@ -37,7 +37,8 @@ String lastSeenLabel(DateTime? t, {DateTime? now}) {
   if (mins < 1) return 'last seen just now';
   final stamp = chatListStamp(t, now: n);
   if (stamp.contains(':')) return 'last seen today at $stamp';
-  if (stamp == 'Yesterday') return 'last seen yesterday at ${DateFormat.Hm().format(t)}';
+  if (stamp == 'Yesterday')
+    return 'last seen yesterday at ${DateFormat.Hm().format(t)}';
   return 'last seen $stamp';
 }
 
@@ -61,15 +62,28 @@ String fileSizeLabel(int? bytes) {
 }
 
 /// Validate a national number for a country; returns E.164 or an error message.
-({String? e164, String? error}) validatePhone(Country country, String national) {
+({String? e164, String? error}) validatePhone(
+  Country country,
+  String national,
+) {
   final digits = national.replaceAll(RegExp(r'\D'), '');
   if (digits.isEmpty) return (e164: null, error: 'Enter your phone number');
   try {
-    final parsed = PhoneNumber.parse(digits, callerCountry: IsoCode.values.byName(country.code));
-    if (!parsed.isValid()) return (e164: null, error: 'That number does not look right for ${country.name}');
+    final parsed = PhoneNumber.parse(
+      digits,
+      callerCountry: IsoCode.values.byName(country.code),
+    );
+    if (!parsed.isValid())
+      return (
+        e164: null,
+        error: 'That number does not look right for ${country.name}',
+      );
     return (e164: '+${parsed.countryCode}${parsed.nsn}', error: null);
   } catch (_) {
-    return (e164: null, error: 'That number does not look right for ${country.name}');
+    return (
+      e164: null,
+      error: 'That number does not look right for ${country.name}',
+    );
   }
 }
 
@@ -78,7 +92,10 @@ String? toE164(String raw, {String defaultCountry = kDefaultCountryCode}) {
   final cleaned = raw.replaceAll(RegExp(r'[^\d+]'), '');
   if (cleaned.length < 6) return null;
   try {
-    final parsed = PhoneNumber.parse(cleaned, callerCountry: IsoCode.values.byName(defaultCountry));
+    final parsed = PhoneNumber.parse(
+      cleaned,
+      callerCountry: IsoCode.values.byName(defaultCountry),
+    );
     return parsed.isValid() ? '+${parsed.countryCode}${parsed.nsn}' : null;
   } catch (_) {
     return null;
@@ -99,11 +116,39 @@ String prettyPhone(String? e164) {
 /// Initials for an avatar placeholder (rune-safe, so emoji names do not split).
 String initials(String name) {
   String first(String s) => String.fromCharCode(s.runes.first);
-  final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty && !p.startsWith('+')).toList();
+  final parts = name
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((p) => p.isNotEmpty && !p.startsWith('+'))
+      .toList();
   if (parts.isEmpty) return '';
   if (parts.length == 1) {
     final r = parts.first.runes.take(2).map(String.fromCharCode).join();
     return r.toUpperCase();
   }
   return (first(parts.first) + first(parts.last)).toUpperCase();
+}
+
+/// Format currency in South African Rand
+String formatCurrency(double amount) {
+  final formatter = NumberFormat.currency(symbol: 'R ', decimalDigits: 2);
+  return formatter.format(amount);
+}
+
+/// Format timestamp for display
+String formatTimestamp(DateTime timestamp) {
+  final now = DateTime.now();
+  final diff = now.difference(timestamp);
+
+  if (diff.inDays == 0) {
+    return 'Today at ${DateFormat.Hm().format(timestamp)}';
+  } else if (diff.inDays == 1) {
+    return 'Yesterday at ${DateFormat.Hm().format(timestamp)}';
+  } else if (diff.inDays < 7) {
+    return DateFormat.EEEE().format(timestamp) +
+        ' at ' +
+        DateFormat.Hm().format(timestamp);
+  } else {
+    return DateFormat('dd MMM yyyy').format(timestamp);
+  }
 }

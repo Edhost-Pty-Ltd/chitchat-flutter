@@ -72,10 +72,10 @@ class FaceApi {
     : _dio = Dio(
         BaseOptions(
           baseUrl: AppEnv.faceApiUrl,
-          connectTimeout: const Duration(seconds: 20),
+          connectTimeout: const Duration(seconds: 40),
           // InsightFace runs on every request; RN allowed 90 s.
-          receiveTimeout: const Duration(seconds: 90),
-          sendTimeout: const Duration(seconds: 60),
+          receiveTimeout: const Duration(seconds: 100),
+          sendTimeout: const Duration(seconds: 90),
           contentType: Headers.jsonContentType,
           // Error bodies carry the reason; read them instead of throwing.
           validateStatus: (_) => true,
@@ -156,7 +156,10 @@ class FaceApi {
   /// POST /api/face/admin-register/ — a business manager enrolls an agent's
   /// face in person, under the one-time grant from addBusinessAgent /
   /// requestAgentFaceGrant. Returns Django's completion receipt.
-  Future<String> adminRegisterAgent({required String grant, required String faceFeature}) async {
+  Future<String> adminRegisterAgent({
+    required String grant,
+    required String faceFeature,
+  }) async {
     final r = await _send(
       (o) => _dio.post(
         '/api/face/admin-register/',
@@ -165,8 +168,13 @@ class FaceApi {
       ),
     );
     final b = _body(r);
-    if (r.statusCode == 201 && b['ok'] == true && b['receipt'] is String) return b['receipt'] as String;
-    throw FaceApiError(b['error'] as String? ?? 'agent_enrollment_failed', status: r.statusCode ?? 0, hint: b['hint'] as String?);
+    if (r.statusCode == 201 && b['ok'] == true && b['receipt'] is String)
+      return b['receipt'] as String;
+    throw FaceApiError(
+      b['error'] as String? ?? 'agent_enrollment_failed',
+      status: r.statusCode ?? 0,
+      hint: b['hint'] as String?,
+    );
   }
 
   /// POST /api/face/verify-login/ — the server matches the live face against

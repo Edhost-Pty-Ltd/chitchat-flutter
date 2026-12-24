@@ -185,9 +185,41 @@ import flutter_webrtc
     plugin.showCallkitIncoming(data, fromPushKit: true) {
       completion()
     }
+    // Notify the server that this phone has the call so the caller's screen
+    // changes from "Calling..." to "Ringing..." immediately — before Dart runs.
+    // Dart calls ackCall again when it starts, which is a no-op (the server
+    // only records the first acknowledgement).
+    AckCallService.ack(callId: callId)
   }
 }
 
+
+// MARK: - AckCallService
+// Called from the PushKit delegate immediately when a VoIP push arrives so
+// the caller's screen shows "Ringing..." before the Flutter engine starts.
+// Uses Firebase Auth's stored ID token (cached on disk) so no sign-in is
+// needed. Falls back silently — Dart calls ackCall again when it boots.
+enum AckCallService {
+  static func ack(callId: String) {
+    guard let user = Auth.auth().currentUser else { return }
+    user.getIDToken { token, error in
+      guard let token = token, error == nil else { return }
+      let region = "africa-south1"
+      let project = FirebaseApp.app()?.options.projectID ?? ""
+      guard !project.isEmpty else { return }
+      let urlStr = "https://\(region)-\(project).cloudfunctions.net/ackCall"
+      guard let url = URL(string: urlStr) else { return }
+      var req = URLRequest(url: url)
+      req.httpMethod = "POST"
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+      req.timeoutInterval = 10
+      let body: [String: Any] = ["data": ["callId": callId]]
+      req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+      URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
+    }
+  }
+}
 
 /// Status video trimming (iOS only), on AVFoundation:
 ///   thumbnails(path, count, height) -> [FlutterStandardTypedData JPEG]
@@ -774,6 +806,8 @@ final class IntentDonationChannel {
                              contactIdentifier: nil,
                              customIdentifier: conversationId,
                              isMe: false)
+    
+    // Create the intent with ChitChat as the service
     let intent = INSendMessageIntent(recipients: [recipient],
                                      outgoingMessageType: .outgoingMessageText,
                                      content: nil,
@@ -782,10 +816,46 @@ final class IntentDonationChannel {
                                      serviceName: "ChitChat",
                                      sender: sender,
                                      attachments: nil)
-    intent.setImage(image, forParameterNamed: \.speakableGroupName)
+    
+    // Set the app icon as the badge for the contact
+    // This creates the WhatsApp-style green badge effect
+    if let appIconImage = getAppIcon() {
+      intent.setImage(appIconImage, forParameterNamed: \.serviceName)
+    }
+    
+    if let image = image {
+      intent.setImage(image, forParameterNamed: \.speakableGroupName)
+    }
+    
     let interaction = INInteraction(intent: intent, response: nil)
     interaction.direction = .outgoing
     interaction.donate { _ in }
+  }
+  
+  // Get the app icon as an INImage for the badge
+  private func getAppIcon() -> INImage? {
+    // Try to get the app icon from the bundle
+    guard let iconFiles = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
+          let primaryIcon = iconFiles["CFBundlePrimaryIcon"] as? [String: Any],
+          let iconFileNames = primaryIcon["CFBundleIconFiles"] as? [String],
+          let lastIconName = iconFileNames.last,
+          let appIcon = UIImage(named: lastIconName) else {
+      
+      // Fallback: try to load from Assets
+      if let appIcon = UIImage(named: "AppIcon") {
+        if let pngData = appIcon.pngData() {
+          return INImage(imageData: pngData)
+        }
+      }
+      return nil
+    }
+    
+    // Convert UIImage to INImage
+    if let pngData = appIcon.pngData() {
+      return INImage(imageData: pngData)
+    }
+    
+    return nil
   }
 }
 

@@ -42,7 +42,11 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   Future<void> _markSeen() async {
     final uid = ref.read(currentUidProvider);
     final list = ref.read(callHistoryProvider).value;
-    if (uid != null && list != null) await ref.read(callRepositoryProvider).markAllSeen(uid, list).catchError((_) {});
+    if (uid != null && list != null)
+      await ref
+          .read(callRepositoryProvider)
+          .markAllSeen(uid, list)
+          .catchError((_) {});
   }
 
   @override
@@ -54,76 +58,137 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     final brand = ref.watch(brandProvider);
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: dark ? Theme.of(context).scaffoldBackgroundColor : Colors.white,
+      backgroundColor: dark
+          ? Theme.of(context).scaffoldBackgroundColor
+          : Colors.white,
       body: SafeArea(
         bottom: false,
-        child: CustomScrollView(slivers: [
-          SliverToBoxAdapter(
-            child: TopButtonsBar(
-              leading: [
-                RoundIconButton(icon: Icons.more_horiz_rounded, tooltip: 'More', onPressed: () => _more(context)),
-              ],
-              trailing: [
-                RoundIconButton(
-                  icon: Icons.add_rounded,
-                  tooltip: 'New call',
-                  filled: true,
-                  onPressed: () => context.push(Routes.contacts, extra: 'call'),
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: TopButtonsBar(
+                leading: [
+                  RoundIconButton(
+                    icon: Icons.more_horiz_rounded,
+                    tooltip: 'More',
+                    onPressed: () => _more(context),
+                  ),
+                ],
+                trailing: [
+                  RoundIconButton(
+                    icon: Icons.add_rounded,
+                    tooltip: 'New call',
+                    filled: true,
+                    onPressed: () =>
+                        context.push(Routes.contacts, extra: 'call'),
+                  ),
+                ],
+              ),
+            ),
+            const SliverToBoxAdapter(child: LargeTitle('Calls')),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _QuickAction(
+                      icon: Icons.call_outlined,
+                      label: 'Call',
+                      onTap: () => context.push(Routes.contacts, extra: 'call'),
+                    ),
+                    _QuickAction(
+                      icon: Icons.dialpad_rounded,
+                      label: 'Keypad',
+                      onTap: () => showDialPad(context),
+                    ),
+                    if (brand.features.videoCalls)
+                      _QuickAction(
+                        icon: Icons.videocam_outlined,
+                        label: 'Video',
+                        onTap: () =>
+                            context.push(Routes.contacts, extra: 'call'),
+                      ),
+                    if (brand.features.calendar)
+                      _QuickAction(
+                        icon: Icons.calendar_month_outlined,
+                        label: 'Schedule',
+                        onTap: () => context.push(Routes.newMeeting),
+                      ),
+                    if (brand.features.meetingRooms)
+                      _QuickAction(
+                        icon: Icons.link_rounded,
+                        label: 'Call link',
+                        onTap: () => context.push(Routes.newMeeting),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            ...history.when(
+              loading: () => [
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: CircularProgressIndicator.adaptive()),
                 ),
               ],
+              error: (e, _) => [
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: ErrorView(
+                    error: e,
+                    onRetry: () => ref.invalidate(callHistoryProvider),
+                  ),
+                ),
+              ],
+              data: (list) => list.isEmpty
+                  ? [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: EmptyState(
+                          icon: Icons.call_outlined,
+                          title: 'No calls yet',
+                          message: 'Voice and video calls you make or receive appear here.',
+                          action: () =>
+                              context.push(Routes.contacts, extra: 'call'),
+                          actionLabel: 'Make a call',
+                        ),
+                      ),
+                    ]
+                  : [
+                      const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(20, 4, 20, 6),
+                          child: Text(
+                            'Recent',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                      SliverList.builder(
+                        itemCount: list.length,
+                        itemBuilder: (ctx, i) => SwipeToDelete(
+                          key: ValueKey(list[i].callId),
+                          onDelete: () => ref
+                              .read(callRepositoryProvider)
+                              .deleteEntry(
+                                ref.read(currentUidProvider)!,
+                                list[i].callId,
+                              ),
+                          child: _CallTile(
+                            entry: list[i],
+                            showDivider: i < list.length - 1,
+                          ),
+                        ),
+                      ),
+                    ],
             ),
-          ),
-          const SliverToBoxAdapter(child: LargeTitle('Calls')),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
-              child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                _QuickAction(icon: Icons.call_outlined, label: 'Call', onTap: () => context.push(Routes.contacts, extra: 'call')),
-                _QuickAction(icon: Icons.dialpad_rounded, label: 'Keypad', onTap: () => showDialPad(context)),
-                if (brand.features.videoCalls)
-                  _QuickAction(icon: Icons.videocam_outlined, label: 'Video', onTap: () => context.push(Routes.contacts, extra: 'call')),
-                if (brand.features.calendar)
-                  _QuickAction(icon: Icons.calendar_month_outlined, label: 'Schedule', onTap: () => context.push(Routes.newMeeting)),
-                if (brand.features.meetingRooms)
-                  _QuickAction(icon: Icons.link_rounded, label: 'Call link', onTap: () => context.push(Routes.newMeeting)),
-              ]),
-            ),
-          ),
-          ...history.when(
-            loading: () => [const SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator.adaptive()))],
-            error: (e, _) => [SliverFillRemaining(hasScrollBody: false, child: ErrorView(error: e, onRetry: () => ref.invalidate(callHistoryProvider)))],
-            data: (list) => list.isEmpty
-                ? [
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: EmptyState(
-                        icon: Icons.call_outlined,
-                        title: 'No calls yet',
-                        message: 'Voice and video calls you make or receive appear here.',
-                        action: () => context.push(Routes.contacts, extra: 'call'),
-                        actionLabel: 'Make a call',
-                      ),
-                    ),
-                  ]
-                : [
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(20, 4, 20, 6),
-                        child: Text('Recent', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                    SliverList.builder(
-                      itemCount: list.length,
-                      itemBuilder: (ctx, i) => SwipeToDelete(
-                        key: ValueKey(list[i].callId),
-                        onDelete: () => ref.read(callRepositoryProvider).deleteEntry(ref.read(currentUidProvider)!, list[i].callId),
-                        child: _CallTile(entry: list[i], showDivider: i < list.length - 1),
-                      ),
-                    ),
-                  ],
-          ),
-          tabBarClearance,
-        ]),
+            tabBarClearance,
+          ],
+        ),
       ),
     );
   }
@@ -131,17 +196,37 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   Future<void> _more(BuildContext context) async {
     final v = await showChoiceSheet<String>(
       context,
-      choices: const [Choice('clear', 'Clear call history', icon: Icons.delete_outline, destructive: true)],
+      choices: const [
+        Choice(
+          'clear',
+          'Clear call history',
+          icon: Icons.delete_outline,
+          destructive: true,
+        ),
+      ],
     );
-    if (v == 'clear' && context.mounted && await confirm(context, title: 'Clear call history?', confirmLabel: 'Clear', destructive: true)) {
-      await ref.read(callRepositoryProvider).clearHistory(ref.read(currentUidProvider)!);
+    if (v == 'clear' &&
+        context.mounted &&
+        await confirm(
+          context,
+          title: 'Clear call history?',
+          confirmLabel: 'Clear',
+          destructive: true,
+        )) {
+      await ref
+          .read(callRepositoryProvider)
+          .clearHistory(ref.read(currentUidProvider)!);
     }
   }
 }
 
 /// Round action button with a label (WhatsApp Calls header).
 class _QuickAction extends StatelessWidget {
-  const _QuickAction({required this.icon, required this.label, required this.onTap});
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
   final IconData icon;
   final String label;
   final VoidCallback onTap;
@@ -155,16 +240,24 @@ class _QuickAction extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: Column(children: [
-          Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(color: dark ? const Color(0xFF1F2633) : const Color(0xFFF0F2F5), shape: BoxShape.circle),
-            child: Icon(icon, size: 26, color: scheme.onSurface),
-          ),
-          const SizedBox(height: 6),
-          Text(label, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-        ]),
+        child: Column(
+          children: [
+            Container(
+              width: 60,
+              height: 60,
+              decoration: BoxDecoration(
+                color: dark ? const Color(0xFF1F2633) : const Color(0xFFF0F2F5),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 26, color: scheme.onSurface),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -180,20 +273,29 @@ class _CallTile extends ConsumerWidget {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final name = ref.watch(displayNameProvider(entry.otherUid));
-    final shown = entry.isGroup ? callPeopleTitle(ref, entry) : (name.isEmpty ? entry.otherName : name);
+    final shown = entry.isGroup
+        ? callPeopleTitle(ref, entry)
+        : (name.isEmpty ? entry.otherName : name);
     final video = entry.type == CallType.video;
     // A call I was added to and missed: green while it goes on (tap to
     // join), red once it is over.
     final live = entry.stillGoing;
-    final ended = entry.incoming && entry.isGroup && (entry.status == 'missed' || entry.status == 'rejected');
-    final Color? colour = live ? const Color(0xFF25D366) : (entry.missed || ended ? AppColors.danger : null);
-    final label = live ? 'Ongoing · Tap to join' : switch (entry.status) {
-      'missed' => 'Missed',
-      'rejected' => entry.incoming ? 'Declined' : 'Outgoing',
-      'busy' => 'Busy',
-      'no_answer' => 'No answer',
-      _ => entry.incoming ? 'Incoming' : 'Outgoing',
-    };
+    final ended =
+        entry.incoming &&
+        entry.isGroup &&
+        (entry.status == 'missed' || entry.status == 'rejected');
+    final Color? colour = live
+        ? const Color(0xFF25D366)
+        : (entry.missed || ended ? AppColors.danger : null);
+    final label = live
+        ? 'Ongoing · Tap to join'
+        : switch (entry.status) {
+            'missed' => 'Missed',
+            'rejected' => entry.incoming ? 'Declined' : 'Outgoing',
+            'busy' => 'Busy',
+            'no_answer' => 'No answer',
+            _ => entry.incoming ? 'Incoming' : 'Outgoing',
+          };
     final duration = entry.status == 'completed' && (entry.durationSec ?? 0) > 0
         ? ' · ${durationLabel(Duration(seconds: entry.durationSec!))}'
         : '';
@@ -202,62 +304,118 @@ class _CallTile extends ConsumerWidget {
       onTap: () => _onTap(context, ref, shown, video),
       child: Padding(
         padding: const EdgeInsets.only(left: 16),
-        child: Row(children: [
-          Avatar(name: shown, photoPath: entry.isGroup ? null : entry.otherPhotoPath, isGroup: entry.isGroup, size: 44),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(0, 10, 6, 10),
-              decoration: BoxDecoration(
-                border: showDivider ? Border(bottom: BorderSide(color: theme.dividerColor.withValues(alpha: 0.45), width: 0.5)) : null,
-              ),
-              child: Row(children: [
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(shown,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w500, color: colour)),
-                    const SizedBox(height: 2),
-                    Row(children: [
-                      Icon(video ? Icons.videocam_rounded : (entry.incoming ? Icons.call_received_rounded : Icons.call_made_rounded),
-                          size: 15, color: colour ?? muted),
-                      const SizedBox(width: 4),
-                      Flexible(child: Text('$label$duration', maxLines: 1, style: TextStyle(fontSize: 14, color: muted))),
-                    ]),
-                  ]),
-                ),
-                Text(chatListStamp(entry.createdAt), style: TextStyle(fontSize: 14, color: muted)),
-                if (!entry.isGroup)
-                  IconButton(
-                    tooltip: 'Contact info',
-                    icon: const Icon(Icons.info_outline_rounded),
-                    onPressed: () => context.push(Routes.user(entry.otherUid)),
-                  )
-                else
-                  const SizedBox(width: 12),
-              ]),
+        child: Row(
+          children: [
+            Avatar(
+              name: shown,
+              photoPath: entry.isGroup ? null : entry.otherPhotoPath,
+              isGroup: entry.isGroup,
+              size: 44,
             ),
-          ),
-        ]),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(0, 10, 6, 10),
+                decoration: BoxDecoration(
+                  border: showDivider
+                      ? Border(
+                          bottom: BorderSide(
+                            color: theme.dividerColor.withValues(alpha: 0.45),
+                            width: 0.5,
+                          ),
+                        )
+                      : null,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            shown,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w500,
+                              color: colour,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Icon(
+                                video
+                                    ? Icons.videocam_rounded
+                                    : (entry.incoming
+                                          ? Icons.call_received_rounded
+                                          : Icons.call_made_rounded),
+                                size: 15,
+                                color: colour ?? muted,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  '$label$duration',
+                                  maxLines: 1,
+                                  style: TextStyle(fontSize: 14, color: muted),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      chatListStamp(entry.createdAt),
+                      style: TextStyle(fontSize: 14, color: muted),
+                    ),
+                    if (!entry.isGroup)
+                      IconButton(
+                        tooltip: 'Contact info',
+                        icon: const Icon(Icons.info_outline_rounded),
+                        onPressed: () =>
+                            context.push(Routes.user(entry.otherUid)),
+                      )
+                    else
+                      const SizedBox(width: 12),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Future<void> _onTap(BuildContext context, WidgetRef ref, String title, bool video) async {
+  Future<void> _onTap(
+    BuildContext context,
+    WidgetRef ref,
+    String title,
+    bool video,
+  ) async {
     final calls = ref.read(callControllerProvider.notifier);
     if (entry.stillGoing) {
       final join = await confirm(
         context,
         title: 'Join this call?',
-        message: '$title ${entry.participants.length > 1 ? 'are' : 'is'} still on the call.',
+        message:
+            '$title ${entry.participants.length > 1 ? 'are' : 'is'} still on the call.',
         confirmLabel: 'Join',
       );
-      if (join && context.mounted) await calls.joinOngoing(context, entry.callId, title: title);
+      if (join && context.mounted)
+        await calls.joinOngoing(context, entry.callId, title: title);
       return;
     }
     if (entry.isGroup) {
-      await calls.startGroupCall(context, entry.participants, video: video, title: title);
+      await calls.startGroupCall(
+        context,
+        entry.participants,
+        video: video,
+        title: title,
+      );
     } else {
       await calls.startCall(context, entry.otherUid, video: video);
     }
@@ -287,11 +445,11 @@ String joinNames(List<String> names) {
 /// ChitChat: a ChitChat voice or video call. Not on it: invite them, or call
 /// them on the phone network.
 Future<void> showDialPad(BuildContext context) => showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => const _DialPad(),
-    );
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: false,
+  builder: (_) => const _DialPad(),
+);
 
 class _DialPad extends ConsumerStatefulWidget {
   const _DialPad();
@@ -305,10 +463,18 @@ class _DialPadState extends ConsumerState<_DialPad> {
   bool _busy = false;
 
   static const _keys = [
-    ('1', ''), ('2', 'ABC'), ('3', 'DEF'),
-    ('4', 'GHI'), ('5', 'JKL'), ('6', 'MNO'),
-    ('7', 'PQRS'), ('8', 'TUV'), ('9', 'WXYZ'),
-    ('*', ''), ('0', '+'), ('#', ''),
+    ('1', ''),
+    ('2', 'ABC'),
+    ('3', 'DEF'),
+    ('4', 'GHI'),
+    ('5', 'JKL'),
+    ('6', 'MNO'),
+    ('7', 'PQRS'),
+    ('8', 'TUV'),
+    ('9', 'WXYZ'),
+    ('*', ''),
+    ('0', '+'),
+    ('#', ''),
   ];
 
   void _press(String k) {
@@ -361,15 +527,22 @@ class _DialPadState extends ConsumerState<_DialPad> {
     }
     if (!mounted) return;
     setState(() => _busy = false);
-    final uid = found.where((m) => m['phoneNumber'] == e164).firstOrNull?['uid'] as String? ??
+    final uid =
+        found.where((m) => m['phoneNumber'] == e164).firstOrNull?['uid']
+            as String? ??
         found.firstOrNull?['uid'] as String?;
     final nav = Navigator.of(context);
     final calls = ref.read(callControllerProvider.notifier);
     if (uid != null) {
       nav.pop();
       // The sheet is gone: call from the app's navigator.
-      final ctx = ref.read(goRouterProvider).routerDelegate.navigatorKey.currentContext;
-      if (ctx != null && ctx.mounted) await calls.startCall(ctx, uid, video: video);
+      final ctx = ref
+          .read(goRouterProvider)
+          .routerDelegate
+          .navigatorKey
+          .currentContext;
+      if (ctx != null && ctx.mounted)
+        await calls.startCall(ctx, uid, video: video);
       return;
     }
     await _notOnApp(e164);
@@ -381,7 +554,11 @@ class _DialPadState extends ConsumerState<_DialPad> {
       context,
       title: '${prettyPhone(e164)} is not on ${brand.appName}',
       choices: [
-        Choice('invite', 'Invite to ${brand.appName}', icon: Icons.person_add_alt_1_rounded),
+        Choice(
+          'invite',
+          'Invite to ${brand.appName}',
+          icon: Icons.person_add_alt_1_rounded,
+        ),
         const Choice('phone', 'Call with phone', icon: Icons.phone_rounded),
       ],
     );
@@ -393,7 +570,11 @@ class _DialPadState extends ConsumerState<_DialPad> {
     final message = brand.inviteMessage;
     final encoded = Uri.encodeComponent(message);
     // iOS Messages reads `&body=`, Android reads `?body=`.
-    final sms = Uri.parse(PlatformInfo.isIOS ? 'sms:$e164&body=$encoded' : 'sms:$e164?body=$encoded');
+    final sms = Uri.parse(
+      PlatformInfo.isIOS
+          ? 'sms:$e164&body=$encoded'
+          : 'sms:$e164?body=$encoded',
+    );
     try {
       if (await launchUrl(sms)) return;
     } catch (_) {}
@@ -406,94 +587,143 @@ class _DialPadState extends ConsumerState<_DialPad> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final brand = ref.watch(brandProvider);
-    final pretty = _number.startsWith('+') || _number.length > 6 ? _formatted() : _number;
+    final pretty = _number.startsWith('+') || _number.length > 6
+        ? _formatted()
+        : _number;
+    // Cover the bottom nav bar: pad by the system bottom inset (home indicator
+    // / gesture bar) so the green call button sits above it, not under it.
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: 36,
-          height: 4,
-          decoration: BoxDecoration(color: scheme.onSurface.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(2)),
-        ),
-        const SizedBox(height: 18),
-        GestureDetector(
-          onLongPress: _paste,
-          child: SizedBox(
-            height: 48,
-            child: FittedBox(
-              child: Text(
-                _number.isEmpty ? 'Enter a number' : pretty,
-                style: TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w500,
-                  color: _number.isEmpty ? scheme.onSurfaceVariant : scheme.onSurface,
+      padding: EdgeInsets.fromLTRB(24, 8, 24, bottomInset + 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: scheme.onSurface.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 18),
+          GestureDetector(
+            onLongPress: _paste,
+            child: SizedBox(
+              height: 48,
+              child: FittedBox(
+                child: Text(
+                  _number.isEmpty ? 'Enter a number' : pretty,
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w500,
+                    color: _number.isEmpty
+                        ? scheme.onSurfaceVariant
+                        : scheme.onSurface,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 24,
-          childAspectRatio: 1.35,
-          children: [
-            for (final (digit, letters) in _keys)
-              Material(
-                color: scheme.surfaceContainerHighest,
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: () => _press(digit),
-                  // Long press 0 for +, as on a phone.
-                  onLongPress: digit == '0' ? () => _press('+') : null,
-                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Text(digit, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w500)),
-                    if (letters.isNotEmpty)
-                      Text(letters, style: TextStyle(fontSize: 10, letterSpacing: 1.5, color: scheme.onSurfaceVariant)),
-                  ]),
+          const SizedBox(height: 12),
+          GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 24,
+            childAspectRatio: 1.35,
+            children: [
+              for (final (digit, letters) in _keys)
+                Material(
+                  color: scheme.surfaceContainerHighest,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => _press(digit),
+                    // Long press 0 for +, as on a phone.
+                    onLongPress: digit == '0' ? () => _press('+') : null,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          digit,
+                          style: const TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        if (letters.isNotEmpty)
+                          Text(
+                            letters,
+                            style: TextStyle(
+                              fontSize: 10,
+                              letterSpacing: 1.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              if (brand.features.videoCalls)
+                IconButton.filledTonal(
+                  tooltip: 'Video call',
+                  iconSize: 28,
+                  onPressed: _busy || _number.isEmpty
+                      ? null
+                      : () => _call(video: true),
+                  icon: const Icon(Icons.videocam_rounded),
+                )
+              else
+                const SizedBox(width: 56),
+              SizedBox(
+                width: 72,
+                height: 72,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    shape: const CircleBorder(),
+                    padding: EdgeInsets.zero,
+                    backgroundColor: const Color(0xFF25D366),
+                  ),
+                  onPressed: _busy || _number.isEmpty
+                      ? null
+                      : () => _call(video: false),
+                  child: _busy
+                      ? const SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.call_rounded,
+                          size: 32,
+                          color: Colors.white,
+                        ),
                 ),
               ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-          if (brand.features.videoCalls)
-            IconButton.filledTonal(
-              tooltip: 'Video call',
-              iconSize: 28,
-              onPressed: _busy || _number.isEmpty ? null : () => _call(video: true),
-              icon: const Icon(Icons.videocam_rounded),
-            )
-          else
-            const SizedBox(width: 56),
-          SizedBox(
-            width: 72,
-            height: 72,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                shape: const CircleBorder(),
-                padding: EdgeInsets.zero,
-                backgroundColor: const Color(0xFF25D366),
+              IconButton(
+                tooltip: 'Delete',
+                iconSize: 28,
+                onPressed: _number.isEmpty ? null : _back,
+                onLongPress: _number.isEmpty
+                    ? null
+                    : () => setState(() => _number = ''),
+                icon: const Icon(Icons.backspace_outlined),
               ),
-              onPressed: _busy || _number.isEmpty ? null : () => _call(video: false),
-              child: _busy
-                  ? const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                  : const Icon(Icons.call_rounded, size: 32, color: Colors.white),
-            ),
+            ],
           ),
-          IconButton(
-            tooltip: 'Delete',
-            iconSize: 28,
-            onPressed: _number.isEmpty ? null : _back,
-            onLongPress: _number.isEmpty ? null : () => setState(() => _number = ''),
-            icon: const Icon(Icons.backspace_outlined),
-          ),
-        ]),
-      ]),
+        ],
+      ),
     );
   }
 

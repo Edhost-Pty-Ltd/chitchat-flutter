@@ -65,3 +65,4 @@ export {
 export { openCalendarChat, onCalendarChatMessage, calendarReminders } from './calendar/calendar_bot';
 export { toggleTask } from './tasks/tasks.service';
 export { refreshPresenceAccess, onPrivacySettingsWritten, onPeerAdded, onBlockChanged } from './presence/presence.service';
+export { enforceSingleLogin } from './auth/single_login.service';

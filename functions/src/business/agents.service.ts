@@ -186,7 +186,17 @@ async function businessFor(uid: string, allowBootstrap: boolean): Promise<string
     const mine = await tx.get(memberships().doc(uid));
     if (mine.exists && LIVE_STATUSES.includes(mine.get('status'))) return mine.get('businessId') as string;
     const user = await tx.get(db.collection('users').doc(uid));
-    if (!allowBootstrap || !user.exists || user.get('accountType') !== 'business') {
+    // verifyOtp sets accountType='business' and registeredApp='business' on
+    // every Business app sign-in, so by the time the user reaches this call
+    // their document is up-to-date. We also accept registeredApp as a fallback
+    // for the rare case where the update hasn't propagated yet.
+    const isBusinessUser =
+      user.exists && (
+        user.get('accountType') === 'business' ||
+        user.get('registeredApp') === 'business' ||
+        user.get('activeApp') === 'business'
+      );
+    if (!allowBootstrap || !isBusinessUser) {
       throw new HttpsError('failed-precondition', 'You are not part of a business team');
     }
     const businessId = randomUUID();

@@ -46,6 +46,7 @@ abstract final class Routes {
     }
     return '/updates/view/$ownerUid';
   }
+
   static const newMeeting = '/calendar/new';
   static const editProfile = '/you/profile';
   static const account = '/you/account';
@@ -57,6 +58,14 @@ abstract final class Routes {
   static const storage = '/you/storage';
   static const about = '/you/about';
   static const linkedDevices = '/you/linked-devices';
+  static const appSecurity = '/you/security';
+  static const subscription = '/you/subscription';
+  static const checkout = '/checkout';
+  static String checkoutFor({
+    required String sellerId,
+    required String chatId,
+  }) => '/checkout?seller=$sellerId&chat=$chatId';
+  static String orderTracking(String orderId) => '/orders/$orderId';
   static const businessProfile = '/business/profile';
   static const catalog = '/business/catalog';
   static const broadcasts = '/business/broadcasts';

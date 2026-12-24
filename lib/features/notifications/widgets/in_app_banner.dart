@@ -1,4 +1,5 @@
 import '../../chats/domain/message_status.dart' show myReadReceiptsProvider;
+
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
@@ -94,7 +95,10 @@ class _BannerAnimation extends InAppNotificationAnimation {
       position: Tween(begin: const Offset(0, -2), end: Offset.zero).animate(
         CurvedAnimation(parent: controller, curve: Curves.easeOutCubic),
       ),
-      child: _Swipeable(child: child),
+      // ClipRRect overrides the package's hardcoded 8 px corner radius.
+      child: _Swipeable(
+        child: ClipRRect(borderRadius: BorderRadius.circular(22), child: child),
+      ),
     );
   }
 }
@@ -262,8 +266,15 @@ class _QuickReplyState extends ConsumerState<_QuickReply> {
       // Replying reads the chat, as in WhatsApp.
       unawaited(
         repo
-            .markSeen(_chatId, uid, messages.take(100),
-                group: group, shareReads: readReceipts, privateReadAt: row?.privateReadAt, unread: row?.unreadCount ?? 1)
+            .markSeen(
+              _chatId,
+              uid,
+              messages.take(100),
+              group: group,
+              shareReads: readReceipts,
+              privateReadAt: row?.privateReadAt,
+              unread: row?.unreadCount ?? 1,
+            )
             .catchError((_) {}),
       );
       nav.pop();

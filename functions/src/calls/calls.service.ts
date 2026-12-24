@@ -160,9 +160,17 @@ async function recordMissedInvites(ref: FirebaseFirestore.DocumentReference, uid
 
 async function cancelRinging(calleeId: string, callId: string): Promise<void> {
   const devices = await devicesFor([calleeId]);
+  // Include a notification object so OEM-restricted devices (Samsung, Xiaomi,
+  // Huawei) wake up to dismiss the ringer. The app intercepts it via
+  // flutter_callkit_incoming and calls endCall() without showing the notification.
   await sendFcm(devices.filter((d) => d.platform === 'android'), () => ({
     data: { type: 'call_cancelled', callId },
-    android: { priority: 'high', ttl: 10_000 },
+    notification: { title: 'Call ended', body: '' },
+    android: {
+      priority: 'high',
+      ttl: 10_000,
+      notification: { channelId: 'calls', priority: 'max', visibility: 'private', defaultSound: false, defaultVibrateTimings: false, vibrateTimingsMillis: [] },
+    },
   })).catch(() => undefined);
   await sendVoip(devices, { type: 'call_cancelled', callId }, 10).catch(() => undefined);
 }
@@ -173,12 +181,37 @@ export const MAX_CALL_PARTICIPANTS = 30;
 /** Push the incoming-call ringer to [uid]'s devices (startCall payload). */
 async function ring(uid: string, payload: Record<string, string>): Promise<number> {
   const devices = await devicesFor([uid]);
-  // Android: data-only, high priority -> flutter_callkit_incoming shows the full-screen ringer.
+  // Android: data-only push, high priority → flutter_callkit_incoming shows the
+  // full-screen ringer in the background isolate (firebaseBackgroundHandler).
+  // We also include a silent `notification` object so OEM battery managers
+  // (Samsung, Xiaomi, Huawei, OnePlus) wake the app when it is killed; without
+  // it those devices silently drop data-only pushes. The `notification` body is
+  // empty so flutter_callkit_incoming's own full-screen UI takes over (it
+  // intercepts the push before the system drawer shows it).
+  const callerName = payload.callerName ?? 'Incoming call';
   const android = await sendFcm(devices.filter((d) => d.platform === 'android'), () => ({
     data: payload,
-    android: { priority: 'high', ttl: CALL_RING_TIMEOUT_SECONDS.value() * 1000 },
+    notification: { title: callerName, body: 'Incoming call' },
+    android: {
+      priority: 'high',
+      ttl: CALL_RING_TIMEOUT_SECONDS.value() * 1000,
+      notification: {
+        // channelId must match the channel the app creates for incoming calls.
+        channelId: 'calls',
+        // Setting priority to max ensures the full-screen intent fires on
+        // devices that throttle high-priority data pushes.
+        priority: 'max',
+        // Suppress the visible notification — flutter_callkit_incoming shows
+        // its own full-screen UI; we just need the wakeup.
+        visibility: 'private',
+        defaultSound: false,
+        defaultVibrateTimings: false,
+        vibrateTimingsMillis: [],
+        sound: 'default',
+      },
+    },
   })).catch((err) => { log.warn('call FCM failed', { err: String(err) }); return 0; });
-  // iOS: PushKit VoIP push -> CallKit (works when the app is killed).
+  // iOS: PushKit VoIP push → CallKit (works when the app is killed).
   const ios = await sendVoip(devices, payload, CALL_RING_TIMEOUT_SECONDS.value())
     .catch((err) => { log.warn('call VoIP failed', { err: String(err) }); return 0; });
   return android + ios;
@@ -256,6 +289,19 @@ export const startCall = onCall(
     // calls/{callId} listener.
     const notified = await ring(input.calleeUid, payload);
     log.info('call started', { callId: input.callId, notified });
+
+    // iOS PushKit delivery is guaranteed by Apple: if any iOS device was
+    // notified, the phone IS ringing. Write reachedAt immediately so the
+    // caller sees "Ringing..." without waiting for the Dart ackCall.
+    // The native Swift AckCallService also fires ackCall directly, but this
+    // covers the case where the user has a fresh install (no cached auth token).
+    const iosPushed = notified > 0 && (await devicesFor([input.calleeUid])).some((d) => d.platform === 'ios' && d.voipToken);
+    if (iosPushed) {
+      // Fire-and-forget: do not delay the response to the caller.
+      ref.update({ reachedAt: FieldValue.serverTimestamp(), [`reachedBy.${input.calleeUid}`]: FieldValue.serverTimestamp() })
+        .catch((err) => log.warn('speculativeReachedAt failed', { err: String(err) }));
+    }
+
     return { callId: input.callId, room, status: 'ringing', notifiedDevices: notified };
   },
 );

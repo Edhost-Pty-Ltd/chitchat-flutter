@@ -1,5 +1,10 @@
 import 'dart:async';
+
 import '../core/firebase/functions_api.dart';
+import '../core/device/device_identity.dart';
+import '../core/services/force_logout_service.dart';
+import '../core/storage/local_prefs.dart';
+import '../features/security/widgets/app_lock_guard.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
@@ -31,6 +36,7 @@ import 'brand_config.dart';
 import '../features/sharing/incoming_share.dart';
 import '../features/sharing/incoming_share_sheet.dart';
 import '../features/chats/services/delivery_receipts.dart';
+import '../core/sharing/recipient_ranking_service.dart';
 
 class ChitChatApp extends ConsumerStatefulWidget {
   const ChitChatApp({super.key});
@@ -63,6 +69,8 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
     // The ChitChat Calendar chat, and reminders kept on the server for it.
     ref.read(calendarChatProvider).start();
     ref.read(incomingShareWatcherProvider).start();
+    // Keep Android Sharing Shortcuts and iOS donations in sync with the inbox.
+    ref.listenManual(shortcutSyncProvider, (_, _) {}, fireImmediately: true);
     ref.listenManual(
       sessionProvider,
       (_, next) => _onSession(next),
@@ -113,7 +121,12 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
         ref.read(presenceServiceProvider).start(uid);
         // Who may see my presence, from my privacy settings (once per start;
         // also kept up to date by the functions when settings change).
-        unawaited(ref.read(functionsApiProvider).refreshPresenceAccess().catchError((_) {}));
+        unawaited(
+          ref
+              .read(functionsApiProvider)
+              .refreshPresenceAccess()
+              .catchError((_) {}),
+        );
       }
       if (_startedFor != uid) {
         _startedFor = uid;
@@ -122,6 +135,16 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
             .read(linkedDevicesRepositoryProvider)
             .registerThisDevice()
             .catchError((_) {});
+
+        // Start listening for force logout (single-login enforcement)
+        stableDeviceId(ref.read(sharedPrefsProvider))
+            .then((deviceId) {
+              ref
+                  .read(forceLogoutServiceProvider)
+                  .startListening(uid, deviceId);
+            })
+            .catchError((_) {});
+
         ref.read(callControllerProvider.notifier).resumeAcceptedCall();
         if (companion && claims?.deviceId != null) {
           _guardCompanion(uid, claims!.deviceId!);
@@ -131,6 +154,11 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       _startedFor = null;
       _companionGuard?.cancel();
       _companionGuard = null;
+      // Stop listening for force logout
+      ref.read(forceLogoutServiceProvider).stopListening();
+      // Clear Android Sharing Shortcuts on sign-out so a different user's
+      // conversations don't appear in another account's share sheet.
+      clearAndroidShortcuts();
     }
   }
 
@@ -191,9 +219,14 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       // reopens the full call screen.
       // Messages while the app is open slide in as the app's own banner
       // (flutter_inapp_notifications, InAppBanner).
-      builder: (context, child) => ActiveCallFrame(
-        child: IncomingShareListener(
-          child: InAppNotifications.init()(context, child ?? const SizedBox.shrink()),
+      builder: (context, child) => AppLockGuard(
+        child: ActiveCallFrame(
+          child: IncomingShareListener(
+            child: InAppNotifications.init()(
+              context,
+              child ?? const SizedBox.shrink(),
+            ),
+          ),
         ),
       ),
       localizationsDelegates: const [

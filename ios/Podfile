@@ -47,8 +47,10 @@ target 'Runner' do
   
   # share_handler addition start
   target 'ShareExtension' do
-    inherit! :search_paths
+    # This must come before inherit! :search_paths to ensure the pod is properly
+    # linked (inherit! :search_paths only copies search paths, not dependencies)
     pod "share_handler_ios_models", :path => ".symlinks/plugins/share_handler_ios/ios/Models"
+    inherit! :search_paths
   end
   # share_handler addition end
   

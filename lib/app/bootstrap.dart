@@ -11,6 +11,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +23,7 @@ import '../core/routing/routes.dart';
 import '../core/storage/local_db.dart';
 import '../core/storage/local_prefs.dart';
 import '../features/notifications/services/push_service.dart';
+import '../features/security/data/security_repository.dart';
 import '../flavors.dart';
 import 'app.dart';
 import 'brand_config.dart';
@@ -72,7 +74,8 @@ const _webFirebaseOptions = FirebaseOptions(
 /// before the sign-in token has been read.
 const _webVariantKey = 'web_app_variant';
 
-AppVariant _variantOf(String? v) => v == 'business' ? AppVariant.business : AppVariant.messenger;
+AppVariant _variantOf(String? v) =>
+    v == 'business' ? AppVariant.business : AppVariant.messenger;
 
 Future<void> bootstrap(Flavor flavor) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -128,6 +131,7 @@ Future<void> bootstrap(Flavor flavor) async {
     cacheSizeBytes: 104857600,
   ); // 100 MB (maximum allowed)
   final prefs = await SharedPreferences.getInstance();
+  const secureStorage = FlutterSecureStorage();
   // Chats, messages and profiles from the last session, for instant and
   // offline first paint (core/storage/local_db.dart).
   final localDb = await LocalDb.open();
@@ -143,6 +147,9 @@ Future<void> bootstrap(Flavor flavor) async {
         firebaseAppProvider.overrideWithValue(dataApp),
         sharedPrefsProvider.overrideWithValue(prefs),
         localDbProvider.overrideWithValue(localDb),
+        securityRepositoryProvider.overrideWithValue(
+          SecurityRepository(secureStorage: secureStorage, prefs: prefs),
+        ),
         goRouterProvider.overrideWith(buildAppRouter),
       ],
       child: const ChitChatApp(),
@@ -187,7 +194,6 @@ Future<FirebaseApp> _connectEmulators(BrandConfig brand) async {
   return app;
 }
 
-
 /// The web app. There are no flavors on the web: `flutter run -d chrome` and
 /// `flutter build web` build lib/main.dart, and the compiled flavor is ignored.
 /// The browser is "ChitChat"; its features follow the app of the phone that
@@ -198,10 +204,17 @@ Future<void> _bootstrapWeb() async {
   final prefs = await SharedPreferences.getInstance();
   final stored = _variantOf(prefs.getString(_webVariantKey));
   F.appFlavor = stored.toFlavor();
-  final dataApp = _useEmulator ? await _connectEmulators(BrandConfig.forWeb(stored)) : Firebase.app();
+  final dataApp = _useEmulator
+      ? await _connectEmulators(BrandConfig.forWeb(stored))
+      : Firebase.app();
   // Firestore keeps its cache in IndexedDB on the web.
-  FirebaseFirestore.instanceFor(app: dataApp, databaseId: kFirestoreDatabaseId).settings =
-      const Settings(persistenceEnabled: true, cacheSizeBytes: 104857600);
+  FirebaseFirestore.instanceFor(
+    app: dataApp,
+    databaseId: kFirestoreDatabaseId,
+  ).settings = const Settings(
+    persistenceEnabled: true,
+    cacheSizeBytes: 104857600,
+  );
   final localDb = await LocalDb.open(); // stores nothing on the web
 
   runApp(
@@ -210,10 +223,13 @@ Future<void> _bootstrapWeb() async {
         brandProvider.overrideWith((ref) {
           final claimed = ref.watch(sessionClaimsProvider).value?.app;
           if (claimed == 'business' || claimed == 'messenger') {
-            if (prefs.getString(_webVariantKey) != claimed) prefs.setString(_webVariantKey, claimed!);
+            if (prefs.getString(_webVariantKey) != claimed)
+              prefs.setString(_webVariantKey, claimed!);
             return BrandConfig.forWeb(_variantOf(claimed));
           }
-          return BrandConfig.forWeb(_variantOf(prefs.getString(_webVariantKey)));
+          return BrandConfig.forWeb(
+            _variantOf(prefs.getString(_webVariantKey)),
+          );
         }),
         firebaseAppProvider.overrideWithValue(dataApp),
         sharedPrefsProvider.overrideWithValue(prefs),

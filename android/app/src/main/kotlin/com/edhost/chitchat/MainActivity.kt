@@ -1,9 +1,12 @@
 package com.edhost.chitchat
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Bundle
+import android.util.Log
 import android.util.Rational
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -25,11 +28,53 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    // Picture-in-picture during a video call (lib/features/calls/widgets/
-    // floating_call.dart CallPip): leaving the app keeps the call in a small
-    // window over other apps.
+    // Picture-in-picture during a video call.
     private var pipEnabled = false
     private var pipChannel: MethodChannel? = null
+
+    // Share shortcut: when the user taps a suggested contact in the Sharesheet,
+    // the intent carries the pre-selected chatId so we skip the picker entirely.
+    private var shortcutChannel: MethodChannel? = null
+
+    /** Extract shortcut target from an intent, or null. */
+    private fun shortcutTarget(i: Intent?): Map<String, String>? {
+        val chatId = i?.getStringExtra("shortcut_chat_id") ?: return null
+        return mapOf(
+            "chatId" to chatId,
+            "uid"    to (i.getStringExtra("shortcut_uid")   ?: ""),
+            "name"   to (i.getStringExtra("shortcut_name")  ?: ""),
+        )
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Log.d("MainActivity", "========================================")
+        Log.d("MainActivity", "onCreate called")
+        logIntent(intent)
+        Log.d("MainActivity", "========================================")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Log.d("MainActivity", "onNewIntent called - Received new intent!")
+        logIntent(intent)
+        setIntent(intent) // Important: update the intent so share_handler sees it.
+        // Push the shortcut target to Dart if the new intent carries one.
+        shortcutTarget(intent)?.let { target ->
+            main.post { shortcutChannel?.invokeMethod("shortcutTarget", target) }
+        }
+    }
+
+    private fun logIntent(intent: Intent?) {
+        if (intent == null) { Log.d("MainActivity", "Intent is null"); return }
+        Log.d("MainActivity", "Action: ${intent.action}")
+        Log.d("MainActivity", "Type: ${intent.type}")
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { Log.d("MainActivity", "EXTRA_TEXT: $it") }
+        intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let {
+            Log.d("MainActivity", "EXTRA_STREAM (multiple): ${it.size} items")
+        }
+        intent.clipData?.let { Log.d("MainActivity", "ClipData: ${it.itemCount} items") }
+    }
 
     @androidx.annotation.RequiresApi(26)
     private fun pipParams(): PictureInPictureParams {
@@ -40,20 +85,27 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Android 12+ enters by itself (setAutoEnterEnabled).
         if (pipEnabled && Build.VERSION.SDK_INT in 26..30) {
             try { enterPictureInPictureMode(pipParams()) } catch (_: Exception) {}
         }
     }
 
-    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipChannel?.invokeMethod("changed", isInPictureInPictureMode)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chitchat/pip").also { ch ->
+
+        // ── Picture-in-picture ────────────────────────────────────────────────
+        pipChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "chitchat/pip",
+        ).also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "setEnabled" -> {
@@ -63,39 +115,44 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(null)
                     }
+                    // Dart calls this when it knows the user is leaving the app
+                    // during a live video call (AppLifecycleState.paused).
+                    // This guarantees PiP on all API levels without relying on
+                    // the race-prone autoEnterEnabled path alone.
+                    "enter" -> {
+                        if (pipEnabled && Build.VERSION.SDK_INT >= 26) {
+                            try { enterPictureInPictureMode(pipParams()) } catch (_: Exception) {}
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
         }
 
-        // Screen sharing (see ScreenShareService): CallController starts the
-        // mediaProjection foreground service after the user accepts the capture
-        // prompt and before it publishes the screen; startService answers true
-        // once the service is in the foreground.
+        // ── Screen sharing (MediaProjection foreground service) ───────────────
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "chitchat/screen_share"
+            "chitchat/screen_share",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "startService" -> ScreenShareService.start(applicationContext) { ok -> result.success(ok) }
-                "stopService" -> {
-                    ScreenShareService.stop(applicationContext)
-                    result.success(null)
-                }
+                "stopService" -> { ScreenShareService.stop(applicationContext); result.success(null) }
                 else -> result.notImplemented()
             }
         }
 
-        // Status video trimming, same contract as the iOS VideoEditChannel
-        // (AppDelegate.swift): thumbnails(path, count, height), trim(path, startMs, endMs).
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chitchat/video_edit").setMethodCallHandler { call, result ->
+        // ── Video editing (thumbnails / trim / concatAudio) ───────────────────
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "chitchat/video_edit",
+        ).setMethodCallHandler { call, result ->
             val path = call.argument<String>("path")
             if (path == null) {
                 result.error("bad_args", "path is required", null)
                 return@setMethodCallHandler
             }
             when (call.method) {
-                // Voice note recorded with pauses: one .m4a from its segments.
                 "concatAudio" -> {
                     val paths = call.argument<List<String>>("paths") ?: listOf(path)
                     worker.execute {
@@ -103,7 +160,7 @@ class MainActivity : FlutterActivity() {
                             val out = concatAudio(paths)
                             main.post { result.success(out) }
                         } catch (e: Exception) {
-                            main.post { result.error("concat_failed", e.message ?: "Could not join the recording", null) }
+                            main.post { result.error("concat_failed", e.message ?: "Could not join", null) }
                         }
                     }
                 }
@@ -138,13 +195,59 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // ── Share Shortcuts (Android Direct Share / Sharing Shortcuts row) ────
+        // Dart pushes ranked conversations so they appear in the Sharesheet.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "chitchat/shortcuts",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "push" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val list = call.arguments as? List<Map<String, Any?>> ?: emptyList()
+                    worker.execute {
+                        ShareShortcutsManager.push(applicationContext, list)
+                        main.post { result.success(null) }
+                    }
+                }
+                "clear" -> {
+                    worker.execute {
+                        ShareShortcutsManager.clear(applicationContext)
+                        main.post { result.success(null) }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // ── Shortcut target channel ───────────────────────────────────────────
+        // When the user taps a suggested contact shortcut in the Sharesheet,
+        // this channel delivers the pre-selected chatId/uid/name to Dart so the
+        // share sheet can send directly without the user tapping again.
+        shortcutChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "chitchat/shortcut_target",
+        ).also { ch ->
+            // Dart calls getInitial() once on startup to pick up the target
+            // that was present when the Flutter engine first started.
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitial" -> result.success(shortcutTarget(intent))
+                    else -> result.notImplemented()
+                }
+            }
+        }
     }
+
+    // ── Private helpers ───────────────────────────────────────────────────────
 
     private fun thumbnails(path: String, count: Int, height: Int): List<ByteArray> {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(path)
-            val durationUs = (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L) * 1000
+            val durationUs = (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLong() ?: 0L) * 1000
             val out = ArrayList<ByteArray>()
             for (i in 0 until count) {
                 val t = (durationUs * (i + 0.5) / count).toLong()
@@ -163,13 +266,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /**
-     * Copies the samples between [startUs] and [endUs] into a new MP4 with
-     * MediaExtractor + MediaMuxer: no re-encode, so it is fast and keeps the
-     * quality. The cut starts at the key frame at or before [startUs].
-     */
-    /// AAC segments (same recorder settings) appended into one MPEG-4 file,
-    /// without re-encoding. Each segment starts one AAC frame after the last.
+    /** AAC segments appended without re-encoding into one MPEG-4 file. */
     private fun concatAudio(paths: List<String>): String {
         val outFile = File(cacheDir, "voice_${UUID.randomUUID()}.m4a")
         val muxer = MediaMuxer(outFile.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -183,7 +280,8 @@ class MainActivity : FlutterActivity() {
                 try {
                     extractor.setDataSource(p)
                     val index = (0 until extractor.trackCount).firstOrNull {
-                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)
+                            ?.startsWith("audio/") == true
                     } ?: continue
                     val format = extractor.getTrackFormat(index)
                     extractor.selectTrack(index)
@@ -191,7 +289,8 @@ class MainActivity : FlutterActivity() {
                         track = muxer.addTrack(format)
                         muxer.start()
                     }
-                    val rate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 22050
+                    val rate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                        format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 22050
                     val frameUs = 1024L * 1_000_000L / rate
                     var lastUs = -frameUs
                     while (true) {
@@ -217,6 +316,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** No re-encode passthrough trim using MediaExtractor + MediaMuxer. */
     private fun trim(path: String, startUs: Long, endUs: Long): String {
         val outFile = File(cacheDir, "trim_${UUID.randomUUID()}.mp4")
         val extractor = MediaExtractor()
@@ -239,7 +339,8 @@ class MainActivity : FlutterActivity() {
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(path)
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?.let { muxer.setOrientationHint(it) }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                    ?.toIntOrNull()?.let { muxer.setOrientationHint(it) }
             } finally {
                 retriever.release()
             }
@@ -258,7 +359,8 @@ class MainActivity : FlutterActivity() {
                 val track = trackMap[extractor.sampleTrackIndex]
                 if (track != null) {
                     info.presentationTimeUs = maxOf(0L, t - firstUs)
-                    info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                     muxer.writeSampleData(track, buffer, info)
                 }
                 extractor.advance()

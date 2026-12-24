@@ -79,6 +79,50 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
   }
 
   const profile = await db.collection('users').doc(uid).get();
+
+  // ── App-variant enforcement ──────────────────────────────────────────────
+  // On every sign-in (not only on first registration) we update the user
+  // document so that:
+  //   1. accountType always matches the app they are signing into.
+  //   2. registeredApp is set so businessFor() can bootstrap the dashboard
+  //      even if accountType was written as 'personal' by an earlier session.
+  //   3. activeApp records which app this user is currently signed into.
+  //
+  // One phone number, one app at a time rule is enforced here server-side:
+  // the custom-token claim carries `app`, which the session gate and
+  // businessFor() read. Any session using a token from the other app becomes
+  // unauthorised the moment they re-sign-in here because the Firestore rules
+  // read activeApp and the new token carries a different app claim.
+  if (profile.exists) {
+    const isBusiness = challenge.app === 'business';
+    const updatePayload: Record<string, unknown> = {
+      activeApp: challenge.app,
+      registeredApp: challenge.app,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    // Update accountType only when the user is switching to or already on Business.
+    // Switching back to Messenger keeps accountType as-is so business data is not lost.
+    if (isBusiness) {
+      updatePayload['accountType'] = 'business';
+      // If the business sub-object is missing (Messenger-registered user opening Business),
+      // seed it so the auto-responder, work schedule etc. have somewhere to live.
+      if (!profile.get('business')) {
+        const displayName = profile.get('displayName') as string | undefined ?? 'My Business';
+        updatePayload['business'] = {
+          name: displayName,
+          email: null,
+          website: null,
+          industry: null,
+          address: null,
+          timezone: 'Africa/Johannesburg',
+          workSchedule: null,
+          autoResponder: { enabled: false, message: '' },
+        };
+      }
+    }
+    await db.collection('users').doc(uid).update(updatePayload);
+  }
+
   const faceExempt = isFaceLoginExempt(challenge.phone);
   const customToken = await auth.createCustomToken(uid, {
     app: challenge.app,

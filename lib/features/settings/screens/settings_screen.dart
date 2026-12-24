@@ -82,6 +82,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         Routes.linkedDevices,
         keywords: 'companion qr',
       ),
+      const _Item(
+        Icons.lock_outline_rounded,
+        'App security',
+        Routes.appSecurity,
+        keywords: 'pin biometrics fingerprint face lock unlock',
+      ),
     ];
     final account = [
       if (!companion)

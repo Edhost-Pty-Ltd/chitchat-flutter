@@ -37,6 +37,11 @@ import '../features/settings/screens/account_screen.dart';
 import '../features/settings/screens/preferences_screens.dart';
 import '../features/settings/screens/privacy_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
+import '../features/security/screens/pin_settings_screen.dart';
+import '../features/business/screens/subscription_screen.dart';
+import '../features/business/screens/checkout_screen.dart';
+import '../features/business/screens/order_tracking_screen.dart';
+import '../features/business/domain/cart.dart';
 import '../features/status/screens/my_statuses_screen.dart';
 import '../features/status/screens/status_composer_screen.dart';
 import '../features/status/screens/status_viewer_screen.dart';
@@ -46,7 +51,13 @@ import 'home_shell.dart';
 
 final _rootKey = GlobalKey<NavigatorState>(debugLabel: 'root');
 
-const _authPaths = {Routes.welcome, Routes.start, Routes.signIn, Routes.otp, Routes.linkThisDevice};
+const _authPaths = {
+  Routes.welcome,
+  Routes.start,
+  Routes.signIn,
+  Routes.otp,
+  Routes.linkThisDevice,
+};
 
 /// Re-runs redirects when the session or accepted terms change.
 class _RouterRefresh extends ChangeNotifier {
@@ -63,9 +74,12 @@ String? _deepLink(Uri uri) {
     if (uri.scheme == 'chitchat' && uri.host.isNotEmpty) uri.host,
     ...uri.pathSegments.where((s) => s.isNotEmpty),
   ];
-  if (segments.length == 2 && segments[0] == 'join') return Routes.joinGroup(segments[1]);
-  if (segments.length == 2 && segments[0] == 'meet') return Routes.meeting(segments[1]);
-  if (segments.length == 2 && segments[0] == 'user') return Routes.user(segments[1]);
+  if (segments.length == 2 && segments[0] == 'join')
+    return Routes.joinGroup(segments[1]);
+  if (segments.length == 2 && segments[0] == 'meet')
+    return Routes.meeting(segments[1]);
+  if (segments.length == 2 && segments[0] == 'user')
+    return Routes.user(segments[1]);
   return null;
 }
 
@@ -78,8 +92,11 @@ GoRouter buildAppRouter(Ref ref) {
   final refresh = _RouterRefresh(ref);
   ref.onDispose(refresh.dispose);
 
-  GoRoute modal(String path, Widget Function(GoRouterState s) build) =>
-      GoRoute(path: path, parentNavigatorKey: _rootKey, builder: (_, s) => build(s));
+  GoRoute modal(String path, Widget Function(GoRouterState s) build) => GoRoute(
+    path: path,
+    parentNavigatorKey: _rootKey,
+    builder: (_, s) => build(s),
+  );
 
   final tabs = <HomeTab>[
     if (f.status) HomeTab.updates,
@@ -91,52 +108,96 @@ GoRouter buildAppRouter(Ref ref) {
   ];
 
   StatefulShellBranch branch(HomeTab tab) => switch (tab) {
-        HomeTab.updates => StatefulShellBranch(routes: [
-            GoRoute(path: Routes.updates, builder: (_, _) => const UpdatesScreen(), routes: [
-              modal('new', (_) => const StatusComposerScreen()),
-              modal('mine', (_) => const MyStatusesScreen()),
-              modal('view/:owner', (s) => StatusViewerScreen(
-                    ownerUid: s.pathParameters['owner']!,
-                    startStatusId: s.uri.queryParameters['start'],
-                    queue: (s.extra as List?)?.whereType<String>().toList() ?? const [],
-                  )),
-            ]),
-          ]),
-        HomeTab.calls => StatefulShellBranch(routes: [GoRoute(path: Routes.calls, builder: (_, _) => const CallsScreen())]),
-        HomeTab.calendar => StatefulShellBranch(routes: [
-            GoRoute(path: Routes.calendar, builder: (_, _) => const CalendarScreen(), routes: [
-              // extra (from a group chat): {participants, title, chatId}.
-              modal('new', (s) {
-                final x = s.extra is Map ? s.extra! as Map : const {};
-                return NewMeetingScreen(
-                  initialParticipants: (x['participants'] as List?)?.whereType<String>().toList() ?? const [],
-                  initialTitle: x['title'] as String?,
-                  chatId: x['chatId'] as String?,
-                );
-              }),
-            ]),
-          ]),
-        HomeTab.chats => StatefulShellBranch(routes: [
-            GoRoute(path: Routes.chats, builder: (_, _) => const ChatsScreen(), routes: [
-              modal('archived', (_) => const ChatsScreen(archived: true)),
-            ]),
-          ]),
-        HomeTab.dashboard => StatefulShellBranch(routes: [GoRoute(path: Routes.dashboard, builder: (_, _) => const DashboardScreen())]),
-        HomeTab.you => StatefulShellBranch(routes: [
-            GoRoute(path: Routes.settings, builder: (_, _) => const SettingsScreen(), routes: [
-              modal('profile', (_) => const EditProfileScreen()),
-              modal('account', (_) => const AccountScreen()),
-              modal('account/change-number', (_) => const ChangeNumberScreen()),
-              modal('privacy', (_) => const PrivacyScreen()),
-              modal('privacy/blocked', (_) => const BlockedScreen()),
-              modal('notifications', (_) => const NotificationsScreen()),
-              modal('appearance', (_) => const AppearanceScreen()),
-              modal('storage', (_) => const StorageScreen()),
-              modal('about', (_) => const AboutScreen()),
-              modal('linked-devices', (_) => const LinkedDevicesScreen()),
-            ]),
-          ]),
-      };
+    HomeTab.updates => StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: Routes.updates,
+          builder: (_, _) => const UpdatesScreen(),
+          routes: [
+            modal('new', (_) => const StatusComposerScreen()),
+            modal('mine', (_) => const MyStatusesScreen()),
+            modal(
+              'view/:owner',
+              (s) => StatusViewerScreen(
+                ownerUid: s.pathParameters['owner']!,
+                startStatusId: s.uri.queryParameters['start'],
+                queue:
+                    (s.extra as List?)?.whereType<String>().toList() ??
+                    const [],
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+    HomeTab.calls => StatefulShellBranch(
+      routes: [
+        GoRoute(path: Routes.calls, builder: (_, _) => const CallsScreen()),
+      ],
+    ),
+    HomeTab.calendar => StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: Routes.calendar,
+          builder: (_, _) => const CalendarScreen(),
+          routes: [
+            // extra (from a group chat): {participants, title, chatId}.
+            modal('new', (s) {
+              final x = s.extra is Map ? s.extra! as Map : const {};
+              return NewMeetingScreen(
+                initialParticipants:
+                    (x['participants'] as List?)
+                        ?.whereType<String>()
+                        .toList() ??
+                    const [],
+                initialTitle: x['title'] as String?,
+                chatId: x['chatId'] as String?,
+              );
+            }),
+          ],
+        ),
+      ],
+    ),
+    HomeTab.chats => StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: Routes.chats,
+          builder: (_, _) => const ChatsScreen(),
+          routes: [modal('archived', (_) => const ChatsScreen(archived: true))],
+        ),
+      ],
+    ),
+    HomeTab.dashboard => StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: Routes.dashboard,
+          builder: (_, _) => const DashboardScreen(),
+        ),
+      ],
+    ),
+    HomeTab.you => StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: Routes.settings,
+          builder: (_, _) => const SettingsScreen(),
+          routes: [
+            modal('profile', (_) => const EditProfileScreen()),
+            modal('account', (_) => const AccountScreen()),
+            modal('account/change-number', (_) => const ChangeNumberScreen()),
+            modal('privacy', (_) => const PrivacyScreen()),
+            modal('privacy/blocked', (_) => const BlockedScreen()),
+            modal('notifications', (_) => const NotificationsScreen()),
+            modal('appearance', (_) => const AppearanceScreen()),
+            modal('storage', (_) => const StorageScreen()),
+            modal('about', (_) => const AboutScreen()),
+            modal('linked-devices', (_) => const LinkedDevicesScreen()),
+            modal('security', (_) => const PinSettingsScreen()),
+            modal('subscription', (_) => const SubscriptionScreen()),
+          ],
+        ),
+      ],
+    ),
+  };
 
   return GoRouter(
     navigatorKey: _rootKey,
@@ -152,16 +213,25 @@ GoRouter buildAppRouter(Ref ref) {
       final loc = state.matchedLocation;
       // Where to continue once the session is ready (deep links at cold start).
       final from = state.uri.queryParameters['from'];
-      String resume() => (from != null && from.startsWith('/') && !from.startsWith(Routes.splash)) ? from : Routes.chats;
+      String resume() =>
+          (from != null &&
+              from.startsWith('/') &&
+              !from.startsWith(Routes.splash))
+          ? from
+          : Routes.chats;
 
       switch (session) {
         case SessionLoading() || SessionError():
           if (loc == Routes.splash) return null;
-          return Uri(path: Routes.splash, queryParameters: {'from': state.uri.toString()}).toString();
+          return Uri(
+            path: Routes.splash,
+            queryParameters: {'from': state.uri.toString()},
+          ).toString();
         case SignedOut():
           if (!terms) return loc == Routes.welcome ? null : Routes.welcome;
           // The web signs in only by linking to a phone (QR code).
-          if (kIsWeb) return loc == Routes.linkThisDevice ? null : Routes.linkThisDevice;
+          if (kIsWeb)
+            return loc == Routes.linkThisDevice ? null : Routes.linkThisDevice;
           return _authPaths.contains(loc) ? null : Routes.start;
         case NeedsFace():
           return loc == Routes.face ? null : Routes.face;
@@ -170,54 +240,142 @@ GoRouter buildAppRouter(Ref ref) {
         case SignedIn():
           if (loc == Routes.splash) return resume();
           // Chats is the first page after sign-in and the face check.
-          if (_authPaths.contains(loc) || loc == Routes.setupProfile || loc == Routes.face) return Routes.chats;
+          if (_authPaths.contains(loc) ||
+              loc == Routes.setupProfile ||
+              loc == Routes.face)
+            return Routes.chats;
           return null;
       }
     },
     errorBuilder: (_, s) => Scaffold(
       appBar: AppBar(),
-      body: EmptyState(icon: Icons.link_off, title: 'Page not found', message: s.uri.toString()),
+      body: EmptyState(
+        icon: Icons.link_off,
+        title: 'Page not found',
+        message: s.uri.toString(),
+      ),
     ),
     routes: [
       GoRoute(path: Routes.splash, builder: (_, _) => const SplashScreen()),
       GoRoute(path: Routes.welcome, builder: (_, _) => const WelcomeScreen()),
       GoRoute(path: Routes.start, builder: (_, _) => const QuickSignInScreen()),
-      GoRoute(path: Routes.signIn, builder: (_, s) => PhoneScreen(newNumber: s.uri.queryParameters['new'] == '1')),
+      GoRoute(
+        path: Routes.signIn,
+        builder: (_, s) =>
+            PhoneScreen(newNumber: s.uri.queryParameters['new'] == '1'),
+      ),
       GoRoute(path: Routes.otp, builder: (_, _) => const OtpScreen()),
-      GoRoute(path: Routes.face, builder: (_, _) => const FaceVerificationScreen()),
-      GoRoute(path: Routes.linkThisDevice, builder: (_, _) => const LinkThisDeviceScreen()),
-      GoRoute(path: Routes.setupProfile, builder: (_, _) => const ProfileSetupScreen()),
+      GoRoute(
+        path: Routes.face,
+        builder: (_, _) => const FaceVerificationScreen(),
+      ),
+      GoRoute(
+        path: Routes.linkThisDevice,
+        builder: (_, _) => const LinkThisDeviceScreen(),
+      ),
+      GoRoute(
+        path: Routes.setupProfile,
+        builder: (_, _) => const ProfileSetupScreen(),
+      ),
       StatefulShellRoute(
         builder: (_, _, shell) => shell,
         navigatorContainerBuilder: (_, shell, children) => HomeShell(
           shell: shell,
           tabs: tabs,
-          child: AnimatedBranches(index: shell.currentIndex, children: children),
+          child: AnimatedBranches(
+            index: shell.currentIndex,
+            children: children,
+          ),
         ),
         branches: [for (final t in tabs) branch(t)],
       ),
       // Full-screen pages above the tab bar.
-      GoRoute(path: '/chat/:chatId', builder: (_, s) => ChatScreen(chatId: s.pathParameters['chatId']!), routes: [
-        GoRoute(path: 'info', builder: (_, s) => ChatInfoScreen(chatId: s.pathParameters['chatId']!)),
-        GoRoute(path: 'media', builder: (_, s) => ChatMediaScreen(chatId: s.pathParameters['chatId']!)),
-      ]),
-      GoRoute(path: '/user/:uid', builder: (_, s) => UserProfileScreen(uid: s.pathParameters['uid']!)),
-      GoRoute(path: '/join/:code', builder: (_, s) => JoinGroupScreen(code: s.pathParameters['code']!)),
-      GoRoute(path: '/meet/:id', redirect: (_, s) => Routes.meeting(s.pathParameters['id']!)),
-      GoRoute(path: '/meeting/:id', builder: (_, s) => MeetingScreen(meetingId: s.pathParameters['id']!)),
-      GoRoute(path: '/call/:callId', builder: (_, s) => CallScreen(callId: s.pathParameters['callId']!)),
+      GoRoute(
+        path: '/chat/:chatId',
+        builder: (_, s) => ChatScreen(chatId: s.pathParameters['chatId']!),
+        routes: [
+          GoRoute(
+            path: 'info',
+            builder: (_, s) =>
+                ChatInfoScreen(chatId: s.pathParameters['chatId']!),
+          ),
+          GoRoute(
+            path: 'media',
+            builder: (_, s) =>
+                ChatMediaScreen(chatId: s.pathParameters['chatId']!),
+          ),
+        ],
+      ),
+      GoRoute(
+        path: '/user/:uid',
+        builder: (_, s) => UserProfileScreen(uid: s.pathParameters['uid']!),
+      ),
+      GoRoute(
+        path: '/join/:code',
+        builder: (_, s) => JoinGroupScreen(code: s.pathParameters['code']!),
+      ),
+      GoRoute(
+        path: '/meet/:id',
+        redirect: (_, s) => Routes.meeting(s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/meeting/:id',
+        builder: (_, s) => MeetingScreen(meetingId: s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/call/:callId',
+        builder: (_, s) => CallScreen(callId: s.pathParameters['callId']!),
+      ),
       GoRoute(path: Routes.newChat, builder: (_, _) => const NewChatScreen()),
-      GoRoute(path: Routes.contacts, builder: (_, s) => NewChatScreen(callMode: s.extra == 'call')),
+      GoRoute(
+        path: Routes.contacts,
+        builder: (_, s) => NewChatScreen(callMode: s.extra == 'call'),
+      ),
       GoRoute(path: Routes.newGroup, builder: (_, _) => const NewGroupScreen()),
       if (brand.isBusiness) ...[
-        GoRoute(path: Routes.businessProfile, builder: (_, _) => const EditProfileScreen()),
-        if (f.catalog) GoRoute(path: Routes.catalog, builder: (_, _) => const CatalogScreen()),
+        GoRoute(
+          path: Routes.businessProfile,
+          builder: (_, _) => const EditProfileScreen(),
+        ),
+        if (f.catalog)
+          GoRoute(
+            path: Routes.catalog,
+            builder: (_, _) => const CatalogScreen(),
+          ),
         if (f.broadcast)
-          GoRoute(path: Routes.broadcasts, builder: (_, _) => const BroadcastsScreen(), routes: [
-            GoRoute(path: ':id', builder: (_, s) => BroadcastComposeScreen(listId: s.pathParameters['id']!)),
-          ]),
-        if (f.chatLabels) GoRoute(path: Routes.labels, builder: (_, _) => const LabelsScreen()),
+          GoRoute(
+            path: Routes.broadcasts,
+            builder: (_, _) => const BroadcastsScreen(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, s) =>
+                    BroadcastComposeScreen(listId: s.pathParameters['id']!),
+              ),
+            ],
+          ),
+        if (f.chatLabels)
+          GoRoute(path: Routes.labels, builder: (_, _) => const LabelsScreen()),
       ],
+      // E-commerce flow: checkout + order tracking (available to all flavors via chat context)
+      GoRoute(
+        path: Routes.checkout,
+        builder: (_, s) => CheckoutScreen(
+          sellerId: s.uri.queryParameters['seller'],
+          chatId: s.uri.queryParameters['chat'],
+        ),
+      ),
+      GoRoute(
+        path: '/orders/:orderId',
+        builder: (_, s) {
+          final order = s.extra as Order?;
+          if (order == null) {
+            // Fallback: deep-link with no extra — navigate back
+            return const Scaffold(body: Center(child: Text('Order not found')));
+          }
+          return OrderTrackingScreen(order: order);
+        },
+      ),
     ],
   );
 }

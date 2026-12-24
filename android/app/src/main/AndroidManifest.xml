@@ -9,6 +9,12 @@
   <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <!-- flutter_callkit_incoming: manage calls via Telecom API, turn on screen,
+       suppress DND for the ringer, and disable the keyguard on the call screen. -->
+  <uses-permission android:name="android.permission.MANAGE_OWN_CALLS"/>
+  <uses-permission android:name="android.permission.TURN_SCREEN_ON"/>
+  <uses-permission android:name="android.permission.DISABLE_KEYGUARD"/>
+  <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
   <!-- Foreground services: microphone (voice/video calls), camera (video calls),
        mediaProjection (screen sharing), phoneCall (native call UI / CallKit) -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -51,8 +57,10 @@
     <activity android:name="com.faceAI.demo.UVCCamera.search.FaceSearch_UVCCameraActivity" tools:node="remove"/>
     <activity android:name="com.faceAI.demo.UVCCamera.verify.FaceVerify_UVCCameraActivity" tools:node="remove"/>
     <activity android:name="com.faceAI.demo.UVCCamera.addFace.AddFace_UVCCameraActivity" tools:node="remove"/>
-    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleInstance" android:taskAffinity="" android:theme="@style/LaunchTheme" android:showWhenLocked="true" android:turnScreenOn="true" android:supportsPictureInPicture="true" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|screenLayout" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleInstance" android:taskAffinity="" android:theme="@style/LaunchTheme" android:showWhenLocked="true" android:turnScreenOn="true" android:supportsPictureInPicture="true" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|screenLayout|navigation|colorMode" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize">
       <meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme"/>
+      <!-- Direct Share / Sharing Shortcuts row in the Android Sharesheet (API 25+) -->
+      <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
@@ -132,8 +140,12 @@
          the SecurityException is thrown if no running foreground service
          declares mediaProjection at the moment getMediaProjection() fires. -->
     <service android:name="io.livekit.android.LiveKitForegroundService" android:foregroundServiceType="microphone|camera|mediaProjection" android:stopWithTask="false" android:exported="false" tools:node="merge"/>
-    <!-- flutter_callkit_incoming foreground service (ringing while locked). -->
-    <service android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingService" android:foregroundServiceType="microphone" android:exported="false" tools:node="merge"/>
+    <!-- flutter_callkit_incoming foreground service (ringing while locked).
+         The plugin's service is CallkitNotificationService with phoneCall|microphone|camera.
+         We also override the deprecated CallkitIncomingService name used by older plugin
+         versions so that the merge does not error on a clean build. -->
+    <service android:name="com.hiennv.flutter_callkit_incoming.CallkitNotificationService" android:foregroundServiceType="phoneCall|microphone|camera" android:stopWithTask="false" android:exported="true" tools:node="merge"/>
+    <service android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingService" android:foregroundServiceType="phoneCall|microphone" android:exported="false" tools:node="merge"/>
     <!-- Screen sharing in calls. Android 10+ only allows screen capture while a
          foreground service of type mediaProjection runs; Android 14+ only lets
          it start after the user accepts the capture prompt. CallController

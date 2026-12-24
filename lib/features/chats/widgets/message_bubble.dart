@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+
+import 'package:flutter/gestures.dart';
+
 import '../../../core/media/video_edit.dart';
+import '../../../core/utils/link_preview.dart';
 
 import 'package:chat_bubbles/chat_bubbles.dart';
 import 'package:flutter_linkify/flutter_linkify.dart';
@@ -26,7 +30,8 @@ import '../../../core/widgets/media_thumbnail.dart';
 import '../../calls/providers/call_controller.dart';
 import '../../media/screens/chat_media_viewer.dart';
 import '../../calendar/data/meeting_repository.dart' show meetingProvider;
-import '../providers/chat_providers.dart' show messagesProvider, PendingUpload, uploadQueueProvider;
+import '../providers/chat_providers.dart'
+    show messagesProvider, PendingUpload, uploadQueueProvider;
 import '../../media/widgets/storage_image.dart';
 import '../../../core/widgets/avatar.dart';
 import '../../contacts/data/contacts_repository.dart';
@@ -83,7 +88,12 @@ class BubbleShell extends StatelessWidget {
       bottomRight: Radius.circular(isMine ? 5 : Radii.bubble),
     );
     return Padding(
-      padding: EdgeInsets.only(left: isMine ? 56 : 8, right: isMine ? 8 : 56, top: 2, bottom: 2),
+      padding: EdgeInsets.only(
+        left: isMine ? 56 : 8,
+        right: isMine ? 8 : 56,
+        top: 2,
+        bottom: 2,
+      ),
       child: Align(
         alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
         child: ConstrainedBox(
@@ -98,10 +108,17 @@ class BubbleShell extends StatelessWidget {
                 padding: padding,
                 child: senderUid == null
                     ? child
-                    : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                        Padding(padding: const EdgeInsets.only(left: 2, bottom: 2), child: SenderLine(uid: senderUid!)),
-                        child,
-                      ]),
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(left: 2, bottom: 2),
+                            child: SenderLine(uid: senderUid!),
+                          ),
+                          child,
+                        ],
+                      ),
               ),
             ),
           ),
@@ -122,17 +139,42 @@ class SenderLine extends ConsumerWidget {
     final saved = ref.watch(savedNameProvider(uid));
     final profile = ref.watch(userProfileProvider(uid)).value;
     final colour = _senderColour(uid);
-    final name = saved?.isNotEmpty == true ? saved! : '~ ${profile?.displayName.trim().isNotEmpty == true ? profile!.displayName.trim() : (profile?.phoneNumber ?? '')}';
-    final phone = saved?.isNotEmpty == true || profile?.displayName.trim().isEmpty != false ? null : profile?.phoneNumber;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Flexible(
-        child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: colour, fontWeight: FontWeight.w700, fontSize: 13.5)),
-      ),
-      if (phone != null) ...[
-        const SizedBox(width: 14),
-        Text(phone, maxLines: 1, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12.5)),
+    final name = saved?.isNotEmpty == true
+        ? saved!
+        : '~ ${profile?.displayName.trim().isNotEmpty == true ? profile!.displayName.trim() : (profile?.phoneNumber ?? '')}';
+    final phone =
+        saved?.isNotEmpty == true ||
+            profile?.displayName.trim().isEmpty != false
+        ? null
+        : profile?.phoneNumber;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: colour,
+              fontWeight: FontWeight.w700,
+              fontSize: 13.5,
+            ),
+          ),
+        ),
+        if (phone != null) ...[
+          const SizedBox(width: 14),
+          Text(
+            phone,
+            maxLines: 1,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: 12.5,
+            ),
+          ),
+        ],
       ],
-    ]);
+    );
   }
 }
 
@@ -143,13 +185,24 @@ class _SenderAvatar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(userProfileProvider(uid)).value;
-    return Avatar(name: ref.watch(displayNameProvider(uid)), photoPath: profile?.photoPath, size: 30);
+    return Avatar(
+      name: ref.watch(displayNameProvider(uid)),
+      photoPath: profile?.photoPath,
+      size: 30,
+    );
   }
 }
 
 /// "edited 17:12 ✓✓" in the bubble's bottom-right corner.
 class _Meta extends StatelessWidget {
-  const _Meta({required this.ts, required this.edited, required this.isMine, required this.delivery, required this.color, required this.onDark});
+  const _Meta({
+    required this.ts,
+    required this.edited,
+    required this.isMine,
+    required this.delivery,
+    required this.color,
+    required this.onDark,
+  });
   final String ts;
   final bool edited;
   final bool isMine;
@@ -158,38 +211,109 @@ class _Meta extends StatelessWidget {
   final bool onDark;
 
   @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-        if (edited) Text('edited  ', style: TextStyle(fontSize: 11, color: color, fontStyle: FontStyle.italic)),
-        Text(ts, style: TextStyle(fontSize: 11, color: color)),
-        if (isMine) ...[const SizedBox(width: 3), DeliveryTicks(delivery, size: 15, onDark: onDark)],
-      ]);
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (edited)
+        Text(
+          'edited  ',
+          style: TextStyle(
+            fontSize: 11,
+            color: color,
+            fontStyle: FontStyle.italic,
+          ),
+        ),
+      Text(ts, style: TextStyle(fontSize: 11, color: color)),
+      if (isMine) ...[
+        const SizedBox(width: 3),
+        DeliveryTicks(delivery, size: 15, onDark: onDark),
+      ],
+    ],
+  );
 }
 
 /// Message text with the time tucked after the last line (WhatsApp): a
 /// blank space the size of the meta row ends the text, and the meta sits in
 /// the bottom-right corner over it. Long text wraps above it naturally.
+/// When [linkStyle] is supplied, any http(s) URLs in [text] are rendered
+/// as tappable links — identical layout geometry in both cases.
 class _TextWithMeta extends StatelessWidget {
-  const _TextWithMeta({required this.text, required this.style, required this.meta, required this.metaWidth});
+  const _TextWithMeta({
+    required this.text,
+    required this.style,
+    required this.meta,
+    required this.metaWidth,
+    this.linkStyle,
+  });
   final String text;
   final TextStyle style;
+
+  /// If non-null, URLs are detected and rendered with this style + tap-to-open.
+  final TextStyle? linkStyle;
   final Widget meta;
   final double metaWidth;
 
-  @override
-  Widget build(BuildContext context) => Stack(children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 2),
-          child: Text.rich(TextSpan(text: text, style: style, children: [
-            WidgetSpan(child: SizedBox(width: metaWidth + 8, height: 12)),
-          ])),
+  static final _urlRe = RegExp(r'https?://[^\s]+');
+
+  List<InlineSpan> _buildSpans(BuildContext context) {
+    final ls = linkStyle;
+    if (ls == null) {
+      // No link detection — single text span (original behaviour).
+      return [TextSpan(text: text, style: style)];
+    }
+
+    final spans = <InlineSpan>[];
+    int cursor = 0;
+    for (final m in _urlRe.allMatches(text)) {
+      if (m.start > cursor) {
+        spans.add(
+          TextSpan(text: text.substring(cursor, m.start), style: style),
+        );
+      }
+      final url = m.group(0)!;
+      spans.add(
+        TextSpan(
+          text: url,
+          style: ls,
+          recognizer: TapGestureRecognizer()
+            ..onTap = () =>
+                launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
         ),
-        Positioned(right: 0, bottom: 0, child: meta),
-      ]);
+      );
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor), style: style));
+    }
+    return spans;
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 2),
+        child: Text.rich(
+          TextSpan(
+            children: [
+              ..._buildSpans(context),
+              // Invisible spacer: pushes the last line wide enough that the
+              // absolutely-positioned timestamp never overlaps any word.
+              WidgetSpan(child: SizedBox(width: metaWidth + 8, height: 12)),
+            ],
+          ),
+        ),
+      ),
+      Positioned(right: 0, bottom: 0, child: meta),
+    ],
+  );
 }
 
 double _metaWidth(String ts, {required bool edited, required bool isMine}) =>
     ts.length * 6.6 + (edited ? 42 : 0) + (isMine ? 19 : 0);
 
+/// Like [_TextWithMeta] but uses [Linkify] so URLs are tappable.
+/// A [WidgetSpan] spacer at the end of the text reserves the exact width of
 Color _senderColour(String uid) {
   const colours = [
     Color(0xFF1E88E5),
@@ -278,7 +402,10 @@ class MessageBubble extends ConsumerWidget {
     }
     // "Paballo completed cake and socks · 2/7": centred, like a notice.
     if (m.type == MessageType.tasks && m.subtype == 'update') {
-      return GestureDetector(onLongPress: onLongPress, child: TaskUpdateNotice(message: m));
+      return GestureDetector(
+        onLongPress: onLongPress,
+        child: TaskUpdateNotice(message: m),
+      );
     }
 
     final bg = _bubbleBg(context, isMine, brand);
@@ -328,10 +455,7 @@ class MessageBubble extends ConsumerWidget {
         clipBehavior: Clip.none,
         children: [
           // Reserve vertical room so the overhanging reaction never covers the next message.
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: bubble,
-          ),
+          Padding(padding: const EdgeInsets.only(bottom: 16), child: bubble),
           Positioned(
             bottom: 0,
             right: isMine ? 10 : null,
@@ -362,17 +486,27 @@ class MessageBubble extends ConsumerWidget {
 
     // ── Group: sender's avatar beside the last message of their run ───────
     if (showSender && !isMine) {
-      bubble = Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 8, bottom: 3),
-          child: SizedBox(width: 30, height: 30, child: lastInRun ? _SenderAvatar(uid: m.senderId) : null),
-        ),
-        Expanded(child: bubble),
-      ]);
+      bubble = Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 8, bottom: 3),
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: lastInRun ? _SenderAvatar(uid: m.senderId) : null,
+            ),
+          ),
+          Expanded(child: bubble),
+        ],
+      );
     }
 
     // ── Swipe to reply (SwipeableBubble) ────────────────────────────────────
-    return ReplySwipe(message: m, child: GestureDetector(onLongPress: onLongPress, child: bubble));
+    return ReplySwipe(
+      message: m,
+      child: GestureDetector(onLongPress: onLongPress, child: bubble),
+    );
   }
 
   // ── Dispatch to the right bubble widget ────────────────────────────────────
@@ -398,18 +532,27 @@ class MessageBubble extends ConsumerWidget {
         isMine: isMine,
         color: bg,
         senderUid: _named ? m.senderId : null,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Ionicons.banOutline, size: 16, color: meta),
-          const SizedBox(width: 6),
-          Flexible(
-            child: _TextWithMeta(
-              text: isMine ? 'You deleted this message' : 'This message was deleted',
-              style: TextStyle(color: meta, fontStyle: FontStyle.italic, fontSize: 15),
-              metaWidth: _metaWidth(ts, edited: false, isMine: false),
-              meta: Text(ts, style: TextStyle(fontSize: 11, color: meta)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Ionicons.banOutline, size: 16, color: meta),
+            const SizedBox(width: 6),
+            Flexible(
+              child: _TextWithMeta(
+                text: isMine
+                    ? 'You deleted this message'
+                    : 'This message was deleted',
+                style: TextStyle(
+                  color: meta,
+                  fontStyle: FontStyle.italic,
+                  fontSize: 15,
+                ),
+                metaWidth: _metaWidth(ts, edited: false, isMine: false),
+                meta: Text(ts, style: TextStyle(fontSize: 11, color: meta)),
+              ),
             ),
-          ),
-        ]),
+          ],
+        ),
       );
     }
 
@@ -479,7 +622,7 @@ class MessageBubble extends ConsumerWidget {
   }
 }
 
-// ─── BubbleSpecialThree — plain text ──────────────────────────────────────────
+// ─── Plain text bubble ─────────────────────────────────────────────────────────
 
 class _TextBubble extends StatelessWidget {
   const _TextBubble({
@@ -502,26 +645,357 @@ class _TextBubble extends StatelessWidget {
   final String? sender;
   final double maxWidth;
 
+  static final _urlRe = RegExp(r'https?://[^\s]+');
+
   @override
   Widget build(BuildContext context) {
     final onDark = isMine && Theme.of(context).brightness == Brightness.dark;
+    final text = message.text ?? '';
+    final firstUrl = _urlRe.firstMatch(text)?.group(0);
+
+    final linkStyle = TextStyle(
+      color: onDark ? Colors.white : AppColors.blue,
+      fontSize: 16,
+      height: 1.3,
+      decoration: TextDecoration.underline,
+    );
+    final textStyle = TextStyle(color: fg, fontSize: 16, height: 1.3);
+    final metaWidget = _Meta(
+      ts: ts,
+      edited: message.edited,
+      isMine: isMine,
+      delivery: delivery,
+      color: meta,
+      onDark: onDark,
+    );
+
+    // ── With URL → WhatsApp-style preview bubble ──────────────────────────
+    if (firstUrl != null) {
+      return _LinkPreviewBubble(
+        message: message,
+        isMine: isMine,
+        bg: bg,
+        fg: fg,
+        metaColor: meta,
+        delivery: delivery,
+        ts: ts,
+        url: firstUrl,
+        text: text,
+        sender: sender,
+        textStyle: textStyle,
+        linkStyle: linkStyle,
+        metaWidget: metaWidget,
+        onDark: onDark,
+        maxWidth: maxWidth,
+      );
+    }
+
+    // ── Plain text bubble ─────────────────────────────────────────────────
     return BubbleShell(
       isMine: isMine,
       color: bg,
-      // As wide as its widest line (name or text); the time at the right end.
-      child: IntrinsicWidth(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        if (sender != null)
-          Padding(padding: const EdgeInsets.only(bottom: 2), child: SenderLine(uid: message.senderId)),
-        _TextWithMeta(
-          text: message.text ?? '',
-          style: TextStyle(color: fg, fontSize: 16, height: 1.3),
-          metaWidth: _metaWidth(ts, edited: message.edited, isMine: isMine),
-          meta: _Meta(ts: ts, edited: message.edited, isMine: isMine, delivery: delivery, color: meta, onDark: onDark),
+      child: IntrinsicWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (sender != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: SenderLine(uid: message.senderId),
+              ),
+            // _TextWithMeta reserves a WidgetSpan spacer at the end of the
+            // last text line so the timestamp never overlaps text — even for
+            // a single short word like "Ehh" or "Ok".
+            _TextWithMeta(
+              text: text,
+              style: textStyle,
+              linkStyle: linkStyle,
+              metaWidth: _metaWidth(ts, edited: message.edited, isMine: isMine),
+              meta: metaWidget,
+            ),
+          ],
         ),
-      ])),
+      ),
     );
   }
 }
+
+// ─── WhatsApp-style link preview bubble ────────────────────────────────────────
+//
+//  ┌───────────────────────────────────────┐  bubble (no internal padding)
+//  │  [optional: extra text above preview] │
+//  │  [OG image — full width, 200 px tall] │
+//  │  ┌─────────────────────────────────┐  │
+//  │  │  Bold title (2 lines max)       │  │
+//  │  │  🔗 domain.com        [favicon] │  │
+//  │  │                     19:55 ✓✓   │  │
+//  │  └─────────────────────────────────┘  │
+//  └───────────────────────────────────────┘
+//
+// Before metadata loads: shows the URL as a plain clickable link with timestamp.
+// After load with no metadata: same (no card).
+
+class _LinkPreviewBubble extends StatefulWidget {
+  const _LinkPreviewBubble({
+    required this.message,
+    required this.isMine,
+    required this.bg,
+    required this.fg,
+    required this.metaColor,
+    required this.delivery,
+    required this.ts,
+    required this.url,
+    required this.text,
+    required this.sender,
+    required this.textStyle,
+    required this.linkStyle,
+    required this.metaWidget,
+    required this.onDark,
+    required this.maxWidth,
+  });
+
+  final ChatMessage message;
+  final bool isMine;
+  final Color bg, fg, metaColor;
+  final MessageDeliveryState delivery;
+  final String ts, url, text;
+  final String? sender;
+  final TextStyle textStyle, linkStyle;
+  final Widget metaWidget;
+  final bool onDark;
+  final double maxWidth;
+
+  @override
+  State<_LinkPreviewBubble> createState() => _LinkPreviewBubbleState();
+}
+
+class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
+  // null = still loading; LinkMeta instance = done (may have no content).
+  LinkMeta? _result;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_LinkPreviewBubble old) {
+    super.didUpdateWidget(old);
+    if (old.url != widget.url) {
+      setState(() {
+        _result = null;
+        _done = false;
+      });
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final r = await fetchLinkMeta(widget.url);
+    if (mounted)
+      setState(() {
+        _result = r;
+        _done = true;
+      });
+  }
+
+  /// True when the message contains more than just the bare URL.
+  bool get _hasExtraText {
+    final stripped = widget.text.replaceAll(widget.url, '').trim();
+    return stripped.isNotEmpty;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.only(
+      topLeft: const Radius.circular(Radii.bubble),
+      topRight: const Radius.circular(Radii.bubble),
+      bottomLeft: Radius.circular(widget.isMine ? Radii.bubble : 5),
+      bottomRight: Radius.circular(widget.isMine ? 5 : Radii.bubble),
+    );
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: widget.isMine ? 56 : 8,
+        right: widget.isMine ? 8 : 56,
+        top: 2,
+        bottom: 2,
+      ),
+      child: Align(
+        alignment: widget.isMine ? Alignment.centerRight : Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: widget.maxWidth, minWidth: 220),
+          child: Material(
+            color: widget.bg,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              // Tapping anywhere on the preview opens the URL.
+              onTap: _done && _result != null
+                  ? () => launchUrl(
+                      Uri.parse(widget.url),
+                      mode: LaunchMode.externalApplication,
+                    )
+                  : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // ── Sender name (groups) ───────────────────────────────
+                  if (widget.sender != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 7, 10, 0),
+                      child: SenderLine(uid: widget.message.senderId),
+                    ),
+
+                  // ── Extra caption text above the preview (if any) ──────
+                  if (_hasExtraText)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 7, 10, 0),
+                      child: Linkify(
+                        text: widget.text,
+                        style: widget.textStyle,
+                        linkStyle: widget.linkStyle,
+                        onOpen: (link) => launchUrl(
+                          Uri.parse(link.url),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                      ),
+                    ),
+
+                  // ── Preview card once metadata is available ────────────
+                  if (_done && _result != null) ...[
+                    // OG image — full width, 200 px tall
+                    if (_result!.imageUrl != null)
+                      Image.network(
+                        _result!.imageUrl!,
+                        width: double.infinity,
+                        height: 200,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+
+                    // Info section: title + domain row + timestamp
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Bold title, 2 lines max
+                          if (_result!.title != null)
+                            Text(
+                              _result!.title!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: widget.fg,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                                height: 1.25,
+                              ),
+                            ),
+
+                          const SizedBox(height: 5),
+
+                          // 🔗 domain.com ····················· [favicon]
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.link_rounded,
+                                size: 13,
+                                color: widget.fg.withValues(alpha: 0.55),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  Uri.tryParse(widget.url)?.host ?? widget.url,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: widget.fg.withValues(alpha: 0.55),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              _Favicon(
+                                host: Uri.tryParse(widget.url)?.host ?? '',
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 4),
+
+                          // Timestamp + ticks, right-aligned
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: widget.metaWidget,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    // ── Fallback: bare URL + timestamp (loading or no metadata) ──
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 7),
+                      child: Stack(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Linkify(
+                              text: widget.text,
+                              style: widget.textStyle,
+                              linkStyle: widget.linkStyle,
+                              onOpen: (link) => launchUrl(
+                                Uri.parse(link.url),
+                                mode: LaunchMode.externalApplication,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: widget.metaWidget,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Favicon ───────────────────────────────────────────────────────────────────
+
+class _Favicon extends StatelessWidget {
+  const _Favicon({required this.host});
+  final String host;
+
+  @override
+  Widget build(BuildContext context) {
+    if (host.isEmpty) return const SizedBox.shrink();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Image.network(
+        'https://www.google.com/s2/favicons?sz=32&domain=$host',
+        width: 18,
+        height: 18,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      ),
+    );
+  }
+}
+
 // ─── BubbleReply — quoted message ─────────────────────────────────────────────
 
 class _ReplyBubble extends ConsumerWidget {
@@ -572,7 +1046,9 @@ class _ReplyBubble extends ConsumerWidget {
         : bg.withValues(alpha: 0.5);
 
     final onDark = isMine && dark;
-    final quoteBorder = reply.senderId == me ? const Color(0xFF53BDEB) : _senderColour(reply.senderId);
+    final quoteBorder = reply.senderId == me
+        ? const Color(0xFF53BDEB)
+        : _senderColour(reply.senderId);
     return BubbleShell(
       isMine: isMine,
       color: bg,
@@ -580,40 +1056,86 @@ class _ReplyBubble extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(5, 5, 5, 6),
       // The quote fills the bubble's width whether the reply is short or
       // long, and the time and ticks sit at the right end.
-      child: IntrinsicWidth(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        // Quoted message: tap to jump to it.
-        GestureDetector(
-          onTap: reply.messageId.isNotEmpty ? () => onReplyTap?.call(reply.messageId) : null,
-          child: Container(
-            decoration: BoxDecoration(color: replyBg, borderRadius: BorderRadius.circular(10)),
-            clipBehavior: Clip.antiAlias,
-            child: IntrinsicHeight(
-              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Container(width: 4, color: quoteBorder),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(9, 6, 10, 7),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      Text(senderName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: quoteBorder, fontWeight: FontWeight.w700, fontSize: 13.5)),
-                      const SizedBox(height: 2),
-                      Text(preview, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg.withValues(alpha: 0.75), fontSize: 13.5)),
-                    ]),
+      child: IntrinsicWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Quoted message: tap to jump to it.
+            GestureDetector(
+              onTap: reply.messageId.isNotEmpty
+                  ? () => onReplyTap?.call(reply.messageId)
+                  : null,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: replyBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(width: 4, color: quoteBorder),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(9, 6, 10, 7),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                senderName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: quoteBorder,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                preview,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: fg.withValues(alpha: 0.75),
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ]),
+              ),
             ),
-          ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(5, 6, 5, 0),
+              child: _TextWithMeta(
+                text: message.text ?? '',
+                style: TextStyle(color: fg, fontSize: 16, height: 1.3),
+                metaWidth: _metaWidth(
+                  ts,
+                  edited: message.edited,
+                  isMine: isMine,
+                ),
+                meta: _Meta(
+                  ts: ts,
+                  edited: message.edited,
+                  isMine: isMine,
+                  delivery: delivery,
+                  color: meta,
+                  onDark: onDark,
+                ),
+              ),
+            ),
+          ],
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(5, 6, 5, 0),
-          child: _TextWithMeta(
-            text: message.text ?? '',
-            style: TextStyle(color: fg, fontSize: 16, height: 1.3),
-            metaWidth: _metaWidth(ts, edited: message.edited, isMine: isMine),
-            meta: _Meta(ts: ts, edited: message.edited, isMine: isMine, delivery: delivery, color: meta, onDark: onDark),
-          ),
-        ),
-      ])),
+      ),
     );
   }
 }
@@ -649,7 +1171,8 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
   Duration? _loadedLength;
 
   String get _id => widget.message.id;
-  bool get _isCurrent => ref.read(voicePlaybackProvider.notifier).isCurrent(_id);
+  bool get _isCurrent =>
+      ref.read(voicePlaybackProvider.notifier).isCurrent(_id);
 
   /// Saved length, else what the player found once loaded.
   Duration get _length {
@@ -667,16 +1190,25 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
   void initState() {
     super.initState();
     _subs
-      ..add(_player.positionStream.listen((p) {
-        if (mounted && _isCurrent) setState(() => _position = p);
-      }))
-      ..add(_player.durationStream.listen((d) {
-        if (mounted && _isCurrent && d != null) setState(() => _loadedLength = d);
-      }));
+      ..add(
+        _player.positionStream.listen((p) {
+          if (mounted && _isCurrent) setState(() => _position = p);
+        }),
+      )
+      ..add(
+        _player.durationStream.listen((d) {
+          if (mounted && _isCurrent && d != null)
+            setState(() => _loadedLength = d);
+        }),
+      );
     // Back to the start once the player moves on (next note, ✕, finished).
-    ref.listenManual(voicePlaybackProvider.select((s) => s.current?.id == _id), (was, now) {
-      if ((was ?? false) && !now && mounted) setState(() => _position = Duration.zero);
-    });
+    ref.listenManual(
+      voicePlaybackProvider.select((s) => s.current?.id == _id),
+      (was, now) {
+        if ((was ?? false) && !now && mounted)
+          setState(() => _position = Duration.zero);
+      },
+    );
     if (_isCurrent) _position = _player.position;
   }
 
@@ -695,23 +1227,37 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
       return;
     }
     try {
-      await c.play(widget.message, from: !_isCurrent && _position > Duration.zero ? _position : null);
+      await c.play(
+        widget.message,
+        from: !_isCurrent && _position > Duration.zero ? _position : null,
+      );
       // Played (not just seen): the sender's microphone turns blue. Kept
       // apart from read receipts, as in WhatsApp.
       final uid = ref.read(currentUidProvider);
       final m = widget.message;
-      if (uid != null && !widget.isMine && !m.viewOnce && !m.playedBy.containsKey(uid)) {
-        unawaited(ref.read(chatRepositoryProvider).markPlayed(m.chatId, m.id, uid).catchError((_) {}));
+      if (uid != null &&
+          !widget.isMine &&
+          !m.viewOnce &&
+          !m.playedBy.containsKey(uid)) {
+        unawaited(
+          ref
+              .read(chatRepositoryProvider)
+              .markPlayed(m.chatId, m.id, uid)
+              .catchError((_) {}),
+        );
       }
     } catch (_) {
-      if (mounted) showSnack(context, 'Voice message could not be played', error: true);
+      if (mounted)
+        showSnack(context, 'Voice message could not be played', error: true);
     }
   }
 
   void _seekTo(double ratio) {
     final total = _length;
     if (total == Duration.zero) return;
-    final to = Duration(milliseconds: (ratio.clamp(0.0, 1.0) * total.inMilliseconds).round());
+    final to = Duration(
+      milliseconds: (ratio.clamp(0.0, 1.0) * total.inMilliseconds).round(),
+    );
     setState(() => _position = to);
     if (_isCurrent) ref.read(voicePlaybackProvider.notifier).seek(to);
   }
@@ -720,7 +1266,10 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
   /// notes do not turn into a solid block.
   static List<double> _resample(List<double> raw, int count) {
     if (raw.isEmpty) {
-      return List<double>.generate(count, (i) => 0.25 + 0.55 * math.sin(i * 0.65).abs());
+      return List<double>.generate(
+        count,
+        (i) => 0.25 + 0.55 * math.sin(i * 0.65).abs(),
+      );
     }
     if (raw.length <= count) return raw;
     final out = <double>[];
@@ -743,11 +1292,16 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
     final uid = ref.read(currentUidProvider);
     if (uid == null) return;
     if (opened) {
-      showSnack(context, 'View once voice messages can only be played one time.');
+      showSnack(
+        context,
+        'View once voice messages can only be played one time.',
+      );
       return;
     }
     try {
-      await ref.read(chatRepositoryProvider).markOpened(widget.message.chatId, _id, uid);
+      await ref
+          .read(chatRepositoryProvider)
+          .markOpened(widget.message.chatId, _id, uid);
     } catch (e) {
       if (mounted) showError(context, e);
       return;
@@ -760,10 +1314,14 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
     final w = widget;
     if (w.message.viewOnce) {
       final me = ref.watch(currentUidProvider);
-      final current = ref.watch(voicePlaybackProvider.select((s) => s.current?.id == _id));
+      final current = ref.watch(
+        voicePlaybackProvider.select((s) => s.current?.id == _id),
+      );
       // The recipient sees the player only while this one play lasts.
       if (w.isMine || !current) {
-        final opened = w.isMine ? w.message.openedBy.isNotEmpty : w.message.openedBy.containsKey(me);
+        final opened = w.isMine
+            ? w.message.openedBy.isNotEmpty
+            : w.message.openedBy.containsKey(me);
         return _ViewOnceTile(
           isMine: w.isMine,
           opened: opened,
@@ -774,17 +1332,28 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
           delivery: w.delivery,
           ts: w.ts,
           onTap: w.isMine
-              ? () => showSnack(context, opened ? 'Opened' : 'View once voice message. They can play it one time.')
+              ? () => showSnack(
+                  context,
+                  opened
+                      ? 'Opened'
+                      : 'View once voice message. They can play it one time.',
+                )
               : () => _openOnce(opened),
         );
       }
     }
-    final playing = ref.watch(voicePlaybackProvider.select((s) => s.playing && s.current?.id == _id));
-    final loading = ref.watch(voicePlaybackProvider.select((s) => s.loadingId == _id));
+    final playing = ref.watch(
+      voicePlaybackProvider.select((s) => s.playing && s.current?.id == _id),
+    );
+    final loading = ref.watch(
+      voicePlaybackProvider.select((s) => s.loadingId == _id),
+    );
     final dark = Theme.of(context).brightness == Brightness.dark;
     final onDark = w.isMine && dark;
     // Our colours, WhatsApp's layout.
-    final accent = onDark ? Colors.white : Theme.of(context).colorScheme.primary;
+    final accent = onDark
+        ? Colors.white
+        : Theme.of(context).colorScheme.primary;
     final rest = w.fg.withValues(alpha: 0.28);
     final bars = _resample(w.message.media?.waveform ?? const [], 40);
     final shown = playing || _position > Duration.zero ? _position : _length;
@@ -804,7 +1373,10 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
                 ? SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: w.fg.withValues(alpha: 0.75)),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: w.fg.withValues(alpha: 0.75),
+                    ),
                   )
                 : Icon(
                     playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -819,30 +1391,57 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
     final wave = Expanded(
       child: Padding(
         padding: const EdgeInsets.only(top: 10),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          // Tap or drag on the waveform to seek.
-          LayoutBuilder(
-            builder: (_, box) => GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: (d) => _seekTo(d.localPosition.dx / box.maxWidth),
-              onHorizontalDragUpdate: (d) => _seekTo(d.localPosition.dx / box.maxWidth),
-              child: SizedBox(
-                height: 26,
-                width: box.maxWidth,
-                child: CustomPaint(painter: WaveformPainter(bars, _progress, accent, rest: rest, thumb: accent)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Tap or drag on the waveform to seek.
+            LayoutBuilder(
+              builder: (_, box) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) => _seekTo(d.localPosition.dx / box.maxWidth),
+                onHorizontalDragUpdate: (d) =>
+                    _seekTo(d.localPosition.dx / box.maxWidth),
+                child: SizedBox(
+                  height: 26,
+                  width: box.maxWidth,
+                  child: CustomPaint(
+                    painter: WaveformPainter(
+                      bars,
+                      _progress,
+                      accent,
+                      rest: rest,
+                      thumb: accent,
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 2),
-          Row(children: [
-            Padding(
-              padding: const EdgeInsets.only(left: WaveformPainter.thumbRadius),
-              child: Text(durationLabel(shown), style: TextStyle(fontSize: 11.5, color: w.meta)),
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(
+                    left: WaveformPainter.thumbRadius,
+                  ),
+                  child: Text(
+                    durationLabel(shown),
+                    style: TextStyle(fontSize: 11.5, color: w.meta),
+                  ),
+                ),
+                const Spacer(),
+                _Meta(
+                  ts: w.ts,
+                  edited: false,
+                  isMine: w.isMine,
+                  delivery: w.delivery,
+                  color: w.meta,
+                  onDark: onDark,
+                ),
+              ],
             ),
-            const Spacer(),
-            _Meta(ts: w.ts, edited: false, isMine: w.isMine, delivery: w.delivery, color: w.meta, onDark: onDark),
-          ]),
-        ]),
+          ],
+        ),
       ),
     );
 
@@ -853,7 +1452,12 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
         : _VoiceAvatar(
             uid: w.message.senderId,
             // Blue once played: by them (my note) or by me (theirs).
-            accent: (w.isMine ? w.message.playedBy.isNotEmpty : w.message.playedBy.containsKey(ref.watch(currentUidProvider)))
+            accent:
+                (w.isMine
+                    ? w.message.playedBy.isNotEmpty
+                    : w.message.playedBy.containsKey(
+                        ref.watch(currentUidProvider),
+                      ))
                 ? (onDark ? const Color(0xFF9ED8FF) : AppColors.read)
                 : accent,
             micOnRight: w.isMine,
@@ -869,8 +1473,20 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: w.isMine
-              ? [side, const SizedBox(width: 6), play, const SizedBox(width: 2), wave]
-              : [play, const SizedBox(width: 2), wave, const SizedBox(width: 10), side],
+              ? [
+                  side,
+                  const SizedBox(width: 6),
+                  play,
+                  const SizedBox(width: 2),
+                  wave,
+                ]
+              : [
+                  play,
+                  const SizedBox(width: 2),
+                  wave,
+                  const SizedBox(width: 10),
+                  side,
+                ],
         ),
       ),
     );
@@ -901,7 +1517,9 @@ class _ViewOnceTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isMine && dark ? Colors.white : Theme.of(context).colorScheme.primary;
+    final accent = isMine && dark
+        ? Colors.white
+        : Theme.of(context).colorScheme.primary;
     final active = !opened;
     final colour = active ? accent : fg.withValues(alpha: 0.55);
     return GestureDetector(
@@ -911,28 +1529,59 @@ class _ViewOnceTile extends StatelessWidget {
         isMine: isMine,
         color: bg,
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 5),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 30,
-            height: 30,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: colour, width: 1.8),
-              // Dashed look of WhatsApp's opened state: just fainter here.
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: colour, width: 1.8),
+                // Dashed look of WhatsApp's opened state: just fainter here.
+              ),
+              child: Text(
+                '1',
+                style: TextStyle(
+                  color: colour,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                ),
+              ),
             ),
-            child: Text('1', style: TextStyle(color: colour, fontWeight: FontWeight.w800, fontSize: 14)),
-          ),
-          const SizedBox(width: 10),
-          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(opened ? 'Opened' : 'Voice message',
-                style: TextStyle(color: fg, fontSize: 15.5, fontWeight: FontWeight.w500, fontStyle: opened ? FontStyle.italic : null)),
-            if (!opened && length > Duration.zero)
-              Text(durationLabel(length), style: TextStyle(color: meta, fontSize: 12)),
-          ]),
-          const SizedBox(width: 14),
-          _Meta(ts: ts, edited: false, isMine: isMine, delivery: delivery, color: meta, onDark: isMine && dark),
-        ]),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  opened ? 'Opened' : 'Voice message',
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                    fontStyle: opened ? FontStyle.italic : null,
+                  ),
+                ),
+                if (!opened && length > Duration.zero)
+                  Text(
+                    durationLabel(length),
+                    style: TextStyle(color: meta, fontSize: 12),
+                  ),
+              ],
+            ),
+            const SizedBox(width: 14),
+            _Meta(
+              ts: ts,
+              edited: false,
+              isMine: isMine,
+              delivery: delivery,
+              color: meta,
+              onDark: isMine && dark,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -940,7 +1589,12 @@ class _ViewOnceTile extends StatelessWidget {
 
 /// Sender photo for a voice note with the small mic badge (WhatsApp).
 class _VoiceAvatar extends ConsumerWidget {
-  const _VoiceAvatar({required this.uid, required this.accent, required this.micOnRight, required this.bubble});
+  const _VoiceAvatar({
+    required this.uid,
+    required this.accent,
+    required this.micOnRight,
+    required this.bubble,
+  });
   final String uid;
   final Color accent;
   final bool micOnRight;
@@ -955,15 +1609,23 @@ class _VoiceAvatar extends ConsumerWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: Stack(clipBehavior: Clip.none, children: [
-        Avatar(name: name, photoPath: photo, size: size),
-        Positioned(
-          bottom: -2,
-          left: micOnRight ? null : -4,
-          right: micOnRight ? -4 : null,
-          child: Icon(Icons.mic_rounded, size: 20, color: accent, shadows: [Shadow(color: bubble, blurRadius: 3)]),
-        ),
-      ]),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Avatar(name: name, photoPath: photo, size: size),
+          Positioned(
+            bottom: -2,
+            left: micOnRight ? null : -4,
+            right: micOnRight ? -4 : null,
+            child: Icon(
+              Icons.mic_rounded,
+              size: 20,
+              color: accent,
+              shadows: [Shadow(color: bubble, blurRadius: 3)],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -997,7 +1659,14 @@ class _SpeedButtonState extends State<_SpeedButton> {
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              child: Text(label, style: TextStyle(color: widget.fg, fontSize: 13.5, fontWeight: FontWeight.w700)),
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: widget.fg,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
           ),
         ),
@@ -1074,70 +1743,80 @@ class _RichBubble extends ConsumerWidget {
               ],
             ),
             child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (sender != null)
-                Padding(padding: const EdgeInsets.only(bottom: 2), child: SenderLine(uid: m.senderId)),
-              if (m.forwarded)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Ionicons.arrowRedoOutline, size: 14, color: meta),
-                      Gap.w4,
-                      Text(
-                        'Forwarded',
-                        style: TextStyle(
-                          color: meta,
-                          fontSize: 12,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ],
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (sender != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: SenderLine(uid: m.senderId),
                   ),
-                ),
-              if (m.isAutoReply)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 2),
-                  child: Text(
-                    'Automatic reply',
-                    style: TextStyle(
-                      color: meta,
-                      fontSize: 12,
-                      fontStyle: FontStyle.italic,
+                if (m.forwarded)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Ionicons.arrowRedoOutline, size: 14, color: meta),
+                        Gap.w4,
+                        Text(
+                          'Forwarded',
+                          style: TextStyle(
+                            color: meta,
+                            fontSize: 12,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              if (m.statusReply != null)
-                _StatusQuote(status: m.statusReply!, onDark: isMine && dark),
-              _richBody(context, ref, m),
-              Gap.h4,
-              // Time and ticks at the right end, under any width of content.
-              Align(alignment: Alignment.centerRight, child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (m.edited)
-                    Text(
-                      'edited  ',
+                if (m.isAutoReply)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      'Automatic reply',
                       style: TextStyle(
-                        fontSize: 11,
                         color: meta,
+                        fontSize: 12,
                         fontStyle: FontStyle.italic,
                       ),
                     ),
-                  Text(ts, style: TextStyle(fontSize: 11, color: meta)),
-                  if (isMine) ...[
-                    Gap.w4,
-                    DeliveryTicks(delivery, size: 15, onDark: isMine && dark),
-                  ],
-                ],
-              )),
-            ],
+                  ),
+                if (m.statusReply != null)
+                  _StatusQuote(status: m.statusReply!, onDark: isMine && dark),
+                _richBody(context, ref, m),
+                Gap.h4,
+                // Time and ticks at the right end, under any width of content.
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (m.edited)
+                        Text(
+                          'edited  ',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: meta,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      Text(ts, style: TextStyle(fontSize: 11, color: meta)),
+                      if (isMine) ...[
+                        Gap.w4,
+                        DeliveryTicks(
+                          delivery,
+                          size: 15,
+                          onDark: isMine && dark,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        maxW,
+          maxW,
         ),
       ),
     );
@@ -1176,15 +1855,31 @@ class _RichBubble extends ConsumerWidget {
             GestureDetector(
               // Every photo and video of the chat, swipeable (WhatsApp).
               onTap: () {
-                final all = (ref.read(messagesProvider(m.chatId)).value ?? const <ChatMessage>[])
-                    .where((x) => x.media != null && !x.deletedForEveryone && (x.type == MessageType.image || x.type == MessageType.video))
-                    .toList()
-                    .reversed
-                    .toList();
+                final all =
+                    (ref.read(messagesProvider(m.chatId)).value ??
+                            const <ChatMessage>[])
+                        .where(
+                          (x) =>
+                              x.media != null &&
+                              !x.deletedForEveryone &&
+                              (x.type == MessageType.image ||
+                                  x.type == MessageType.video),
+                        )
+                        .toList()
+                        .reversed
+                        .toList();
                 final items = all.any((x) => x.id == m.id) ? all : [m];
-                Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) => ChatMediaViewer(items: items, initial: items.indexWhere((x) => x.id == m.id).clamp(0, items.length - 1), chatId: m.chatId),
-                ));
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChatMediaViewer(
+                      items: items,
+                      initial: items
+                          .indexWhere((x) => x.id == m.id)
+                          .clamp(0, items.length - 1),
+                      chatId: m.chatId,
+                    ),
+                  ),
+                );
               },
               child: MediaThumbnail(
                 path: media.path,
@@ -1239,7 +1934,12 @@ class _RichBubble extends ConsumerWidget {
         if (m.meeting?['kind'] == 'reminder' || m.meeting?['kind'] == 'tasks') {
           return ReminderCard(card: m.meeting!);
         }
-        return _MeetingCard(meeting: m.meeting ?? const {}, fg: fg, meta: meta, reminder: m.subtype == 'reminder');
+        return _MeetingCard(
+          meeting: m.meeting ?? const {},
+          fg: fg,
+          meta: meta,
+          reminder: m.subtype == 'reminder',
+        );
 
       case MessageType.location:
         final loc = m.location ?? const {};
@@ -1320,9 +2020,11 @@ class _CallRecord extends ConsumerWidget {
     final outcome = call['outcome'] as String? ?? '';
     final duration = (call['durationSec'] as num?)?.toInt();
     final active = ref.watch(callControllerProvider);
-    final onThisCall = active != null &&
+    final onThisCall =
+        active != null &&
         active.live &&
-        (active.callId == call['callId'] || active.otherUid == message.senderId);
+        (active.callId == call['callId'] ||
+            active.otherUid == message.senderId);
     final missed = outcome == 'no_answer' || outcome == 'busy';
 
     final title = video ? 'Video call' : 'Voice call';
@@ -1348,33 +2050,66 @@ class _CallRecord extends ConsumerWidget {
         : (bad
               ? Ionicons.callOutline
               : (isMine ? Ionicons.arrowUpOutline : Ionicons.arrowDownOutline));
-    final iconColour = bad ? AppColors.danger : (onThisCall ? const Color(0xFF25D366) : fg);
+    final iconColour = bad
+        ? AppColors.danger
+        : (onThisCall ? const Color(0xFF25D366) : fg);
 
     return BubbleShell(
       isMine: isMine,
       color: bg,
       padding: const EdgeInsets.fromLTRB(8, 8, 10, 6),
-      onTap: onThisCall ? () => ref.read(callControllerProvider.notifier).reopen() : null,
-      child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.18), shape: BoxShape.circle),
-          child: Icon(icon, size: 20, color: iconColour),
-        ),
-        Gap.w12,
-        Flexible(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: TextStyle(color: fg, fontSize: 16, fontWeight: FontWeight.w700)),
-              Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg.withValues(alpha: 0.72), fontSize: 14)),
-            ]),
+      onTap: onThisCall
+          ? () => ref.read(callControllerProvider.notifier).reopen()
+          : null,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.18),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 20, color: iconColour),
           ),
-        ),
-        const SizedBox(width: 18),
-        Text(timeOfDay(message.createdAt), style: TextStyle(color: fg.withValues(alpha: 0.6), fontSize: 11)),
-      ]),
+          Gap.w12,
+          Flexible(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: fg.withValues(alpha: 0.72),
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 18),
+          Text(
+            timeOfDay(message.createdAt),
+            style: TextStyle(color: fg.withValues(alpha: 0.6), fontSize: 11),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1393,7 +2128,7 @@ class _StatusQuote extends ConsumerWidget {
     final mediaPath = status['mediaPath'] as String?;
     final caption = status['caption'] as String?;
     final text = status['text'] as String?;
-    
+
     // Determine what to show as preview text
     String previewText;
     if (caption != null && caption.isNotEmpty) {
@@ -1408,10 +2143,12 @@ class _StatusQuote extends ConsumerWidget {
         _ => 'Status',
       };
     }
-    
+
     return GestureDetector(
       onTap: ownerId != null && statusId != null
-          ? () => context.push(Routes.statusViewer(ownerId, startStatusId: statusId))
+          ? () => context.push(
+              Routes.statusViewer(ownerId, startStatusId: statusId),
+            )
           : null,
       child: Container(
         margin: const EdgeInsets.only(bottom: 6),
@@ -1435,10 +2172,7 @@ class _StatusQuote extends ConsumerWidget {
                   child: SizedBox(
                     width: 40,
                     height: 40,
-                    child: StorageImage(
-                      mediaPath,
-                      fit: BoxFit.cover,
-                    ),
+                    child: StorageImage(mediaPath, fit: BoxFit.cover),
                   ),
                 ),
               ),
@@ -1452,7 +2186,11 @@ class _StatusQuote extends ConsumerWidget {
             ),
             if (ownerId != null && statusId != null) ...[
               Gap.w4,
-              Icon(Icons.chevron_right_rounded, size: 14, color: fg.withValues(alpha: 0.5)),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 14,
+                color: fg.withValues(alpha: 0.5),
+              ),
             ],
           ],
         ),
@@ -1807,8 +2545,7 @@ class _OrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items =
-        (order['items'] as List?)?.whereType().toList() ?? const [];
+    final items = (order['items'] as List?)?.whereType().toList() ?? const [];
     return SizedBox(
       width: 230,
       child: Column(
@@ -1879,7 +2616,8 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
     final ends = _time('endsAt') ?? starts;
     if (starts != null && ends != null) {
       final now = DateTime.now();
-      if (now.isBefore(ends) && starts.difference(now) < const Duration(hours: 24)) {
+      if (now.isBefore(ends) &&
+          starts.difference(now) < const Duration(hours: 24)) {
         _tick = Timer.periodic(const Duration(seconds: 1), (_) {
           if (!mounted) return;
           if (DateTime.now().isAfter(ends)) _tick?.cancel();
@@ -1895,7 +2633,20 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
     super.dispose();
   }
 
-  static const _months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  static const _months = [
+    'JAN',
+    'FEB',
+    'MAR',
+    'APR',
+    'MAY',
+    'JUN',
+    'JUL',
+    'AUG',
+    'SEP',
+    'OCT',
+    'NOV',
+    'DEC',
+  ];
 
   static String _hms(Duration d) {
     if (d.inDays >= 1) return '${d.inDays}d ${d.inHours.remainder(24)}h';
@@ -1917,32 +2668,44 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
     final brand = ref.watch(brandProvider);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final id = mt['meetingId'] as String?;
-    final title = (mt['title'] as String?)?.trim().isNotEmpty == true ? mt['title'] as String : 'Meeting';
+    final title = (mt['title'] as String?)?.trim().isNotEmpty == true
+        ? mt['title'] as String
+        : 'Meeting';
     final starts = _time('startsAt');
     final ends = _time('endsAt') ?? starts;
     final inPerson = mt['type'] == 'in-person';
-    final loc = mt['location'] is Map ? Map<String, dynamic>.from(mt['location'] as Map) : const <String, dynamic>{};
+    final loc = mt['location'] is Map
+        ? Map<String, dynamic>.from(mt['location'] as Map)
+        : const <String, dynamic>{};
     final place = (loc['name'] as String?) ?? '';
     final address = (loc['address'] as String?) ?? '';
     final host = mt['organizerName'] as String?;
     final people = (mt['people'] as num?)?.toInt();
-    final ended = (id == null ? null : ref.watch(meetingProvider(id)).value?.ended) ?? false;
+    final ended =
+        (id == null ? null : ref.watch(meetingProvider(id)).value?.ended) ??
+        false;
 
     final now = DateTime.now();
-    final live = !ended && starts != null && ends != null && !now.isBefore(starts) && now.isBefore(ends);
+    final live =
+        !ended &&
+        starts != null &&
+        ends != null &&
+        !now.isBefore(starts) &&
+        now.isBefore(ends);
     final over = ended || (ends != null && !now.isBefore(ends));
     final left = starts?.difference(now) ?? Duration.zero;
-    final canJoin = !inPerson && id != null && !over && left <= const Duration(minutes: 10);
+    final canJoin =
+        !inPerson && id != null && !over && left <= const Duration(minutes: 10);
 
     // Status pill in the header.
     final minutes = (mt['minutes'] as num?)?.toInt();
     final pill = over
         ? 'Ended'
         : live
-            ? 'Live'
-            : widget.reminder
-                ? (minutes == 0 ? '🔔 Now' : '⏰ In ${minutes ?? left.inMinutes} min')
-                : 'Invitation';
+        ? 'Live'
+        : widget.reminder
+        ? (minutes == 0 ? '🔔 Now' : '⏰ In ${minutes ?? left.inMinutes} min')
+        : 'Invitation';
 
     final g1 = brand.primary;
     final g2 = Color.lerp(brand.primary, brand.accent, 0.85)!;
@@ -1951,93 +2714,174 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
     final soft = dark ? Colors.white60 : const Color(0xFF667085);
 
     Widget info(IconData icon, String text, {String? trailing}) => Padding(
-          padding: const EdgeInsets.only(top: 9),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(color: g1.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
-              child: Icon(icon, size: 15, color: g1),
+      padding: const EdgeInsets.only(top: 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: g1.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(text, style: TextStyle(color: ink, fontSize: 13.5, fontWeight: FontWeight.w500, height: 1.25)),
+            child: Icon(icon, size: 15, color: g1),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                text,
+                style: TextStyle(
+                  color: ink,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  height: 1.25,
+                ),
               ),
             ),
-            if (trailing != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4, left: 6),
-                child: Text(trailing, style: TextStyle(color: soft, fontSize: 12.5)),
+          ),
+          if (trailing != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 6),
+              child: Text(
+                trailing,
+                style: TextStyle(color: soft, fontSize: 12.5),
               ),
-          ]),
-        );
+            ),
+        ],
+      ),
+    );
 
     // Countdown strip.
     Widget? strip;
     if (starts != null && !over) {
       if (live) {
-        strip = Row(children: [
-          const _PulseDot(),
-          const SizedBox(width: 8),
-          Text('Live now', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
-          const Spacer(),
-          Text('ends in ${_hms(ends.difference(now))}', style: TextStyle(color: soft, fontSize: 12.5, fontFeatures: const [FontFeature.tabularFigures()])),
-        ]);
-      } else if (left < const Duration(days: 7)) {
-        final hour = (1 - left.inSeconds / 3600).clamp(0.0, 1.0);
-        strip = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(Icons.hourglass_top_rounded, size: 15, color: g1),
-            const SizedBox(width: 6),
-            Text('Starts in ', style: TextStyle(color: soft, fontSize: 13)),
-            Text(_hms(left), style: TextStyle(color: ink, fontSize: 14.5, fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()])),
-          ]),
-          if (left < const Duration(hours: 1)) ...[
-            const SizedBox(height: 7),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(value: hour, minHeight: 5, backgroundColor: g1.withValues(alpha: 0.12), color: g1),
+        strip = Row(
+          children: [
+            const _PulseDot(),
+            const SizedBox(width: 8),
+            Text(
+              'Live now',
+              style: TextStyle(color: ink, fontWeight: FontWeight.w700),
+            ),
+            const Spacer(),
+            Text(
+              'ends in ${_hms(ends.difference(now))}',
+              style: TextStyle(
+                color: soft,
+                fontSize: 12.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ],
-        ]);
+        );
+      } else if (left < const Duration(days: 7)) {
+        final hour = (1 - left.inSeconds / 3600).clamp(0.0, 1.0);
+        strip = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.hourglass_top_rounded, size: 15, color: g1),
+                const SizedBox(width: 6),
+                Text('Starts in ', style: TextStyle(color: soft, fontSize: 13)),
+                Text(
+                  _hms(left),
+                  style: TextStyle(
+                    color: ink,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            if (left < const Duration(hours: 1)) ...[
+              const SizedBox(height: 7),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: hour,
+                  minHeight: 5,
+                  backgroundColor: g1.withValues(alpha: 0.12),
+                  color: g1,
+                ),
+              ),
+            ],
+          ],
+        );
       }
     }
 
-    Widget action(String label, IconData icon, VoidCallback onTap, {bool primary = false}) => Expanded(
-          child: Material(
-            color: Colors.transparent,
-            child: Ink(
-              decoration: BoxDecoration(
-                gradient: primary ? LinearGradient(colors: [g1, g2]) : null,
-                color: primary ? null : g1.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 11),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Icon(icon, size: 17, color: primary ? Colors.white : g1),
-                    const SizedBox(width: 6),
-                    Text(label, style: TextStyle(color: primary ? Colors.white : g1, fontWeight: FontWeight.w700, fontSize: 14)),
-                  ]),
-                ),
+    Widget action(
+      String label,
+      IconData icon,
+      VoidCallback onTap, {
+      bool primary = false,
+    }) => Expanded(
+      child: Material(
+        color: Colors.transparent,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: primary ? LinearGradient(colors: [g1, g2]) : null,
+            color: primary ? null : g1.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 17, color: primary ? Colors.white : g1),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: primary ? Colors.white : g1,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        );
+        ),
+      ),
+    );
 
     final actions = <Widget>[
-      if (canJoin) action(live ? 'Join now' : 'Join', Icons.videocam_rounded, () => context.push(Routes.meeting(id)), primary: true),
+      if (canJoin)
+        action(
+          live ? 'Join now' : 'Join',
+          Icons.videocam_rounded,
+          () => context.push(Routes.meeting(id)),
+          primary: true,
+        ),
       if (inPerson && (place.isNotEmpty || address.isNotEmpty))
-        action('Directions', Icons.near_me_rounded, () => launchUrl(
-              Uri.https('www.google.com', '/maps/search/', {'api': '1', 'query': address.isNotEmpty ? address : place}),
-              mode: LaunchMode.externalApplication,
-            ), primary: !canJoin),
-      if (id != null) action('Details', Icons.event_note_rounded, () => context.push(Routes.meeting(id))),
+        action(
+          'Directions',
+          Icons.near_me_rounded,
+          () => launchUrl(
+            Uri.https('www.google.com', '/maps/search/', {
+              'api': '1',
+              'query': address.isNotEmpty ? address : place,
+            }),
+            mode: LaunchMode.externalApplication,
+          ),
+          primary: !canJoin,
+        ),
+      if (id != null)
+        action(
+          'Details',
+          Icons.event_note_rounded,
+          () => context.push(Routes.meeting(id)),
+        ),
     ];
 
     return Container(
@@ -2045,92 +2889,212 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
       decoration: BoxDecoration(
         color: surface,
         borderRadius: BorderRadius.circular(18),
-        boxShadow: [BoxShadow(color: g1.withValues(alpha: dark ? 0.25 : 0.18), blurRadius: 18, offset: const Offset(0, 8))],
+        boxShadow: [
+          BoxShadow(
+            color: g1.withValues(alpha: dark ? 0.25 : 0.18),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Opacity(
         opacity: over ? 0.72 : 1,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          // ── Header ──
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [g1, g2]),
-            ),
-            child: Stack(children: [
-              // Soft rings, for depth.
-              Positioned(
-                right: -30,
-                top: -40,
-                child: Container(
-                  width: 120,
-                  height: 120,
-                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 18)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // ── Header ──
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [g1, g2],
                 ),
               ),
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (starts != null)
-                  Container(
-                    width: 54,
-                    padding: const EdgeInsets.symmetric(vertical: 7),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(13), boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 8, offset: Offset(0, 3))]),
-                    child: Column(children: [
-                      Text(_months[starts.month - 1], style: TextStyle(color: g1, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
-                      Text('${starts.day}', style: const TextStyle(color: Color(0xFF101828), fontSize: 23, fontWeight: FontWeight.w900, height: 1.1)),
-                    ]),
-                  ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(20)),
-                      child: Text(pill, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700)),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800, height: 1.2)),
-                    const SizedBox(height: 5),
-                    Row(children: [
-                      Icon(inPerson ? Icons.place_rounded : Icons.videocam_rounded, size: 14, color: Colors.white70),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(inPerson ? 'In person' : 'Online meeting',
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              child: Stack(
+                children: [
+                  // Soft rings, for depth.
+                  Positioned(
+                    right: -30,
+                    top: -40,
+                    child: Container(
+                      width: 120,
+                      height: 120,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.10),
+                          width: 18,
+                        ),
                       ),
-                    ]),
-                  ]),
-                ),
-              ]),
-            ]),
-          ),
-          // ── Details ──
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (starts != null)
-                info(Icons.schedule_rounded, '${daySeparator(starts)} · ${timeOfDay(starts)}${ends != null && ends.isAfter(starts) ? ' – ${timeOfDay(ends)}' : ''}',
-                    trailing: ends != null && ends.isAfter(starts) ? _length(ends.difference(starts)) : null),
-              if (inPerson && (place.isNotEmpty || address.isNotEmpty))
-                info(Icons.place_outlined, [place, address].where((x) => x.isNotEmpty).join('\n')),
-              if (host != null && host.isNotEmpty)
-                info(Icons.person_outline_rounded, 'Hosted by $host', trailing: people != null && people > 1 ? '$people people' : null),
-              if (strip != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(color: g1.withValues(alpha: dark ? 0.16 : 0.07), borderRadius: BorderRadius.circular(12)),
-                  child: strip,
-                ),
-              ],
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Row(children: [
-                  for (var i = 0; i < actions.length; i++) ...[if (i > 0) const SizedBox(width: 8), actions[i]],
-                ]),
-              ],
-            ]),
-          ),
-        ]),
+                    ),
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (starts != null)
+                        Container(
+                          width: 54,
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(13),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                _months[starts.month - 1],
+                                style: TextStyle(
+                                  color: g1,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.2,
+                                ),
+                              ),
+                              Text(
+                                '${starts.day}',
+                                style: const TextStyle(
+                                  color: Color(0xFF101828),
+                                  fontSize: 23,
+                                  fontWeight: FontWeight.w900,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                pill,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                height: 1.2,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Row(
+                              children: [
+                                Icon(
+                                  inPerson
+                                      ? Icons.place_rounded
+                                      : Icons.videocam_rounded,
+                                  size: 14,
+                                  color: Colors.white70,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    inPerson ? 'In person' : 'Online meeting',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            // ── Details ──
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (starts != null)
+                    info(
+                      Icons.schedule_rounded,
+                      '${daySeparator(starts)} · ${timeOfDay(starts)}${ends != null && ends.isAfter(starts) ? ' – ${timeOfDay(ends)}' : ''}',
+                      trailing: ends != null && ends.isAfter(starts)
+                          ? _length(ends.difference(starts))
+                          : null,
+                    ),
+                  if (inPerson && (place.isNotEmpty || address.isNotEmpty))
+                    info(
+                      Icons.place_outlined,
+                      [place, address].where((x) => x.isNotEmpty).join('\n'),
+                    ),
+                  if (host != null && host.isNotEmpty)
+                    info(
+                      Icons.person_outline_rounded,
+                      'Hosted by $host',
+                      trailing: people != null && people > 1
+                          ? '$people people'
+                          : null,
+                    ),
+                  if (strip != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: g1.withValues(alpha: dark ? 0.16 : 0.07),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: strip,
+                    ),
+                  ],
+                  if (actions.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        for (var i = 0; i < actions.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          actions[i],
+                        ],
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2143,8 +3107,12 @@ class _PulseDot extends StatefulWidget {
   State<_PulseDot> createState() => _PulseDotState();
 }
 
-class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat(reverse: true);
+class _PulseDotState extends State<_PulseDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
 
   @override
   void dispose() {
@@ -2154,9 +3122,16 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) => FadeTransition(
-        opacity: Tween(begin: 0.35, end: 1.0).animate(_c),
-        child: Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFFE53935), shape: BoxShape.circle)),
-      );
+    opacity: Tween(begin: 0.35, end: 1.0).animate(_c),
+    child: Container(
+      width: 10,
+      height: 10,
+      decoration: const BoxDecoration(
+        color: Color(0xFFE53935),
+        shape: BoxShape.circle,
+      ),
+    ),
+  );
 }
 
 // ─── Reaction sheet ────────────────────────────────────────────────────────────
@@ -2250,9 +3225,14 @@ class ReplySwipe extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final brand = ref.watch(brandProvider);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    void reply() => ref.read(composerProvider(message.chatId).notifier).reply(message);
+    void reply() =>
+        ref.read(composerProvider(message.chatId).notifier).reply(message);
     final circle = dark ? const Color(0xFF2C2C2E) : Colors.white;
-    final icon = Icon(Ionicons.arrowUndoOutline, color: brand.primary, size: 20);
+    final icon = Icon(
+      Ionicons.arrowUndoOutline,
+      color: brand.primary,
+      size: 20,
+    );
     return SwipeableBubble(
       onSwipeRight: reply,
       onSwipeLeft: reply,
@@ -2266,11 +3246,17 @@ class ReplySwipe extends ConsumerWidget {
     );
   }
 }
+
 /// The grid of an album (WhatsApp): 2 side by side, 3 as one wide on top
 /// and two below, 4 or more as 2x2 with "+N" on the last tile.
 /// [cell] builds tile i at that size; [more] is the "+N" label or null.
 class AlbumGrid extends StatelessWidget {
-  const AlbumGrid({super.key, required this.count, required this.width, required this.cell});
+  const AlbumGrid({
+    super.key,
+    required this.count,
+    required this.width,
+    required this.cell,
+  });
   final int count;
   final double width;
   final Widget Function(int i, double w, double h, String? more) cell;
@@ -2278,29 +3264,64 @@ class AlbumGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget tile(int i, double w, double h, [String? more]) => ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: SizedBox(width: w, height: h, child: cell(i, w, h, more)),
-        );
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(width: w, height: h, child: cell(i, w, h, more)),
+    );
     final half = (width - gap) / 2;
     if (count <= 1) return tile(0, width, width * 0.8);
     if (count == 2) {
-      return Row(mainAxisSize: MainAxisSize.min, children: [tile(0, half, width * 0.66), const SizedBox(width: gap), tile(1, half, width * 0.66)]);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tile(0, half, width * 0.66),
+          const SizedBox(width: gap),
+          tile(1, half, width * 0.66),
+        ],
+      );
     }
     if (count == 3) {
-      return Column(mainAxisSize: MainAxisSize.min, children: [
-        tile(0, width, width * 0.52),
-        const SizedBox(height: gap),
-        Row(mainAxisSize: MainAxisSize.min, children: [tile(1, half, half * 0.9), const SizedBox(width: gap), tile(2, half, half * 0.9)]),
-      ]);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tile(0, width, width * 0.52),
+          const SizedBox(height: gap),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              tile(1, half, half * 0.9),
+              const SizedBox(width: gap),
+              tile(2, half, half * 0.9),
+            ],
+          ),
+        ],
+      );
     }
     final more = count > 4 ? '+${count - 3}' : null;
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Row(mainAxisSize: MainAxisSize.min, children: [tile(0, half, half), const SizedBox(width: gap), tile(1, half, half)]),
-      const SizedBox(height: gap),
-      Row(mainAxisSize: MainAxisSize.min, children: [tile(2, half, half), const SizedBox(width: gap), tile(3, half, half, more)]),
-    ]);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            tile(0, half, half),
+            const SizedBox(width: gap),
+            tile(1, half, half),
+          ],
+        ),
+        const SizedBox(height: gap),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            tile(2, half, half),
+            const SizedBox(width: gap),
+            tile(3, half, half, more),
+          ],
+        ),
+      ],
+    );
   }
 }
+
 /// The album as one bubble: a 2x2 grid, the 4th tile "+N" for the rest.
 /// Tap a tile to open the album; long press for the album's actions.
 class AlbumBubble extends ConsumerWidget {
@@ -2333,51 +3354,88 @@ class AlbumBubble extends ConsumerWidget {
       final m = items[i];
       return GestureDetector(
         onTap: () => onOpen(i),
-        child: Stack(fit: StackFit.expand, children: [
-          MediaThumbnail(
-            path: m.media!.path,
-            thumbPath: m.media!.thumbPath,
-            isVideo: m.type == MessageType.video,
-            durationMs: m.media!.durationMs,
-            width: w,
-            height: h,
-          ),
-          if (more != null)
-            Container(
-              color: Colors.black.withValues(alpha: 0.45),
-              alignment: Alignment.center,
-              child: Text(more, style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w600)),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            MediaThumbnail(
+              path: m.media!.path,
+              thumbPath: m.media!.thumbPath,
+              isVideo: m.type == MessageType.video,
+              durationMs: m.media!.durationMs,
+              width: w,
+              height: h,
             ),
-        ]),
-      );
-    }
-    // Swipe either way: reply to the album (its newest item).
-    return ReplySwipe(message: newest, child: Padding(
-      padding: EdgeInsets.only(left: isMine ? 48 : 8, right: isMine ? 8 : 48, top: 2, bottom: 2),
-      child: Align(
-        alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-        child: GestureDetector(
-          onLongPress: onLongPress,
-          child: Container(
-            width: width + 6,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
-            child: Stack(children: [
-              AlbumGrid(count: items.length, width: width, cell: cell),
-              Positioned(
-                right: 8,
-                bottom: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(10)),
-                  child: _Meta(ts: ts, edited: false, isMine: isMine, delivery: delivery, color: Colors.white, onDark: true),
+            if (more != null)
+              Container(
+                color: Colors.black.withValues(alpha: 0.45),
+                alignment: Alignment.center,
+                child: Text(
+                  more,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ]),
+          ],
+        ),
+      );
+    }
+
+    // Swipe either way: reply to the album (its newest item).
+    return ReplySwipe(
+      message: newest,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: isMine ? 48 : 8,
+          right: isMine ? 8 : 48,
+          top: 2,
+          bottom: 2,
+        ),
+        child: Align(
+          alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
+          child: GestureDetector(
+            onLongPress: onLongPress,
+            child: Container(
+              width: width + 6,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Stack(
+                children: [
+                  AlbumGrid(count: items.length, width: width, cell: cell),
+                  Positioned(
+                    right: 8,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: _Meta(
+                        ts: ts,
+                        edited: false,
+                        isMine: isMine,
+                        delivery: delivery,
+                        color: Colors.white,
+                        onDark: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -2387,6 +3445,7 @@ class AlbumBubble extends ConsumerWidget {
 /// with each tile's progress. A failed tile offers retry and discard.
 class UploadAlbumBubble extends ConsumerWidget {
   const UploadAlbumBubble({super.key, required this.uploads});
+
   /// Oldest first (the order they were picked).
   final List<PendingUpload> uploads;
   @override
@@ -2396,58 +3455,88 @@ class UploadAlbumBubble extends ConsumerWidget {
     final width = math.min(268.0, MediaQuery.sizeOf(context).width * 0.70);
     final sent = uploads.where((u) => u.done).length;
     final failed = uploads.where((u) => u.error != null).length;
-    final caption = uploads.map((u) => u.caption?.trim() ?? '').where((c) => c.isNotEmpty).firstOrNull;
+    final caption = uploads
+        .map((u) => u.caption?.trim() ?? '')
+        .where((c) => c.isNotEmpty)
+        .firstOrNull;
     Widget cell(int i, double w, double h, String? more) {
       final u = uploads[i];
-      return Stack(fit: StackFit.expand, children: [
-        _LocalThumb(file: u.file, isVideo: u.type == MessageType.video, width: w, height: h),
-        if (more != null)
-          Container(
-            color: Colors.black.withValues(alpha: 0.45),
-            alignment: Alignment.center,
-            child: Text(more, style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w600)),
-          )
-        else if (u.error != null)
-          Container(
-            color: Colors.black.withValues(alpha: 0.5),
-            alignment: Alignment.center,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(
-                tooltip: 'Retry',
-                icon: const Icon(Icons.refresh_rounded, color: Colors.white),
-                onPressed: () => ref.read(uploadQueueProvider.notifier).retry(u.id),
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          _LocalThumb(
+            file: u.file,
+            isVideo: u.type == MessageType.video,
+            width: w,
+            height: h,
+          ),
+          if (more != null)
+            Container(
+              color: Colors.black.withValues(alpha: 0.45),
+              alignment: Alignment.center,
+              child: Text(
+                more,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              IconButton(
-                tooltip: 'Discard',
-                icon: const Icon(Icons.close_rounded, color: Colors.white),
-                onPressed: () => ref.read(uploadQueueProvider.notifier).cancel(u.id),
+            )
+          else if (u.error != null)
+            Container(
+              color: Colors.black.withValues(alpha: 0.5),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Retry',
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      color: Colors.white,
+                    ),
+                    onPressed: () =>
+                        ref.read(uploadQueueProvider.notifier).retry(u.id),
+                  ),
+                  IconButton(
+                    tooltip: 'Discard',
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                    onPressed: () =>
+                        ref.read(uploadQueueProvider.notifier).cancel(u.id),
+                  ),
+                ],
               ),
-            ]),
-          )
-        else if (!u.done)
-          Container(
-            color: Colors.black.withValues(alpha: 0.28),
-            alignment: Alignment.center,
-            child: Container(
-              width: 44,
-              height: 44,
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
-              child: CircularProgressIndicator(
-                value: u.progress <= 0 ? null : u.progress,
-                strokeWidth: 2.6,
-                color: Colors.white,
-                backgroundColor: Colors.white24,
+            )
+          else if (!u.done)
+            Container(
+              color: Colors.black.withValues(alpha: 0.28),
+              alignment: Alignment.center,
+              child: Container(
+                width: 44,
+                height: 44,
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  shape: BoxShape.circle,
+                ),
+                child: CircularProgressIndicator(
+                  value: u.progress <= 0 ? null : u.progress,
+                  strokeWidth: 2.6,
+                  color: Colors.white,
+                  backgroundColor: Colors.white24,
+                ),
               ),
             ),
-          ),
-      ]);
+        ],
+      );
     }
+
     final label = failed > 0
         ? '$failed not sent'
         : uploads.length == 1
-            ? 'Sending'
-            : 'Sending ${math.min(sent + 1, uploads.length)} of ${uploads.length}';
+        ? 'Sending'
+        : 'Sending ${math.min(sent + 1, uploads.length)} of ${uploads.length}';
     return Padding(
       padding: const EdgeInsets.only(left: 48, right: 8, top: 2, bottom: 2),
       child: Align(
@@ -2455,38 +3544,81 @@ class UploadAlbumBubble extends ConsumerWidget {
         child: Container(
           width: width + 6,
           padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Stack(children: [
-              AlbumGrid(count: uploads.length, width: width, cell: cell),
-              Positioned(
-                right: 8,
-                bottom: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(10)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text(label, style: const TextStyle(color: Colors.white, fontSize: 11)),
-                    const SizedBox(width: 4),
-                    Icon(failed > 0 ? Icons.error_outline_rounded : Icons.schedule_rounded, size: 13, color: Colors.white),
-                  ]),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                children: [
+                  AlbumGrid(count: uploads.length, width: width, cell: cell),
+                  Positioned(
+                    right: 8,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            label,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            failed > 0
+                                ? Icons.error_outline_rounded
+                                : Icons.schedule_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (caption != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                  child: Text(
+                    caption,
+                    style: TextStyle(
+                      color: _bubbleFg(context, true),
+                      fontSize: 15.5,
+                      height: 1.3,
+                    ),
+                  ),
                 ),
-              ),
-            ]),
-            if (caption != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
-                child: Text(caption, style: TextStyle(color: _bubbleFg(context, true), fontSize: 15.5, height: 1.3)),
-              ),
-          ]),
+            ],
+          ),
         ),
       ),
     );
   }
 }
+
 /// A photo straight from the file, or a video's first frame (made once).
 class _LocalThumb extends StatelessWidget {
-  const _LocalThumb({required this.file, required this.isVideo, required this.width, required this.height});
+  const _LocalThumb({
+    required this.file,
+    required this.isVideo,
+    required this.width,
+    required this.height,
+  });
   final File file;
   final bool isVideo;
   final double width, height;
@@ -2495,20 +3627,40 @@ class _LocalThumb extends StatelessWidget {
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     if (!isVideo) {
-      return Image.file(file, fit: BoxFit.cover, cacheWidth: (width * dpr).round(), gaplessPlayback: true);
+      return Image.file(
+        file,
+        fit: BoxFit.cover,
+        cacheWidth: (width * dpr).round(),
+        gaplessPlayback: true,
+      );
     }
     final frame = _frames.putIfAbsent(
       file.path,
-      () => VideoEdit.thumbnails(file.path, count: 1, height: 360).then((l) => l.firstOrNull).catchError((_) => null),
+      () => VideoEdit.thumbnails(
+        file.path,
+        count: 1,
+        height: 360,
+      ).then((l) => l.firstOrNull).catchError((_) => null),
     );
-    return Stack(fit: StackFit.expand, children: [
-      FutureBuilder<Uint8List?>(
-        future: frame,
-        builder: (_, snap) => snap.data == null
-            ? const ColoredBox(color: Color(0xFF1F2633))
-            : Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true),
-      ),
-      const Positioned(left: 6, bottom: 6, child: Icon(Icons.videocam_rounded, color: Colors.white, size: 18)),
-    ]);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        FutureBuilder<Uint8List?>(
+          future: frame,
+          builder: (_, snap) => snap.data == null
+              ? const ColoredBox(color: Color(0xFF1F2633))
+              : Image.memory(
+                  snap.data!,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                ),
+        ),
+        const Positioned(
+          left: 6,
+          bottom: 6,
+          child: Icon(Icons.videocam_rounded, color: Colors.white, size: 18),
+        ),
+      ],
+    );
   }
 }

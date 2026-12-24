@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:screen_brightness/screen_brightness.dart';
+
 import '../../../core/platform/platform_info.dart';
 
 /// What the liveness page returns.
@@ -41,7 +42,8 @@ class FaceLivenessPage extends StatefulWidget {
 
 class _FaceLivenessPageState extends State<FaceLivenessPage>
     with TickerProviderStateMixin {
-  static const _flowTimeout = Duration(seconds: 90);
+  // No timeout - let users take their time
+  // static const _flowTimeout = Duration(seconds: 90);
 
   CameraController? _camera;
   CameraDescription? _description;
@@ -49,7 +51,9 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
   late final LivenessEngine _engine = LivenessEngine(
     steps: widget.steps,
     thresholds: AnimatedFaceDetection.instance.thresholdConfig,
-    options: const LivenessOptions(stepTimeout: Duration(seconds: 20)),
+    options: const LivenessOptions(
+      stepTimeout: Duration(minutes: 10),
+    ), // Extended timeout
   );
 
   final _detector = FaceDetector(
@@ -84,11 +88,17 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
   FaceGuidance _guidance = FaceGuidance.noFace;
   int _stepIndex = 0;
   String? _error;
-  Timer? _flowTimer;
+  // Timer? _flowTimer; // Removed - no timeout
 
   late final AnimationController _pulse = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1200),
+  )..repeat(reverse: true);
+
+  // Scanner animation for premium effect
+  late final AnimationController _scanner = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2000),
   )..repeat(reverse: true);
 
   @override
@@ -96,25 +106,25 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
     super.initState();
     // The face check is done in portrait. A turned phone (or one lying flat)
     // otherwise gave a sideways camera picture on some devices.
-    unawaited(SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]).catchError((_) {}));
+    unawaited(
+      SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]).catchError((_) {}),
+    );
     unawaited(
       ScreenBrightness.instance
           .setApplicationScreenBrightness(1.0)
           .catchError((_) {}),
     );
-    _flowTimer = Timer(
-      _flowTimeout,
-      () => _finish(
-        const LivenessOutcome.failed(FaceDetectionFailureReason.flowTimeout),
-      ),
-    );
+    // No flow timeout - users can take as long as they need
     _start();
   }
 
   @override
   void dispose() {
-    _flowTimer?.cancel();
+    // _flowTimer?.cancel(); // No timer to cancel
     _pulse.dispose();
+    _scanner.dispose(); // Dispose scanner animation
     final c = _camera;
     _camera = null;
     if (c != null) {
@@ -124,7 +134,9 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
     _detector.close();
     _meshDetector.close();
     // Back to every orientation the app allows (Info.plist / manifest).
-    unawaited(SystemChrome.setPreferredOrientations(const []).catchError((_) {}));
+    unawaited(
+      SystemChrome.setPreferredOrientations(const []).catchError((_) {}),
+    );
     unawaited(
       ScreenBrightness.instance.resetApplicationScreenBrightness().catchError(
         (_) {},
@@ -183,7 +195,9 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
       // If one still arrives sideways, turn it here (preview and ML Kit)
       // instead of showing the face on its side.
       final sideways = raw.width > raw.height;
-      rotation = sideways ? InputImageRotation.rotation90deg : InputImageRotation.rotation0deg;
+      rotation = sideways
+          ? InputImageRotation.rotation90deg
+          : InputImageRotation.rotation0deg;
       _upright = sideways ? Size(raw.height, raw.width) : raw;
       if (sideways != _rotatePreview && mounted) {
         setState(() => _rotatePreview = sideways);
@@ -281,7 +295,7 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
   Future<void> _finish(LivenessOutcome outcome) async {
     if (_done) return;
     _done = true;
-    _flowTimer?.cancel();
+    // _flowTimer?.cancel(); // No timer to cancel
     // Dispose the camera session before popping so iOS doesn't freeze the
     // next camera session while the old one is still tearing down.
     final c = _camera;
@@ -322,7 +336,7 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
       FaceGuidance.lookStraight => 'Look straight at the camera',
       FaceGuidance.openEyes => 'Open your eyes',
       FaceGuidance.relaxFace => 'Relax your face',
-      FaceGuidance.holdStill => 'Hold still…', 
+      FaceGuidance.holdStill => 'Hold still…',
       FaceGuidance.lookMoreUp => 'Look a bit higher',
       FaceGuidance.lookMoreDown => 'Look a bit lower',
       FaceGuidance.smileMore => 'Smile a bit more',
@@ -330,7 +344,7 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
       FaceGuidance.keepEyesClosed => 'Keep your eyes closed',
       FaceGuidance.blinkAgain => 'Blink again',
       FaceGuidance.suspiciousMovement => 'Move naturally',
-      FaceGuidance.stepCompleted => 'Great!', 
+      FaceGuidance.stepCompleted => 'Great!',
       FaceGuidance.capturing => _captured ? 'Done ✓' : 'Hold still, capturing…',
       _ => step?.title ?? 'Follow the prompt',
     };
@@ -340,15 +354,27 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
   Widget build(BuildContext context) {
     final camera = _camera;
     final size = MediaQuery.sizeOf(context);
-    // Oval width at most 74% of screen width, capped at 320. Oval height
-    // must also fit on screen with the chrome above and below (~240 px), so
-    // it is capped to avoid the RenderFlex overflow on small screens.
-    final ovalW = math.min(size.width * 0.74, 320.0);
-    final maxOvalH = math.max(0.0, size.height - 280);
-    final ovalH = math.min(
-      ovalW * 1.32,
-      maxOvalH > 0 ? maxOvalH : ovalW * 1.32,
-    );
+
+    // Responsive oval sizing for all device sizes
+    // Max width: 90% of screen width on small devices, capped at 400px for large devices
+    final maxWidth = size.width > 600 ? 400.0 : size.width * 0.90;
+    final ovalW = math.min(size.width * 0.74, maxWidth);
+
+    // Calculate available height for oval (screen height minus chrome)
+    // Chrome includes: title bar (~56px), step dots (~30px), step title (~50px),
+    // prompt chip (~44px), helper text (~20px), spacing (~80px) = ~280px total
+    final chromeHeight = 280.0;
+    final availableHeight = math.max(0.0, size.height - chromeHeight);
+
+    // Oval height: maintain aspect ratio (1.32) but respect available space
+    // For larger devices, cap the height to prevent it from being too tall
+    final idealOvalH = ovalW * 1.32;
+    final maxOvalH = math.min(
+      availableHeight * 0.85,
+      600.0,
+    ); // Max 600px height
+    final ovalH = math.min(idealOvalH, maxOvalH);
+
     final steps = _engine.steps;
     final current = _stepIndex < steps.length ? steps[_stepIndex] : null;
     final okGuidance =
@@ -500,7 +526,10 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
                                         fit: StackFit.expand,
                                         children: [
                                           _rotatePreview
-                                              ? RotatedBox(quarterTurns: 1, child: camera.buildPreview())
+                                              ? RotatedBox(
+                                                  quarterTurns: 1,
+                                                  child: camera.buildPreview(),
+                                                )
                                               : CameraPreview(camera),
                                           CustomPaint(
                                             painter: _MeshPainter(
@@ -510,6 +539,17 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
                                               mirror: !_mirroredStream,
                                             ),
                                           ),
+                                          // Premium scanner effect
+                                          if (okGuidance && !_captured)
+                                            AnimatedBuilder(
+                                              animation: _scanner,
+                                              builder: (_, __) => CustomPaint(
+                                                painter: _ScannerPainter(
+                                                  progress: _scanner.value,
+                                                  color: widget.accent,
+                                                ),
+                                              ),
+                                            ),
                                         ],
                                       ),
                                     ),
@@ -714,4 +754,144 @@ class _MeshPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MeshPainter old) => old.face != face;
+}
+
+// ─── Scanner painter (premium biometric scanning effect) ──────────────────────
+
+class _ScannerPainter extends CustomPainter {
+  _ScannerPainter({required this.progress, required this.color});
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Vertical scanner line position (0.0 to 1.0)
+    final y = size.height * progress;
+
+    // Scanner line with gradient effect
+    final scannerGradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        color.withValues(alpha: 0.0),
+        color.withValues(alpha: 0.6),
+        color.withValues(alpha: 1.0),
+        color.withValues(alpha: 0.6),
+        color.withValues(alpha: 0.0),
+      ],
+      stops: const [0.0, 0.3, 0.5, 0.7, 1.0],
+    );
+
+    // Main scanner line
+    final scannerRect = Rect.fromLTWH(0, y - 20, size.width, 40);
+    final scannerPaint = Paint()
+      ..shader = scannerGradient.createShader(scannerRect)
+      ..style = PaintingStyle.fill;
+
+    canvas.drawRect(scannerRect, scannerPaint);
+
+    // Bright core line
+    final corePaint = Paint()
+      ..color = color.withValues(alpha: 0.9)
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawLine(Offset(0, y), Offset(size.width, y), corePaint);
+
+    // Glow effect
+    final glowPaint = Paint()
+      ..color = color.withValues(alpha: 0.3)
+      ..strokeWidth = 6
+      ..style = PaintingStyle.stroke
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+
+    canvas.drawLine(Offset(0, y), Offset(size.width, y), glowPaint);
+
+    // Scan wave effect (fading trail)
+    for (var i = 0; i < 5; i++) {
+      final trailY = y - (i * 15);
+      if (trailY >= 0 && trailY <= size.height) {
+        final trailPaint = Paint()
+          ..color = color.withValues(alpha: 0.15 - (i * 0.03))
+          ..strokeWidth = 1
+          ..style = PaintingStyle.stroke;
+
+        canvas.drawLine(
+          Offset(0, trailY),
+          Offset(size.width, trailY),
+          trailPaint,
+        );
+      }
+    }
+
+    // Corner brackets (scanning frame)
+    final bracketPaint = Paint()
+      ..color = color.withValues(alpha: 0.4)
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    final bracketLength = size.width * 0.15;
+
+    // Top-left bracket
+    canvas.drawLine(Offset(0, 0), Offset(bracketLength, 0), bracketPaint);
+    canvas.drawLine(Offset(0, 0), Offset(0, bracketLength), bracketPaint);
+
+    // Top-right bracket
+    canvas.drawLine(
+      Offset(size.width - bracketLength, 0),
+      Offset(size.width, 0),
+      bracketPaint,
+    );
+    canvas.drawLine(
+      Offset(size.width, 0),
+      Offset(size.width, bracketLength),
+      bracketPaint,
+    );
+
+    // Bottom-left bracket
+    canvas.drawLine(
+      Offset(0, size.height),
+      Offset(bracketLength, size.height),
+      bracketPaint,
+    );
+    canvas.drawLine(
+      Offset(0, size.height - bracketLength),
+      Offset(0, size.height),
+      bracketPaint,
+    );
+
+    // Bottom-right bracket
+    canvas.drawLine(
+      Offset(size.width - bracketLength, size.height),
+      Offset(size.width, size.height),
+      bracketPaint,
+    );
+    canvas.drawLine(
+      Offset(size.width, size.height - bracketLength),
+      Offset(size.width, size.height),
+      bracketPaint,
+    );
+
+    // Grid overlay for tech effect
+    final gridPaint = Paint()
+      ..color = color.withValues(alpha: 0.08)
+      ..strokeWidth = 0.5
+      ..style = PaintingStyle.stroke;
+
+    // Horizontal grid lines
+    for (var i = 0; i <= 10; i++) {
+      final gridY = (size.height / 10) * i;
+      canvas.drawLine(Offset(0, gridY), Offset(size.width, gridY), gridPaint);
+    }
+
+    // Vertical grid lines
+    for (var i = 0; i <= 10; i++) {
+      final gridX = (size.width / 10) * i;
+      canvas.drawLine(Offset(gridX, 0), Offset(gridX, size.height), gridPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScannerPainter old) => old.progress != progress;
 }

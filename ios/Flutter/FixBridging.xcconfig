@@ -1,0 +1,3 @@
+// Workaround for Xcode 16+ bridging header scanning issue
+SWIFT_OBJC_INTERFACE_HEADER_DIR=$(TARGET_TEMP_DIR)/$(SWIFT_MODULE_NAME).swiftmodule
+SWIFT_INSTALL_OBJC_HEADER=YES

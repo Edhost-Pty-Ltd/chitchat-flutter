@@ -69,7 +69,8 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
     final local = FlutterLocalNotificationsPlugin();
     await local.initialize(
       settings: notificationInitSettings(),
-      onDidReceiveBackgroundNotificationResponse: notificationBackgroundResponse,
+      onDidReceiveBackgroundNotificationResponse:
+          notificationBackgroundResponse,
     );
     await showMessageNotification(local, data);
     // The second tick: this phone has the message. Written by this device
@@ -78,7 +79,10 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
     await acknowledgeDelivery(data);
     return;
   }
-  await Firebase.initializeApp();
+  // Call push: initialize Firebase if not already done (background isolate).
+  // Guard against double-init when the app is running (foreground handler
+  // also funnels cancelled calls through handleCallPush).
+  if (Firebase.apps.isEmpty) await Firebase.initializeApp();
   await handleCallPush(data);
 }
 
@@ -108,7 +112,10 @@ Future<void> acknowledgeDelivery(Map<String, dynamic> data) async {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp();
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null || uid == data['senderId']) return;
-    await FirebaseFirestore.instanceFor(app: Firebase.app(), databaseId: kFirestoreDatabaseId)
+    await FirebaseFirestore.instanceFor(
+          app: Firebase.app(),
+          databaseId: kFirestoreDatabaseId,
+        )
         .collection('chats')
         .doc(chatId)
         .collection('messages')
@@ -227,30 +234,47 @@ class PushService {
     FirebaseMessaging.onMessageOpenedApp.listen((m) => _openData(m.data));
     // A push tap that launched the app. Not awaited: on iOS this waits for the
     // plugin to gather the launch notification and must not hold up start-up.
-    unawaited(FirebaseMessaging.instance.getInitialMessage().then((initial) {
-      if (initial != null) {
-        Future.delayed(const Duration(milliseconds: 800), () => _openData(initial.data));
-      }
-    }).catchError((Object e) => debugPrint('[push] getInitialMessage failed: $e')));
+    unawaited(
+      FirebaseMessaging.instance
+          .getInitialMessage()
+          .then((initial) {
+            if (initial != null) {
+              Future.delayed(
+                const Duration(milliseconds: 800),
+                () => _openData(initial.data),
+              );
+            }
+          })
+          .catchError(
+            (Object e) => debugPrint('[push] getInitialMessage failed: $e'),
+          ),
+    );
     await _step('local notifications', () async {
       await _local.initialize(
         settings: notificationInitSettings(),
         onDidReceiveNotificationResponse: _onNotificationResponse,
-        onDidReceiveBackgroundNotificationResponse: notificationBackgroundResponse,
+        onDidReceiveBackgroundNotificationResponse:
+            notificationBackgroundResponse,
       );
-      final android = _local.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      final android = _local
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       for (final c in _channels) {
         await android?.createNotificationChannel(c);
       }
       // A tap on one of our own notifications that started the app.
       final launch = await _local.getNotificationAppLaunchDetails();
       final launchResponse = launch?.notificationResponse;
-      if ((launch?.didNotificationLaunchApp ?? false) && launchResponse != null) {
-        Future.delayed(const Duration(milliseconds: 800), () => _onNotificationResponse(launchResponse));
+      if ((launch?.didNotificationLaunchApp ?? false) &&
+          launchResponse != null) {
+        Future.delayed(
+          const Duration(milliseconds: 800),
+          () => _onNotificationResponse(launchResponse),
+        );
       }
     });
   }
-
 
   /// Ask for permission and register this device's tokens for [uid].
   /// Each step is independent: one failing (for example FCM registration on
@@ -293,7 +317,10 @@ class PushService {
       // (functions sendIosAlert); iOS issues it at launch (AppDelegate).
       _apns.setMethodCallHandler((call) async {
         if (call.method == 'changed' && call.arguments is String) {
-          await _step('save apns', () => _save(uid, apns: call.arguments as String));
+          await _step(
+            'save apns',
+            () => _save(uid, apns: call.arguments as String),
+          );
         }
       });
       await _step('apns token', () async {
@@ -329,11 +356,7 @@ class PushService {
     } catch (e, st) {
       debugPrint('[push] $what failed: $e');
       try {
-        await reportError(
-          e,
-          st,
-          reason: 'push registration: $what',
-        );
+        await reportError(e, st, reason: 'push registration: $what');
       } catch (_) {}
     }
   }
@@ -343,7 +366,12 @@ class PushService {
 
   static const _apns = MethodChannel('chitchat/apns');
 
-  Future<void> _save(String uid, {String? fid, String? voip, String? apns}) async {
+  Future<void> _save(
+    String uid, {
+    String? fid,
+    String? voip,
+    String? apns,
+  }) async {
     final info = await PackageInfo.fromPlatform();
     String? model;
     try {
@@ -351,6 +379,10 @@ class PushService {
           ? (await DeviceInfoPlugin().androidInfo).model
           : (await DeviceInfoPlugin().iosInfo).utsname.machine;
     } catch (_) {}
+
+    // Get phone number for single-login enforcement
+    final phoneNumber = FirebaseAuth.instance.currentUser?.phoneNumber;
+
     await ref
         .read(firestoreProvider)
         .collection('users')
@@ -360,12 +392,14 @@ class PushService {
         .set({
           'platform': PlatformInfo.isIOS ? 'ios' : 'android',
           'app': ref.read(brandProvider).appKey,
+          'phoneNumber': phoneNumber,
           'fid': ?fid,
           'voipToken': ?voip,
           'apnsToken': ?apns,
           'appVersion': '${info.version}+${info.buildNumber}',
           'model': ?model,
           'updatedAt': FieldValue.serverTimestamp(),
+          'forceLogout': false,
         }, SetOptions(merge: true));
   }
 
@@ -414,7 +448,6 @@ class PushService {
 
   static const _foregroundPush = MethodChannel('chitchat/foreground_push');
 
-
   Future<void> _onNotificationResponse(NotificationResponse r) async {
     if (r.actionId == kReplyAction) {
       try {
@@ -459,7 +492,12 @@ class PushService {
       case 'status_posted':
         final owner = data['ownerId'] as String?;
         if (owner != null && owner.isNotEmpty) {
-          router.push(Routes.statusViewer(owner, startStatusId: data['statusId'] as String?));
+          router.push(
+            Routes.statusViewer(
+              owner,
+              startStatusId: data['statusId'] as String?,
+            ),
+          );
         }
       default:
         break;

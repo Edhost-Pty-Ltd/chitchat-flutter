@@ -41,6 +41,10 @@ pubsub-debug.log
 .env
 .env.*
 !.env.example
+
+# Payment configuration (contains API keys)
+lib/features/business/config/payment_config.dart
+
 # Local leftovers: macOS metadata, Flutter tool crash logs and screenshots,
 # and flutter_flavorizr's temporary files.
 .DS_Store
@@ -49,3 +53,10 @@ pubsub-debug.log
 /.tmp/
 /assets.tmp.zip
 /keystores
+
+# Huawei AppGallery key preparation
+pepk.jar
+huawei_keys_*/
+*_signing_key.zip
+*_upload_key.jks
+*_upload_certificate.pem

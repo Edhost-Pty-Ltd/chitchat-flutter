@@ -4,10 +4,11 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 
 /**
  * Transparent trampoline that receives intents from other apps (share sheet)
- * and hands them to MainActivity via [ReceiveSharingIntentPlugin].
+ * and hands them to MainActivity via [ShareHandler].
  *
  * It is transparent (Theme.Translucent.NoTitleBar) so the user sees the
  * ChitChat contact-picker appearing over the source app, exactly like WhatsApp.
@@ -16,6 +17,36 @@ class ShareTargetActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        Log.d("ShareTargetActivity", "========================================")
+        Log.d("ShareTargetActivity", "onCreate called - Received share intent!")
+        Log.d("ShareTargetActivity", "Action: ${intent.action}")
+        Log.d("ShareTargetActivity", "Type: ${intent.type}")
+        Log.d("ShareTargetActivity", "Data: ${intent.data}")
+
+        // Log what we're receiving
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
+            Log.d("ShareTargetActivity", "EXTRA_TEXT: $it")
+        }
+        intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let {
+            Log.d("ShareTargetActivity", "EXTRA_STREAM (single): $it")
+        }
+        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let {
+            Log.d("ShareTargetActivity", "EXTRA_STREAM (multiple): ${it.size} items")
+            it.forEachIndexed { index, uri ->
+                Log.d("ShareTargetActivity", "  Item $index: $uri")
+            }
+        }
+        intent.clipData?.let { clipData ->
+            Log.d("ShareTargetActivity", "ClipData: ${clipData.itemCount} items")
+            for (i in 0 until clipData.itemCount) {
+                Log.d("ShareTargetActivity", "  ClipData item $i: ${clipData.getItemAt(i).uri}")
+            }
+        }
+
+        Log.d("ShareTargetActivity", "Forwarding to MainActivity...")
+        Log.d("ShareTargetActivity", "========================================")
+
         // Forward the share intent to the main Flutter activity and finish.
         val forward = Intent(this, MainActivity::class.java).apply {
             action  = intent.action

@@ -23,11 +23,21 @@ class RemoteVideoView extends ConsumerWidget {
       valueListenable: c.roomVersion,
       builder: (context, _, _) {
         final remote = c.currentRoom()?.remoteParticipants.values.firstOrNull;
-        final track = remote?.videoTrackPublications.where((p) => p.subscribed && !p.muted).firstOrNull?.track;
-        if (track != null) return VideoTrackRenderer(track, fit: VideoViewFit.cover);
+        final track = remote?.videoTrackPublications
+            .where((p) => p.subscribed && !p.muted)
+            .firstOrNull
+            ?.track;
+        if (track != null)
+          return VideoTrackRenderer(track, fit: VideoViewFit.cover);
         return ColoredBox(
           color: const Color(0xFF1C1C1E),
-          child: Center(child: Avatar(name: session.otherName, photoPath: session.otherPhotoPath, size: 56)),
+          child: Center(
+            child: Avatar(
+              name: session.otherName,
+              photoPath: session.otherPhotoPath,
+              size: 56,
+            ),
+          ),
         );
       },
     );
@@ -44,12 +54,16 @@ class FloatingVideoCall extends ConsumerStatefulWidget {
   ConsumerState<FloatingVideoCall> createState() => _FloatingVideoCallState();
 }
 
-class _FloatingVideoCallState extends ConsumerState<FloatingVideoCall> with SingleTickerProviderStateMixin {
+class _FloatingVideoCallState extends ConsumerState<FloatingVideoCall>
+    with SingleTickerProviderStateMixin {
   static const _w = 118.0;
   static const _h = 176.0;
   static const _margin = 10.0;
   Offset? _pos;
-  late final AnimationController _settle = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+  late final AnimationController _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 260),
+  );
   Animation<Offset> _to = const AlwaysStoppedAnimation(Offset.zero);
 
   @override
@@ -59,13 +73,14 @@ class _FloatingVideoCallState extends ConsumerState<FloatingVideoCall> with Sing
   }
 
   Rect _area(MediaQueryData mq) => Rect.fromLTRB(
-        _margin,
-        mq.padding.top + _margin,
-        mq.size.width - _w - _margin,
-        mq.size.height - _h - mq.padding.bottom - 90, // above the tab bar
-      );
+    _margin,
+    mq.padding.top + _margin,
+    mq.size.width - _w - _margin,
+    mq.size.height - _h - mq.padding.bottom - 90, // above the tab bar
+  );
 
-  Offset _clamp(Offset o, Rect a) => Offset(o.dx.clamp(a.left, a.right), o.dy.clamp(a.top, a.bottom));
+  Offset _clamp(Offset o, Rect a) =>
+      Offset(o.dx.clamp(a.left, a.right), o.dy.clamp(a.top, a.bottom));
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +93,13 @@ class _FloatingVideoCallState extends ConsumerState<FloatingVideoCall> with Sing
       animation: _settle,
       builder: (context, child) {
         final p = _settle.isAnimating ? _to.value : cur;
-        return Positioned(left: p.dx, top: p.dy, width: _w, height: _h, child: child!);
+        return Positioned(
+          left: p.dx,
+          top: p.dy,
+          width: _w,
+          height: _h,
+          child: child!,
+        );
       },
       child: ImmediateDrag(
         onUpdate: (d) {
@@ -87,9 +108,13 @@ class _FloatingVideoCallState extends ConsumerState<FloatingVideoCall> with Sing
         },
         onEnd: (v) {
           // Settle on the nearer side (a fling decides it).
-          final right = v.pixelsPerSecond.dx.abs() > 500 ? v.pixelsPerSecond.dx > 0 : cur.dx + _w / 2 > mq.size.width / 2;
+          final right = v.pixelsPerSecond.dx.abs() > 500
+              ? v.pixelsPerSecond.dx > 0
+              : cur.dx + _w / 2 > mq.size.width / 2;
           final target = Offset(right ? area.right : area.left, cur.dy);
-          _to = Tween(begin: cur, end: target).animate(CurvedAnimation(parent: _settle, curve: Curves.easeOutCubic));
+          _to = Tween(begin: cur, end: target).animate(
+            CurvedAnimation(parent: _settle, curve: Curves.easeOutCubic),
+          );
           _settle.forward(from: 0).then((_) {
             if (mounted) setState(() => _pos = target);
           });
@@ -100,15 +125,26 @@ class _FloatingVideoCallState extends ConsumerState<FloatingVideoCall> with Sing
           color: Colors.black,
           borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
-          child: Stack(fit: StackFit.expand, children: [
-            RemoteVideoView(session: session),
-            if (!session.micEnabled)
-              const Positioned(
-                left: 6,
-                bottom: 6,
-                child: CircleAvatar(radius: 12, backgroundColor: Colors.black54, child: Icon(Icons.mic_off_rounded, size: 14, color: Colors.white)),
-              ),
-          ]),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RemoteVideoView(session: session),
+              if (!session.micEnabled)
+                const Positioned(
+                  left: 6,
+                  bottom: 6,
+                  child: CircleAvatar(
+                    radius: 12,
+                    backgroundColor: Colors.black54,
+                    child: Icon(
+                      Icons.mic_off_rounded,
+                      size: 14,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -119,7 +155,7 @@ class _FloatingVideoCallState extends ConsumerState<FloatingVideoCall> with Sing
 /// keeps the other person in a small window over other apps. Android shows
 /// the app's window (MainActivity); iOS 15+ shows the other person's video
 /// track (AppDelegate.swift CallPip), so it is told which track that is.
-class CallPip {
+class CallPip with WidgetsBindingObserver {
   CallPip(this._ref);
   final Ref _ref;
   static const _channel = MethodChannel('chitchat/pip');
@@ -132,13 +168,32 @@ class CallPip {
   void start() {
     if (!PlatformInfo.isAndroid && !PlatformInfo.isIOS) return;
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'changed') _ref.read(inPipProvider.notifier).set(call.arguments == true);
+      if (call.method == 'changed')
+        _ref.read(inPipProvider.notifier).set(call.arguments == true);
     });
     _sub ??= _ref.listen<bool>(
-      callControllerProvider.select((s) => s != null && s.live && s.isVideo && s.phase != CallPhase.ringing),
+      callControllerProvider.select(
+        (s) => s != null && s.live && s.isVideo && s.phase != CallPhase.ringing,
+      ),
       (_, on) => _set(on),
       fireImmediately: true,
     );
+    // Listen for app lifecycle so we can imperatively enter PiP the moment
+    // the user presses home/recents — eliminates the race condition entirely.
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Only Android needs the imperative path; iOS enters PiP via AVKit in
+    // AppDelegate.swift without any Dart involvement.
+    if (!PlatformInfo.isAndroid) return;
+    if (state == AppLifecycleState.paused && _enabled == true) {
+      // The user just pressed home / recents while a video call is live.
+      // Tell native to enter PiP now — guaranteed to run before the app
+      // is fully hidden, unlike relying on autoEnterEnabled alone.
+      unawaited(_channel.invokeMethod<void>('enter').catchError((_) {}));
+    }
   }
 
   void _set(bool on) {
@@ -159,8 +214,16 @@ class CallPip {
 
   /// iOS: the other person's video track, whenever the room changes.
   void _sendTrack() {
-    final remote = _ref.read(callControllerProvider.notifier).currentRoom()?.remoteParticipants.values.firstOrNull;
-    final track = remote?.videoTrackPublications.where((p) => p.subscribed && !p.muted).firstOrNull?.track;
+    final remote = _ref
+        .read(callControllerProvider.notifier)
+        .currentRoom()
+        ?.remoteParticipants
+        .values
+        .firstOrNull;
+    final track = remote?.videoTrackPublications
+        .where((p) => p.subscribed && !p.muted)
+        .firstOrNull
+        ?.track;
     final id = track?.mediaStreamTrack.id;
     if (id == _trackId) return;
     _trackId = id;
@@ -168,9 +231,14 @@ class CallPip {
   }
 
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.close();
     try {
-      if (_roomListener != null) _ref.read(callControllerProvider.notifier).roomVersion.removeListener(_roomListener!);
+      if (_roomListener != null)
+        _ref
+            .read(callControllerProvider.notifier)
+            .roomVersion
+            .removeListener(_roomListener!);
     } catch (_) {}
   }
 }

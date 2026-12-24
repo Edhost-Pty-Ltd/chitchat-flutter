@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui';
+import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -11,7 +11,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../../core/firebase/firebase_providers.dart' show kFirestoreDatabaseId;
+import '../../../core/firebase/firebase_providers.dart'
+    show kFirestoreDatabaseId;
 import '../../../core/utils/content_filter.dart';
 import '../../calls/services/caller_label.dart';
 
@@ -139,8 +140,14 @@ Future<void> showMessageNotification(
   // Show it at once. The sender's photo comes from the device cache; if it
   // is not there yet, it is downloaded and added to the notification after.
   final cached = await _cachedAvatar(photoPath);
+  // If no photo, generate a placeholder avatar (blue circle + initial).
+  final avatar =
+      cached ??
+      (photoPath == null || photoPath.isEmpty
+          ? await _placeholderAvatar(senderLabel)
+          : null);
   _latestShown[chatId] = messageId;
-  await post(cached);
+  await post(avatar);
   if (cached != null || photoPath == null || photoPath.isEmpty) return;
   final fresh = await _downloadAvatar(photoPath);
   // Skip if a newer message replaced it, or the user opened or dismissed it.
@@ -199,6 +206,47 @@ Future<Uint8List?> _downloadAvatar(String path) async {
   }
 }
 
+/// Generate a 192×192 placeholder avatar — blue circle with the first
+/// initial in white — matching the iOS Contacts / Messages default style.
+/// Used when the sender has no profile photo so Android shows a person avatar
+/// instead of falling back to the app launcher icon.
+Future<Uint8List?> _placeholderAvatar(String name) async {
+  try {
+    const size = 192.0;
+    const radius = size / 2;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, size, size));
+
+    // Blue circle background (ChitChat blue)
+    final bgPaint = ui.Paint()..color = const ui.Color(0xFF1A82C4);
+    canvas.drawCircle(const ui.Offset(radius, radius), radius, bgPaint);
+
+    // First letter of the name in white
+    final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
+    final paragraphBuilder =
+        ui.ParagraphBuilder(
+            ui.ParagraphStyle(
+              textAlign: ui.TextAlign.center,
+              fontSize: size * 0.44,
+              fontWeight: ui.FontWeight.bold,
+            ),
+          )
+          ..pushStyle(ui.TextStyle(color: const ui.Color(0xFFFFFFFF)))
+          ..addText(initial);
+    final paragraph = paragraphBuilder.build()
+      ..layout(ui.ParagraphConstraints(width: size));
+    final textY = (size - paragraph.height) / 2;
+    canvas.drawParagraph(paragraph, ui.Offset(0, textY));
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(size.toInt(), size.toInt());
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    return byteData?.buffer.asUint8List();
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Send a reply typed into a notification. Works without the app's UI: the
 /// signed-in user is restored by Firebase Auth from the device.
 Future<bool> sendNotificationReply(String? payload, String? input) async {
@@ -238,7 +286,7 @@ Future<bool> sendNotificationReply(String? payload, String? input) async {
 Future<void> notificationBackgroundResponse(NotificationResponse r) async {
   if (r.actionId != kReplyAction) return;
   WidgetsFlutterBinding.ensureInitialized();
-  DartPluginRegistrant.ensureInitialized();
+  ui.DartPluginRegistrant.ensureInitialized();
   try {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp();
     await sendNotificationReply(r.payload, r.input);

@@ -60,7 +60,8 @@ class Meeting {
     return !ended && !t.isBefore(startsAt) && t.isBefore(endsAt);
   }
 
-  bool isPast([DateTime? now]) => ended || !(now ?? DateTime.now()).isBefore(endsAt);
+  bool isPast([DateTime? now]) =>
+      ended || !(now ?? DateTime.now()).isBefore(endsAt);
   Duration get duration => endsAt.difference(startsAt);
 
   factory Meeting.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
@@ -75,7 +76,12 @@ class Meeting {
       startsAt: readTime(m['startsAt']) ?? DateTime.now(),
       endsAt: readTime(m['endsAt']) ?? DateTime.now(),
       type: readString(m['type']) ?? 'online',
-      reminders: (m['reminders'] as List?)?.whereType<num>().map((n) => n.toInt()).toList() ?? const [60, 15],
+      reminders:
+          (m['reminders'] as List?)
+              ?.whereType<num>()
+              .map((n) => n.toInt())
+              .toList() ??
+          const [60, 15],
       locationName: readString(loc['name']),
       locationAddress: readString(loc['address']),
       lat: (loc['lat'] as num?)?.toDouble(),
@@ -89,16 +95,30 @@ class Meeting {
 
 /// A personal reminder kept on this phone only (RN cc_calendar_reminders_v1).
 class Reminder {
-  const Reminder({required this.id, required this.title, required this.at, this.note = ''});
+  const Reminder({
+    required this.id,
+    required this.title,
+    required this.at,
+    this.note = '',
+  });
 
   final String id;
   final String title;
   final String note;
   final DateTime at;
 
-  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'note': note, 'at': at.toIso8601String()};
-  factory Reminder.fromJson(Map<String, dynamic> j) =>
-      Reminder(id: j['id'] as String, title: j['title'] as String, note: j['note'] as String? ?? '', at: DateTime.parse(j['at'] as String));
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'note': note,
+    'at': at.toIso8601String(),
+  };
+  factory Reminder.fromJson(Map<String, dynamic> j) => Reminder(
+    id: j['id'] as String,
+    title: j['title'] as String,
+    note: j['note'] as String? ?? '',
+    at: DateTime.parse(j['at'] as String),
+  );
 }
 
 /// RN REMINDER_MILESTONES: minutes before the start.
@@ -127,8 +147,11 @@ class MeetingRepository {
       .snapshots()
       .map((q) => q.docs.map(Meeting.fromDoc).toList());
 
-  Stream<Meeting?> watch(String id) =>
-      _db.collection('meetings').doc(id).snapshots().map((d) => d.exists ? Meeting.fromDoc(d) : null);
+  Stream<Meeting?> watch(String id) => _db
+      .collection('meetings')
+      .doc(id)
+      .snapshots()
+      .map((d) => d.exists ? Meeting.fromDoc(d) : null);
 
   Future<String> create({
     required String title,
@@ -140,32 +163,44 @@ class MeetingRepository {
     String? locationAddress,
     String? notes,
     String? chatId,
-  }) =>
-      _api.createMeeting({
-        'chatId': ?chatId,
-        'title': title,
-        'participants': invitees,
-        'startsAt': startsAt.millisecondsSinceEpoch,
-        'endsAt': endsAt.millisecondsSinceEpoch,
-        'type': type,
-        'reminders': kMeetingReminders,
-        if (locationName != null && locationName.isNotEmpty)
-          'location': {'name': locationName, if (locationAddress != null && locationAddress.isNotEmpty) 'address': locationAddress},
-        if (notes != null && notes.isNotEmpty) 'notes': notes,
-      });
+  }) => _api.createMeeting({
+    'chatId': ?chatId,
+    'title': title,
+    'participants': invitees,
+    'startsAt': startsAt.millisecondsSinceEpoch,
+    'endsAt': endsAt.millisecondsSinceEpoch,
+    'type': type,
+    'reminders': kMeetingReminders,
+    if (locationName != null && locationName.isNotEmpty)
+      'location': {
+        'name': locationName,
+        if (locationAddress != null && locationAddress.isNotEmpty)
+          'address': locationAddress,
+      },
+    if (notes != null && notes.isNotEmpty) 'notes': notes,
+  });
 
   Future<void> end(String id) => _api.endMeeting(id);
 
   // ── Local notifications ──
   int _notificationId(String key) => key.hashCode & 0x7fffffff;
 
-  Future<void> _schedule(String key, DateTime at, String title, String body) async {
+  // ignore: unused_element -- kept for when per-device reminders are re-enabled
+  Future<void> _schedule(
+    String key,
+    DateTime at,
+    String title,
+    String body,
+  ) async {
     if (!at.isAfter(DateTime.now())) return;
     ensureTimeZones();
     await _notifications.zonedSchedule(
       id: _notificationId(key),
       scheduledDate: tz.TZDateTime.from(at.toUtc(), tz.UTC),
-      notificationDetails: const NotificationDetails(android: _channel, iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true)),
+      notificationDetails: const NotificationDetails(
+        android: _channel,
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      ),
       // Inexact: no SCHEDULE_EXACT_ALARM permission needed; Android may delay a few minutes.
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       title: title,
@@ -182,7 +217,9 @@ class MeetingRepository {
   Future<void> syncMeetingReminders(List<Meeting> meetings) async {
     for (final m in meetings) {
       for (final minutes in {...m.reminders, ...kMeetingReminders}) {
-        await _notifications.cancel(id: _notificationId('meeting:${m.id}:$minutes'));
+        await _notifications.cancel(
+          id: _notificationId('meeting:${m.id}:$minutes'),
+        );
       }
     }
   }
@@ -191,15 +228,24 @@ class MeetingRepository {
     final raw = _prefs.getString(_remindersKey);
     if (raw == null) return const [];
     try {
-      return (jsonDecode(raw) as List).map((j) => Reminder.fromJson(Map<String, dynamic>.from(j as Map))).toList();
+      return (jsonDecode(raw) as List)
+          .map((j) => Reminder.fromJson(Map<String, dynamic>.from(j as Map)))
+          .toList();
     } catch (_) {
       return const [];
     }
   }
 
-  Future<void> _saveReminders(List<Reminder> list) => _prefs.setString(_remindersKey, jsonEncode(list.map((r) => r.toJson()).toList()));
+  Future<void> _saveReminders(List<Reminder> list) => _prefs.setString(
+    _remindersKey,
+    jsonEncode(list.map((r) => r.toJson()).toList()),
+  );
 
-  Future<Reminder> addReminder({required String title, required String note, required DateTime at}) async {
+  Future<Reminder> addReminder({
+    required String title,
+    required String note,
+    required DateTime at,
+  }) async {
     // ChitChat Calendar messages for it (calendar_chat.dart mirrorReminder).
     final r = Reminder(id: const Uuid().v4(), title: title, note: note, at: at);
     await _saveReminders([...reminders(), r]);
@@ -212,11 +258,13 @@ class MeetingRepository {
   }
 }
 
-final meetingRepositoryProvider = Provider<MeetingRepository>((ref) => MeetingRepository(
-      ref.watch(firestoreProvider),
-      ref.watch(functionsApiProvider),
-      ref.watch(sharedPrefsProvider),
-    ));
+final meetingRepositoryProvider = Provider<MeetingRepository>(
+  (ref) => MeetingRepository(
+    ref.watch(firestoreProvider),
+    ref.watch(functionsApiProvider),
+    ref.watch(sharedPrefsProvider),
+  ),
+);
 
 final meetingsProvider = StreamProvider<List<Meeting>>((ref) {
   final uid = ref.watch(currentUidProvider);
@@ -229,26 +277,46 @@ final meetingsProvider = StreamProvider<List<Meeting>>((ref) {
   });
 });
 
-final meetingProvider = StreamProvider.family<Meeting?, String>((ref, id) => ref.watch(meetingRepositoryProvider).watch(id));
+final meetingProvider = StreamProvider.family<Meeting?, String>(
+  (ref, id) => ref.watch(meetingRepositoryProvider).watch(id),
+);
 
 class RemindersController extends Notifier<List<Reminder>> {
   @override
   List<Reminder> build() => ref.read(meetingRepositoryProvider).reminders();
 
-  Future<void> add({required String title, required String note, required DateTime at}) async {
-    final r = await ref.read(meetingRepositoryProvider).addReminder(title: title, note: note, at: at);
+  Future<void> add({
+    required String title,
+    required String note,
+    required DateTime at,
+  }) async {
+    final r = await ref
+        .read(meetingRepositoryProvider)
+        .addReminder(title: title, note: note, at: at);
     state = ref.read(meetingRepositoryProvider).reminders();
     // On the server too, so ChitChat Calendar messages an hour before.
     final uid = ref.read(currentUidProvider);
-    if (uid != null) unawaited(mirrorReminder(ref.read(firestoreProvider), uid, r).catchError((_) {}));
+    if (uid != null)
+      unawaited(
+        mirrorReminder(ref.read(firestoreProvider), uid, r).catchError((_) {}),
+      );
   }
 
   Future<void> remove(String id) async {
     await ref.read(meetingRepositoryProvider).deleteReminder(id);
     state = ref.read(meetingRepositoryProvider).reminders();
     final uid = ref.read(currentUidProvider);
-    if (uid != null) unawaited(unmirrorReminder(ref.read(firestoreProvider), uid, id).catchError((_) {}));
+    if (uid != null)
+      unawaited(
+        unmirrorReminder(
+          ref.read(firestoreProvider),
+          uid,
+          id,
+        ).catchError((_) {}),
+      );
   }
 }
 
-final remindersProvider = NotifierProvider<RemindersController, List<Reminder>>(RemindersController.new);
+final remindersProvider = NotifierProvider<RemindersController, List<Reminder>>(
+  RemindersController.new,
+);
