@@ -1,0 +1,199 @@
+'use client';
+// ─── Meeting data for the web: callables + live Firestore reads ─────────────
+import { useEffect, useState } from 'react';
+import {
+  addDoc, collection, doc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
+} from 'firebase/firestore';
+import { call, firebase, storageUrl } from '@chitchat/firebase';
+import type { ChatMessage, Meeting, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
+
+export * from './model';
+
+const millis = (v: unknown): number | null => (v && typeof (v as Timestamp).toMillis === 'function' ? (v as Timestamp).toMillis() : null);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : []);
+
+// ── Callables (ccmobile/functions/src/meetings/meetings.service.ts) ──
+
+export interface CreateMeetingInput {
+  title: string;
+  description?: string;
+  instant?: boolean;
+  durationMinutes?: number;
+  startsAt?: number;
+  endsAt?: number;
+  participants?: string[];
+  guestAccess: boolean;
+}
+
+export const meetingsApi = {
+  create: (input: CreateMeetingInput) => call<CreateMeetingInput, { meetingId: string }>('createMeeting', { ...input, type: 'online' } as CreateMeetingInput),
+  preview: (meetingId: string) => call<{ meetingId: string }, MeetingPreview>('getMeetingPreview', { meetingId }),
+  requestJoin: (meetingId: string, accessCode?: string, displayName?: string) =>
+    call<object, { state: ParticipantState }>('requestMeetingJoin', {
+      meetingId, ...(accessCode ? { accessCode } : {}), ...(displayName ? { displayName } : {}),
+    }),
+  joinRoom: (meetingId: string) =>
+    call<{ meetingId: string }, { token: string; url: string; room: string; role: string; identity: string }>('joinMeetingRoom', { meetingId }),
+  respond: (meetingId: string, participantId: string, admit: boolean) =>
+    call('respondToJoinRequest', { meetingId, participantId, admit }),
+  remove: (meetingId: string, participantId: string) => call('removeMeetingParticipant', { meetingId, participantId }),
+  settings: (meetingId: string, s: { locked?: boolean; guestAccess?: boolean; rotateAccessCode?: boolean }) =>
+    call('updateMeetingSettings', { meetingId, ...s }),
+  setHost: (meetingId: string, participantId: string, host: boolean) => call('setMeetingHost', { meetingId, participantId, host }),
+  end: (meetingId: string) => call('endMeeting', { meetingId }),
+  cancel: (meetingId: string) => call('cancelMeeting', { meetingId }),
+};
+
+// ── Mapping ──
+
+export function toMeeting(id: string, m: Record<string, unknown>): Meeting {
+  return {
+    id,
+    title: (m.title as string) ?? 'Meeting',
+    description: (m.description as string) ?? (m.notes as string) ?? '',
+    organizerId: (m.organizerId as string) ?? '',
+    organizerName: (m.organizerName as string) ?? 'ChitChat user',
+    organizerApp: (m.organizerApp as Meeting['organizerApp']) ?? null,
+    participants: strings(m.participants),
+    hosts: strings(m.hosts).length > 0 ? strings(m.hosts) : [m.organizerId as string],
+    removed: strings(m.removed),
+    startsAt: millis(m.startsAt) ?? 0,
+    endsAt: millis(m.endsAt) ?? 0,
+    status: (m.status as MeetingStatus) ?? 'scheduled',
+    type: (m.type as Meeting['type']) ?? 'online',
+    guestAccess: m.guestAccess === true,
+    accessCode: (m.accessCode as string) ?? '',
+    locked: m.locked === true,
+    instant: m.instant === true,
+    room: (m.room as string) ?? `meeting_${id}`,
+  };
+}
+
+function toParticipant(id: string, p: Record<string, unknown>): Participant {
+  return {
+    id,
+    uid: (p.uid as string) ?? id,
+    displayName: (p.displayName as string) ?? 'Guest',
+    kind: p.kind === 'user' ? 'user' : 'guest',
+    role: (p.role as Participant['role']) ?? 'guest',
+    state: (p.state as ParticipantState) ?? 'waiting',
+    invited: p.invited === true,
+    requestedAt: millis(p.requestedAt),
+  };
+}
+
+// ── Live reads ──
+
+type Live<T> = { data: T; error: Error | null; loading: boolean };
+
+function useLive<T>(initial: T, subscribe: ((next: (v: T) => void, fail: (e: Error) => void) => () => void) | null, deps: unknown[]): Live<T> {
+  const [state, setState] = useState<Live<T>>({ data: initial, error: null, loading: subscribe !== null });
+  useEffect(() => {
+    if (!subscribe) return;
+    return subscribe(
+      (data) => setState({ data, error: null, loading: false }),
+      (error) => setState((s) => ({ ...s, error, loading: false })),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return state;
+}
+
+/** meetings/{id}: invitees only (null for guests). */
+export function useMeeting(meetingId: string, enabled: boolean): Live<Meeting | null> {
+  return useLive<Meeting | null>(null, enabled ? (next, fail) =>
+    onSnapshot(doc(firebase().db, 'meetings', meetingId), (s) => next(s.exists() ? toMeeting(s.id, s.data()) : null), fail)
+    : null, [meetingId, enabled]);
+}
+
+/** My own participants row (a guest learns here that it was admitted). */
+export function useMyParticipant(meetingId: string, uid: string | null): Live<Participant | null> {
+  return useLive<Participant | null>(null, uid ? (next, fail) =>
+    onSnapshot(doc(firebase().db, `meetings/${meetingId}/participants/${uid}`), (s) => next(s.exists() ? toParticipant(s.id, s.data()) : null), fail)
+    : null, [meetingId, uid]);
+}
+
+/** Everyone's rows: admitted people and invitees (hosts use it for the waiting room). */
+export function useParticipants(meetingId: string, enabled: boolean): Live<Participant[]> {
+  return useLive<Participant[]>([], enabled ? (next, fail) =>
+    onSnapshot(collection(firebase().db, `meetings/${meetingId}/participants`), (q) => next(q.docs.map((d) => toParticipant(d.id, d.data()))), fail)
+    : null, [meetingId, enabled]);
+}
+
+export function useChat(meetingId: string, enabled: boolean): Live<ChatMessage[]> {
+  return useLive<ChatMessage[]>([], enabled ? (next, fail) =>
+    onSnapshot(
+      query(collection(firebase().db, `meetings/${meetingId}/messages`), orderBy('createdAt'), limit(500)),
+      (q) => next(q.docs.map((d) => {
+        const m = d.data({ serverTimestamps: 'estimate' });
+        return {
+          id: d.id, senderId: m.senderId, senderName: m.senderName, senderKind: m.senderKind === 'user' ? 'user' : 'guest',
+          text: m.text, createdAt: millis(m.createdAt),
+        } satisfies ChatMessage;
+      })),
+      fail,
+    ) : null, [meetingId, enabled]);
+}
+
+/** Rules check the name and kind against my participants row. */
+export async function sendChat(meetingId: string, me: Participant, text: string): Promise<void> {
+  const body = text.trim().slice(0, 2000);
+  if (!body) return;
+  await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
+    senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: body, createdAt: serverTimestamp(),
+  });
+}
+
+/** My meetings (ChitChat users), newest first by start. */
+export function useMyMeetings(uid: string | null): Live<Meeting[]> {
+  return useLive<Meeting[]>([], uid ? (next, fail) =>
+    onSnapshot(
+      query(collection(firebase().db, 'meetings'), where('participants', 'array-contains', uid), orderBy('startsAt'), limit(200)),
+      (q) => next(q.docs.map((d) => toMeeting(d.id, d.data()))),
+      fail,
+    ) : null, [uid]);
+}
+
+export async function displayNameOf(uid: string): Promise<string | null> {
+  const s = await getDoc(doc(firebase().db, 'users', uid));
+  return (s.get('displayName') as string | undefined) ?? null;
+}
+
+export interface Profile {
+  displayName: string;
+  photoUrl: string | null;
+  app: 'messenger' | 'business' | null;
+}
+
+/** The signed-in ChitChat user's own profile (name and photo), for the lobby. */
+export function useProfile(uid: string | null): Profile | null {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  useEffect(() => {
+    if (!uid) return;
+    let live = true;
+    void (async () => {
+      const s = await getDoc(doc(firebase().db, 'users', uid));
+      const photoUrl = await storageUrl(s.get('photoPath') as string | undefined);
+      const app = s.get('registeredApp') ?? s.get('app');
+      if (live) setProfile({
+        displayName: (s.get('displayName') as string | undefined) ?? 'ChitChat user',
+        photoUrl,
+        app: app === 'business' || app === 'messenger' ? app : null,
+      });
+    })().catch(() => undefined);
+    return () => { live = false; };
+  }, [uid]);
+  return uid ? profile : null;
+}
+
+/** Photo for a Storage path (LiveKit metadata photoPath); null for guests and hidden photos. */
+export function usePhotoUrl(path: string | null | undefined): string | null {
+  const [url, setUrl] = useState<{ path: string; url: string | null } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    void storageUrl(path).then((u) => { if (live) setUrl({ path, url: u }); });
+    return () => { live = false; };
+  }, [path]);
+  return path && url?.path === path ? url.url : null;
+}

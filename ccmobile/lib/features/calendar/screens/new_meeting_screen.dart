@@ -40,6 +40,12 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
   }();
   late DateTime _end = _start.add(const Duration(hours: 1));
   String _venue = 'online';
+
+  /// Start now (instant meeting): the server sets the start; the length stays.
+  bool _instant = false;
+
+  /// Guests from the web with the access code, through the waiting room.
+  bool _guests = false;
   /// The meeting place picked on the map (null: typed in only).
   double? _lat;
   double? _lng;
@@ -92,8 +98,9 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
       showSnack(context, 'End time must be after start time.', error: true);
       return;
     }
-    if (_participants.isEmpty) {
-      showSnack(context, 'Pick at least one participant.', error: true);
+    final online = _venue == 'online';
+    if (_participants.isEmpty && !(online && (_guests || _instant)) && widget.chatId == null) {
+      showSnack(context, 'Pick at least one participant, or allow guests.', error: true);
       return;
     }
     setState(() => _saving = true);
@@ -111,6 +118,8 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
             lng: _venue == 'in-person' ? _lng : null,
             notes: _notes.text.trim(),
             chatId: widget.chatId,
+            guestAccess: online && _guests,
+            instant: online && _instant,
           );
       router.pushReplacement(Routes.meeting(id));
     } catch (e) {
@@ -144,6 +153,16 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
             onChanged: (_) => setState(() {}),
             decoration: const InputDecoration(labelText: 'Meeting title', hintText: 'E.g. Technical Architecture Review'),
           ),
+          if (_venue == 'online')
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.bolt_outlined),
+              value: _instant,
+              title: const Text('Start now'),
+              subtitle: Text('Starts as soon as you save and lasts ${_duration()}.'),
+              onChanged: (v) => setState(() => _instant = v),
+            ),
+          if (!(_instant && _venue == 'online'))
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.event),
@@ -180,13 +199,22 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
             onSelectionChanged: (s) => setState(() => _venue = s.first),
           ),
           Gap.h8,
-          if (_venue == 'online')
+          if (_venue == 'online') ...[
             const ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.link),
-              title: Text('Joined in the app'),
-              subtitle: Text('Invitees get a card with a Join button that opens the meeting room in ChitChat.'),
-            )
+              title: Text('Join in the app or a browser'),
+              subtitle: Text('Invitees get a card with a Join button. The meeting link also opens on meet.mychitchat.co.za.'),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.person_add_alt_outlined),
+              value: _guests,
+              title: const Text('Allow guests'),
+              subtitle: const Text('People without ChitChat can ask to join from the web with the access code. You admit them from the waiting room.'),
+              onChanged: (v) => setState(() => _guests = v),
+            ),
+          ]
           else ...[
             if (_lat != null && _lng != null) ...[
               LocationCard(

@@ -87,7 +87,7 @@ export const cleanupStaleRecords = onSchedule({ schedule: '*/30 * * * *', region
   const writer = db.bulkWriter();
   stale.docs.forEach((d) => void writer.update(d.ref, { status: 'ended', endedAt: FieldValue.serverTimestamp(), endedBy: 'system' }));
   const now = Timestamp.now();
-  for (const name of ['otpChallenges', 'rateLimits', 'deviceLinks', 'faceReceipts']) {
+  for (const name of ['otpChallenges', 'rateLimits', 'deviceLinks', 'faceReceipts', 'webSignInLinks']) {
     const old = await db.collection(name).where('expiresAt', '<', now).limit(500).get();
     old.docs.forEach((d) => void writer.delete(d.ref));
   }

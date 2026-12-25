@@ -78,7 +78,8 @@ String? _deepLink(Uri uri) {
   ];
   if (segments.length == 2 && segments[0] == 'join')
     return Routes.joinGroup(segments[1]);
-  if (segments.length == 2 && segments[0] == 'meet')
+  // meet/<id> (app links) and meeting/<id> (meet.mychitchat.co.za invitations).
+  if (segments.length == 2 && (segments[0] == 'meet' || segments[0] == 'meeting'))
     return Routes.meeting(segments[1]);
   if (segments.length == 2 && segments[0] == 'user')
     return Routes.user(segments[1]);

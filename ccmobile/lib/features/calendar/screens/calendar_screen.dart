@@ -251,10 +251,9 @@ class _MeetingTile extends ConsumerWidget {
   }
 
   Future<void> _menu(BuildContext context, WidgetRef ref, String? me) async {
-    final link = 'https://chitchat.app/meet/${meeting.id}';
     final v = await showChoiceSheet<String>(context, anchor: anchorOf(context), choices: [
       Choice('open', meeting.isLive() && !meeting.inPerson ? 'Join' : 'Open', icon: Icons.open_in_new_rounded),
-      if (!meeting.inPerson) const Choice('copy', 'Copy link', icon: Icons.link_rounded),
+      if (!meeting.inPerson) const Choice('copy', 'Copy invitation', icon: Icons.link_rounded),
       if (!meeting.inPerson) const Choice('share', 'Share invite', icon: Icons.ios_share_rounded),
       if (meeting.organizerId == me && !meeting.isPast()) const Choice('end', 'End meeting', icon: Icons.stop_circle_outlined, destructive: true),
     ]);
@@ -263,10 +262,10 @@ class _MeetingTile extends ConsumerWidget {
       case 'open':
         context.push(Routes.meeting(meeting.id));
       case 'copy':
-        await Clipboard.setData(ClipboardData(text: link));
+        await Clipboard.setData(ClipboardData(text: meeting.invitation));
         if (context.mounted) showSnack(context, 'Link copied');
       case 'share':
-        await SharePlus.instance.share(ShareParams(text: '${meeting.title}\n$link'));
+        await SharePlus.instance.share(ShareParams(text: meeting.invitation));
       case 'end':
         if (await confirm(context, title: 'End meeting for everyone?', confirmLabel: 'End', destructive: true) && context.mounted) {
           await runWithProgress(context, () => ref.read(functionsApiProvider).endMeeting(meeting.id));

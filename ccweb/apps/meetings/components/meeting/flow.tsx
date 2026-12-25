@@ -1,0 +1,164 @@
+"use client";
+// Meeting entry: lobby → (waiting room) → room. The server decides who gets
+// in (functions meetings.service.ts); this only walks people through it.
+import Link from "next/link";
+import { use, useCallback, useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { ensureGuest, signInFromUrl, useSession } from "@chitchat/auth";
+import { errorMessage } from "@chitchat/firebase";
+import { isOpen, meetingsApi, statusLabel, useMyParticipant, type MeetingPreview } from "@chitchat/meetings";
+import { Button } from "@chitchat/ui";
+import { FullScreenMessage } from "../shell";
+import { Lobby, type DeviceChoices } from "./lobby";
+import { MeetingRoom, type RoomAccess } from "./room";
+
+type Phase = "lobby" | "waiting" | "connecting" | "room" | "left";
+
+export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const session = useSession();
+  const [preview, setPreview] = useState<MeetingPreview | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>("lobby");
+  const [access, setAccess] = useState<RoomAccess | null>(null);
+  const [choices, setChoices] = useState<DeviceChoices>({ audio: true, video: true });
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const uid = session.status === "user" || session.status === "guest" ? session.uid : null;
+  const mine = useMyParticipant(id, phase === "waiting" ? uid : null);
+  // "Open in browser" from the app: #signin=<code> signs in as the user first.
+  const [urlSignIn, setUrlSignIn] = useState<"pending" | "done">("pending");
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    signInFromUrl()
+      .catch((err) => { if (live) setNotice(errorMessage(err, "That sign-in link did not work.") + " You can still join below."); })
+      .finally(() => { if (live) setUrlSignIn("done"); });
+    return () => { live = false; };
+  }, []);
+
+  const loadPreview = useCallback(async () => {
+    try {
+      setPreview(await meetingsApi.preview(id));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(errorMessage(err, "Could not open this meeting."));
+    }
+  }, [id]);
+
+  // Everyone needs a session to ask about a meeting; visitors get a guest one.
+  useEffect(() => {
+    if (session.status === "loading" || urlSignIn === "pending") return;
+    if (session.status === "signed-out") {
+      ensureGuest().catch((err) => setLoadError(errorMessage(err, "Could not start a guest session.")));
+      return;
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches the preview for this session
+    void loadPreview();
+  }, [session.status, uid, urlSignIn, loadPreview]);
+
+  // Reloaded the page while waiting: go back to the waiting room.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the server state
+    if (preview?.myState === "waiting") setPhase((p) => (p === "lobby" ? "waiting" : p));
+  }, [preview?.myState]);
+
+  const enterRoom = useCallback(async () => {
+    setPhase("connecting");
+    try {
+      const r = await meetingsApi.joinRoom(id);
+      setAccess({ token: r.token, url: r.url, role: r.role, identity: r.identity });
+      setPhase("room");
+    } catch (err) {
+      setJoinError(errorMessage(err, "Could not join the meeting."));
+      setPhase("lobby");
+      void loadPreview();
+    }
+  }, [id, loadPreview]);
+
+  // Waiting room: my participants row changes when a host decides.
+  useEffect(() => {
+    if (phase !== "waiting" || !mine.data) return;
+    if (mine.data.state === "admitted") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the host admitted us
+      void enterRoom();
+    } else if (mine.data.state === "denied" || mine.data.state === "removed") {
+      setPhase("lobby");
+      void loadPreview();
+    }
+  }, [phase, mine.data, enterRoom, loadPreview]);
+
+  const requestJoin = async (accessCode?: string, displayName?: string) => {
+    setJoinError(null);
+    try {
+      const { state } = await meetingsApi.requestJoin(id, accessCode, displayName);
+      if (state === "admitted") await enterRoom();
+      else setPhase("waiting");
+    } catch (err) {
+      setJoinError(errorMessage(err, "Could not ask to join."));
+    }
+  };
+
+  if (loadError) {
+    return (
+      <FullScreenMessage title="Meeting not available" body={loadError}>
+        <Link href="/" className="rounded-full bg-white/8 px-5 py-2.5 text-sm text-white ring-1 ring-white/12">Back</Link>
+      </FullScreenMessage>
+    );
+  }
+  if (!preview || session.status === "loading") {
+    return <div className="flex min-h-dvh items-center justify-center"><Loader2 className="size-8 animate-spin text-accent" aria-label="Loading" /></div>;
+  }
+  if (!isOpen(preview.status)) {
+    return (
+      <FullScreenMessage title={preview.title} body={`This meeting is ${statusLabel(preview.status).toLowerCase()}.`}>
+        <Link href="/" className="rounded-full bg-white/8 px-5 py-2.5 text-sm text-white ring-1 ring-white/12">Back to meetings</Link>
+      </FullScreenMessage>
+    );
+  }
+
+  if (phase === "room" && access) {
+    return (
+      <MeetingRoom
+        meetingId={id}
+        preview={preview}
+        session={session}
+        access={access}
+        choices={choices}
+        onLeft={() => { setAccess(null); setPhase("left"); void loadPreview(); }}
+      />
+    );
+  }
+  if (phase === "left") {
+    return (
+      <FullScreenMessage title="You left the meeting" body={preview.title}>
+        <Button onClick={() => void enterRoom()}>Rejoin</Button>
+        <Link href="/" className="rounded-full bg-white/8 px-5 py-2.5 text-sm text-white ring-1 ring-white/12">Home</Link>
+      </FullScreenMessage>
+    );
+  }
+  if (phase === "waiting" || phase === "connecting") {
+    return (
+      <FullScreenMessage
+        title={phase === "waiting" ? "Waiting for the host" : "Joining…"}
+        body={phase === "waiting" ? `You asked to join "${preview.title}". A host will let you in soon.` : preview.title}
+      >
+        <Loader2 className="size-6 animate-spin text-accent" aria-hidden />
+      </FullScreenMessage>
+    );
+  }
+
+  return (
+    <Lobby
+      meetingId={id}
+      preview={preview}
+      session={session}
+      choices={choices}
+      onChoices={setChoices}
+      error={joinError}
+      notice={notice}
+      onJoinInvited={() => void requestJoin()}
+      onRejoin={() => void enterRoom()}
+      onRequest={(code, name) => requestJoin(code, name)}
+    />
+  );
+}

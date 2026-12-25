@@ -98,6 +98,15 @@ export const getDeviceLink = onCall({ region: REGION, maxInstances: 50 }, async 
     return { consumed: false, expired, ownerUid: null, customToken: null };
   }
   if (expired) return { consumed: true, expired: true, ownerUid, customToken: null };
+  // One approval, one sign-in: the token is handed out once. A second poll
+  // (a copied request id, a replay) gets nothing and must pair again.
+  const first = await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(snap.ref);
+    if (fresh.get('tokenIssuedAt')) return false;
+    tx.update(snap.ref, { tokenIssuedAt: FieldValue.serverTimestamp() });
+    return true;
+  });
+  if (!first) throw new HttpsError('failed-precondition', 'This link was already used. Scan a new code.');
   try {
     // The companion acts as the owner, so it signs in as the owner's uid.
     // A web companion becomes whichever app scanned it (ownerApp): the

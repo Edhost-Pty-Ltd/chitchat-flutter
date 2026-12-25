@@ -1,0 +1,21 @@
+{
+  "name": "chitchat-web",
+  "private": true,
+  "description": "ChitChat web: marketing site (mychitchat.co.za) and meetings (meet.mychitchat.co.za).",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:website": "npm run dev -w @chitchat/website",
+    "dev:meetings": "npm run dev -w @chitchat/meetings-app",
+    "build": "npm run build -w @chitchat/website && npm run build -w @chitchat/meetings-app",
+    "lint": "npm run lint -w @chitchat/website && npm run lint -w @chitchat/meetings-app",
+    "typecheck": "tsc -p packages/tsconfig.json --noEmit && npm run typecheck -w @chitchat/website && npm run typecheck -w @chitchat/meetings-app",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5",
+    "vitest": "^4"
+  }
+}

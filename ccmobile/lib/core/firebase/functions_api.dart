@@ -290,6 +290,21 @@ class FunctionsApi {
       (await _call('createMeeting', meeting))['meetingId'] as String;
   Future<void> endMeeting(String meetingId) =>
       _call('endMeeting', {'meetingId': meetingId});
+  /// One-time code so "Open in browser" signs the browser in as me (2 min, single use).
+  Future<String> createMeetingSignInLink(String meetingId) async =>
+      (await _call('createMeetingSignInLink', {'meetingId': meetingId}))['code'] as String;
+  Future<void> cancelMeeting(String meetingId) =>
+      _call('cancelMeeting', {'meetingId': meetingId});
+  /// Host controls (functions meetings.service.ts updateMeetingSettings).
+  Future<void> updateMeetingSettings(String meetingId, {bool? locked, bool? guestAccess}) =>
+      _call('updateMeetingSettings', {
+        'meetingId': meetingId,
+        'locked': ?locked,
+        'guestAccess': ?guestAccess,
+      });
+  /// Host admits or declines someone in the waiting room.
+  Future<void> respondToJoinRequest(String meetingId, String participantId, {required bool admit}) =>
+      _call('respondToJoinRequest', {'meetingId': meetingId, 'participantId': participantId, 'admit': admit});
   // ── Presence ──
   /// Rebuild who may see my last seen and online (presenceAccess).
   Future<void> refreshPresenceAccess() => _call('refreshPresenceAccess');

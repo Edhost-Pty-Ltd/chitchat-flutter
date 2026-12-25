@@ -53,9 +53,22 @@ export {
   joinCall,
   liveKitToken,
   expireRingingCalls,
+} from './calls/calls.service';
+export {
   createMeeting,
   endMeeting,
-} from './calls/calls.service';
+  cancelMeeting,
+  getMeetingPreview,
+  requestMeetingJoin,
+  joinMeetingRoom,
+  respondToJoinRequest,
+  removeMeetingParticipant,
+  updateMeetingSettings,
+  setMeetingHost,
+  expireMeetings,
+  createMeetingSignInLink,
+  redeemMeetingSignInLink,
+} from './meetings/meetings.service';
 export { onStatusReaction, onStatusReshared, onReportCreated } from './triggers/firestore.triggers';
 export {
   cleanupExpiredMessages as purgeExpiredMessages,

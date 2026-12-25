@@ -30,7 +30,8 @@ import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/media_thumbnail.dart';
 import '../../calls/providers/call_controller.dart';
 import '../../media/screens/chat_media_viewer.dart';
-import '../../calendar/data/meeting_repository.dart' show meetingProvider;
+import '../../calendar/data/meeting_repository.dart' show meetingProvider, meetingWebUrl;
+import '../../calendar/widgets/meeting_share.dart';
 import '../providers/chat_providers.dart'
     show messagesProvider, PendingUpload, uploadQueueProvider;
 import '../../media/widgets/storage_image.dart';
@@ -3103,12 +3104,70 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
                       ],
                     ),
                   ],
+                  // The web link: copy, share, or open in the browser
+                  // (signed in as me, via a one-time link).
+                  if (!inPerson && id != null && !over) ...[
+                    const SizedBox(height: 10),
+                    _MeetingLinkBar(meetingId: id, title: title, color: g1, ink: ink, soft: soft, dark: dark),
+                  ],
                 ],
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// `meet.mychitchat.co.za/meeting/<id>` with Copy, Share and Browser.
+class _MeetingLinkBar extends ConsumerWidget {
+  const _MeetingLinkBar({required this.meetingId, required this.title, required this.color, required this.ink, required this.soft, required this.dark});
+  final String meetingId;
+  final String title;
+  final Color color;
+  final Color ink;
+  final Color soft;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Invitees can read the meeting (and its access code); others get the link.
+    final meeting = ref.watch(meetingProvider(meetingId)).value;
+    final text = meetingInvitationText(meeting, meetingId, title);
+    final link = meetingWebUrl(meetingId).replaceFirst(RegExp(r'^https?://'), '');
+    Widget icon(IconData i, String tip, VoidCallback onTap) => Tooltip(
+          message: tip,
+          child: InkResponse(
+            onTap: onTap,
+            radius: 20,
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(color: color.withValues(alpha: dark ? 0.22 : 0.10), shape: BoxShape.circle),
+              child: Icon(i, size: 16, color: dark ? Colors.white : color),
+            ),
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+      decoration: BoxDecoration(
+        border: Border.all(color: color.withValues(alpha: dark ? 0.35 : 0.18)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(children: [
+        Icon(Icons.link_rounded, size: 16, color: soft),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(link, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: ink, fontSize: 12, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(width: 4),
+        icon(Icons.copy_rounded, 'Copy link', () => copyMeetingInvite(context, text)),
+        const SizedBox(width: 6),
+        Builder(builder: (ctx) => icon(Icons.ios_share_rounded, 'Share link', () => shareMeetingInvite(ctx, text))),
+        const SizedBox(width: 6),
+        icon(Icons.open_in_browser_rounded, 'Open in browser', () => openMeetingInBrowser(context, ref, meetingId)),
+      ]),
     );
   }
 }

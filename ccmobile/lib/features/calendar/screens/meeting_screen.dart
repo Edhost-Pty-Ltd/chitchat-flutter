@@ -18,6 +18,7 @@ import '../../../core/widgets/state_views.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/meeting_repository.dart';
+import '../widgets/meeting_share.dart';
 import '../../../core/platform/platform_info.dart';
 import '../../chats/widgets/location_card.dart';
 
@@ -56,7 +57,11 @@ class _Details extends ConsumerWidget {
     final past = meeting.isPast();
     final theme = Theme.of(context);
     final time = DateFormat.jm();
-    final status = meeting.ended
+    final status = meeting.cancelled
+        ? 'Cancelled'
+        : meeting.status == 'expired'
+        ? 'Expired'
+        : meeting.ended
         ? 'Ended'
         : live
             ? 'In progress'
@@ -112,6 +117,9 @@ class _Details extends ConsumerWidget {
                 : null,
           ),
           if (meeting.notes.isNotEmpty) ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.notes), title: Text(meeting.notes)),
+          if (meeting.description.isNotEmpty && meeting.description != meeting.notes)
+            ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.subject), title: Text(meeting.description)),
+          if (!meeting.ended) MeetingInviteCard(meeting: meeting, host: meeting.isHost(me)),
           Gap.h8,
           if (!meeting.ended && !past)
             FilledButton.icon(
@@ -122,6 +130,17 @@ class _Details extends ConsumerWidget {
               icon: const Icon(Icons.video_call_outlined),
               label: Text(meeting.inPerson ? 'Join online instead' : (live ? 'Join meeting' : 'Join early')),
             ),
+          if (organizer && meeting.status == 'scheduled' && !live) ...[
+            Gap.h8,
+            OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await confirm(context, title: 'Cancel this meeting?', message: 'Invitees will not be able to join.', confirmLabel: 'Cancel meeting', destructive: true);
+                if (ok && context.mounted) await runWithProgress(context, () => ref.read(meetingRepositoryProvider).cancel(meeting.id));
+              },
+              icon: const Icon(Icons.event_busy_outlined),
+              label: const Text('Cancel meeting'),
+            ),
+          ],
           if (organizer && !meeting.ended) ...[
             Gap.h8,
             OutlinedButton.icon(
@@ -267,6 +286,7 @@ class _MeetingRoomScreenState extends ConsumerState<MeetingRoomScreen> {
                     ),
                   )
                 : Column(children: [
+                    if (widget.meeting.isHost(ref.watch(currentUidProvider))) _WaitingRoom(meetingId: widget.meeting.id),
                     Expanded(child: _Grid(room: room)),
                     Padding(
                       padding: const EdgeInsets.all(Gap.lg),
@@ -318,7 +338,8 @@ class _Grid extends ConsumerWidget {
             final video = (p is LocalParticipant
                 ? p.videoTrackPublications.where((t) => !t.muted).firstOrNull?.track
                 : p.videoTrackPublications.where((t) => t.subscribed && !t.muted).firstOrNull?.track) as VideoTrack?;
-            final name = p is LocalParticipant ? 'You' : ref.watch(displayNameProvider(p.identity));
+            // Web guests have no profile: LiveKit carries the name they entered.
+            final name = p is LocalParticipant ? 'You' : (p.name.isNotEmpty ? p.name : ref.watch(displayNameProvider(p.identity)));
             return ClipRRect(
               borderRadius: BorderRadius.circular(Radii.md),
               child: Stack(fit: StackFit.expand, children: [
@@ -342,6 +363,49 @@ class _Grid extends ConsumerWidget {
     );
   }
 }
+
+/// Hosts: people waiting to join from the web (Admit / Deny).
+class _WaitingRoom extends ConsumerWidget {
+  const _WaitingRoom({required this.meetingId});
+  final String meetingId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final waiting = ref.watch(_waitingProvider(meetingId)).value ?? const [];
+    if (waiting.isEmpty) return const SizedBox.shrink();
+    final repo = ref.read(meetingRepositoryProvider);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(Gap.sm, Gap.sm, Gap.sm, 0),
+      padding: const EdgeInsets.all(Gap.sm),
+      decoration: BoxDecoration(color: const Color(0xFF1B2640), borderRadius: BorderRadius.circular(Radii.md)),
+      child: Column(children: [
+        for (final r in waiting.take(3))
+          Row(children: [
+            Avatar(name: r.displayName, size: 32),
+            const SizedBox(width: Gap.sm),
+            Expanded(
+              child: Text('${r.displayName}${r.guest ? ' (guest)' : ''} wants to join',
+                  style: const TextStyle(color: Colors.white), overflow: TextOverflow.ellipsis),
+            ),
+            TextButton(
+              onPressed: () => runWithProgress(context, () => repo.respond(meetingId, r.id, admit: false)),
+              child: const Text('Deny', style: TextStyle(color: Colors.white70)),
+            ),
+            FilledButton(
+              onPressed: () => runWithProgress(context, () => repo.respond(meetingId, r.id, admit: true)),
+              child: const Text('Admit'),
+            ),
+          ]),
+        if (waiting.length > 3)
+          Text('+${waiting.length - 3} more waiting', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+      ]),
+    );
+  }
+}
+
+final _waitingProvider = StreamProvider.autoDispose.family<List<JoinRequest>, String>(
+  (ref, id) => ref.watch(meetingRepositoryProvider).watchWaiting(id),
+);
 
 class _RoundButton extends StatelessWidget {
   const _RoundButton({required this.icon, required this.label, required this.onTap, this.color});

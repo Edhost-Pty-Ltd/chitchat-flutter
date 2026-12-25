@@ -389,9 +389,48 @@ service cloud.firestore {
       allow write: if false;
       match /members/{uid} { allow read, write: if false; }
     }
+    // Meetings (functions/src/meetings/meetings.service.ts). Invited ChitChat
+    // users read the meeting; guests (anonymous sessions) never do. Guests and
+    // uninvited users only get a participants/{theirUid} row through
+    // requestMeetingJoin (access code), and only a host admits them.
     match /meetings/{meetingId} {
       allow read: if signedIn() && me() in resource.data.participants;
       allow write: if false;
+
+      function meetingDoc() { return get(/databases/$(database)/documents/meetings/$(meetingId)).data; }
+      // A guest's anonymous session, or a ChitChat session that is still valid.
+      function meetingSession() {
+        return request.auth != null
+          && (request.auth.token.firebase.sign_in_provider == 'anonymous' || sessionOk());
+      }
+      function myRowPath() { return /databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid); }
+      function admitted() {
+        return meetingSession() && exists(myRowPath()) && get(myRowPath()).data.state == 'admitted';
+      }
+      function invitee() {
+        return signedIn() && me() in meetingDoc().participants && !(me() in meetingDoc().get('removed', []));
+      }
+
+      // Everyone sees their own row (a guest watches it to learn they were
+      // admitted); admitted people and invitees see the list (hosts use it
+      // for the waiting room).
+      match /participants/{pid} {
+        allow read: if (meetingSession() && request.auth.uid == pid) || admitted() || invitee();
+        allow write: if false;
+      }
+
+      match /messages/{messageId} {
+        allow read: if admitted() || invitee();
+        allow create: if admitted()
+          && meetingDoc().status in ['scheduled', 'active']
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName == get(myRowPath()).data.displayName
+          && request.resource.data.senderKind == get(myRowPath()).data.kind
+          && str(request.resource.data.text, 2000) && request.resource.data.text.size() > 0
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
     }
 
     // ── Reports (moderation queue, read by admins via console/Admin SDK) ──

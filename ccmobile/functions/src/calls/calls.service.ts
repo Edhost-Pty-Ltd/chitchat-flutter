@@ -18,9 +18,9 @@ import {
   SCHEDULER_REGION,
 } from '../config/environment';
 import { parse, requireUid } from '../utils/validators';
-import { firstNoticeAt } from '../calendar/calendar_bot';
+import { admitInviteeForToken } from '../meetings/meetings.service';
 import { devicesFor, sendFcm, sendVoip } from '../notifications/notifications.service';
-import { directChatId, ensureDirectChat } from '../chats/chats.service';
+import { directChatId } from '../chats/chats.service';
 import { log } from '../utils/logger';
 
 type CallStatus = 'ringing' | 'accepted' | 'ended' | 'rejected' | 'missed' | 'busy';
@@ -629,10 +629,8 @@ export const liveKitToken = onCall(
         throw new HttpsError('permission-denied', 'You are not on this call');
       }
     } else {
-      const meeting = await db.collection('meetings').doc(room.slice(8)).get();
-      if (!meeting.exists || !(meeting.get('participants') as string[]).includes(uid) || meeting.get('status') === 'ended') {
-        throw new HttpsError('permission-denied', 'You are not invited to this meeting');
-      }
+      // Invited, not removed, not ended / cancelled / expired.
+      await admitInviteeForToken(room.slice(8), uid);
     }
     const me = await party(uid);
     const token = new AccessToken(key, secret, { identity: uid, name: me.displayName, ttl: '1h' });
@@ -698,94 +696,4 @@ export const expireRingingCalls = onSchedule(
     if (!invites.empty) log.info('expired call invites', { calls: invites.size });
   },
 );
-
-// ── Meetings (calendar) ──────────────────────────────────────────────────────
-const meetingSchema = z.object({
-  title: z.string().trim().min(1).max(200).default('Meeting'),
-  participants: z.array(z.string().min(1).max(128)).min(1).max(100),
-  startsAt: z.number().int(),
-  endsAt: z.number().int(),
-  type: z.enum(['online', 'in-person']).default('online'),
-  reminders: z.array(z.number().int().min(0).max(10080)).max(6).default([60, 15]),
-  location: z.object({ name: z.string().max(200), address: z.string().max(300).optional(), lat: z.number().optional(), lng: z.number().optional() }).optional(),
-  notes: z.string().max(2000).optional(),
-  /** Post the invitation card in this chat (a group) instead of each direct chat. */
-  chatId: z.string().min(1).max(128).optional(),
-});
-
-export const createMeeting = onCall({ region: REGION }, async (request) => {
-  const uid = await requireUid(request);
-  const input = parse(meetingSchema, request.data);
-  if (input.endsAt <= input.startsAt) throw new HttpsError('invalid-argument', 'The meeting must end after it starts');
-  const invitees = [...new Set(input.participants)].filter((p) => p !== uid);
-  const blocks = await db.getAll(...invitees.map((p) => db.doc(`users/${p}/blocked/${uid}`)));
-  const allowed = invitees.filter((_, i) => !blocks[i].exists);
-  const ref = db.collection('meetings').doc();
-  const organizer = await party(uid);
-  await ref.set({
-    title: input.title,
-    organizerId: uid,
-    organizerName: organizer.displayName,
-    participants: [uid, ...allowed],
-    startsAt: Timestamp.fromMillis(input.startsAt),
-    endsAt: Timestamp.fromMillis(input.endsAt),
-    type: input.type,
-    reminders: input.reminders,
-    location: input.location ?? null,
-    notes: input.notes ?? '',
-    room: `meeting_${ref.id}`,
-    status: 'scheduled',
-    // ChitChat Calendar messages before it starts (calendar_bot.ts).
-    noticesSent: [],
-    nextNoticeAt: firstNoticeAt(input.startsAt),
-    createdAt: FieldValue.serverTimestamp(),
-  });
-  const card = {
-    senderId: uid,
-    type: 'meeting',
-    text: null,
-    meeting: { meetingId: ref.id, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt, type: input.type, location: input.location ?? null },
-    createdAt: FieldValue.serverTimestamp(),
-    deliveredTo: {},
-    readBy: {},
-    reactions: {},
-  };
-  // A group call link / scheduled group call: one card in that group.
-  if (input.chatId) {
-    const chat = await db.collection('chats').doc(input.chatId).get();
-    const members = (chat.get('members') as string[] | undefined) ?? [];
-    if (!chat.exists || !members.includes(uid)) throw new HttpsError('permission-denied', 'You are not in this chat');
-    await db.collection(`chats/${input.chatId}/messages`).add(card);
-    return { meetingId: ref.id, invited: allowed.length };
-  }
-  // Invitation card in each invitee's direct chat (RN: sendMeetingInvites),
-  // starting that chat if they never talked (they passed the privacy check).
-  for (const p of allowed) {
-    const chatId = await ensureDirectChat(uid, p);
-    await db.collection(`chats/${chatId}/messages`).add({
-      senderId: uid,
-      type: 'meeting',
-      text: null,
-      meeting: {
-        meetingId: ref.id, title: input.title, startsAt: input.startsAt, endsAt: input.endsAt, type: input.type,
-        location: input.location ?? null, organizerId: uid, organizerName: organizer.displayName, people: allowed.length + 1,
-      },
-      createdAt: FieldValue.serverTimestamp(),
-      deliveredTo: {},
-      readBy: {},
-      reactions: {},
-    });
-  }
-  return { meetingId: ref.id, invited: allowed.length };
-});
-
-export const endMeeting = onCall({ region: REGION }, async (request) => {
-  const uid = await requireUid(request);
-  const { meetingId } = parse(z.object({ meetingId: z.string().min(1).max(128) }), request.data);
-  const ref = db.collection('meetings').doc(meetingId);
-  const m = await ref.get();
-  if (!m.exists) throw new HttpsError('not-found', 'Meeting not found');
-  if (m.get('organizerId') !== uid) throw new HttpsError('permission-denied', 'Only the organiser can end the meeting');
-  await ref.update({ status: 'ended', endedAt: FieldValue.serverTimestamp() });
-  return { ok: true };
-});
+// Meetings (createMeeting, endMeeting, the web join flow): meetings/meetings.service.ts

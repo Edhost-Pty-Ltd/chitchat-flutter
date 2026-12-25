@@ -4,3 +4,7 @@
 
 # macOS Finder metadata, in any folder
 .DS_Store
+ccweb/apps/meetings/node_modules
+ccweb/apps/meetings/.next
+ccweb/apps/website/node_modules
+ccweb/apps/website/.next

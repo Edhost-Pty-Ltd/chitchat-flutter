@@ -1,0 +1,101 @@
+// Meeting types and pure helpers (mirrors ccmobile/functions/src/meetings).
+
+export type MeetingStatus = 'scheduled' | 'active' | 'ended' | 'cancelled' | 'expired';
+export type ParticipantState = 'waiting' | 'admitted' | 'denied' | 'removed';
+export type ParticipantKind = 'user' | 'guest';
+export type ParticipantRole = 'host' | 'participant' | 'guest';
+
+export interface MeetingPreview {
+  meetingId: string;
+  title: string;
+  organizerName: string;
+  organizerApp: 'messenger' | 'business' | null;
+  startsAt: number;
+  endsAt: number;
+  status: MeetingStatus;
+  type: 'online' | 'in-person';
+  guestAccess: boolean;
+  locked: boolean;
+  invited: boolean;
+  isHost: boolean;
+  myState: ParticipantState | null;
+}
+
+/** meetings/{id} as invitees read it. */
+export interface Meeting {
+  id: string;
+  title: string;
+  description: string;
+  organizerId: string;
+  organizerName: string;
+  organizerApp: 'messenger' | 'business' | null;
+  participants: string[];
+  hosts: string[];
+  removed: string[];
+  startsAt: number;
+  endsAt: number;
+  status: MeetingStatus;
+  type: 'online' | 'in-person';
+  guestAccess: boolean;
+  accessCode: string;
+  locked: boolean;
+  instant: boolean;
+  room: string;
+}
+
+export interface Participant {
+  id: string;
+  uid: string;
+  displayName: string;
+  kind: ParticipantKind;
+  role: ParticipantRole;
+  state: ParticipantState;
+  invited: boolean;
+  requestedAt: number | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderKind: ParticipantKind;
+  text: string;
+  createdAt: number | null;
+}
+
+export const OPEN_STATUSES: MeetingStatus[] = ['scheduled', 'active'];
+export const isOpen = (s: MeetingStatus) => OPEN_STATUSES.includes(s);
+
+export function statusLabel(s: MeetingStatus): string {
+  return { scheduled: 'Scheduled', active: 'Live', ended: 'Ended', cancelled: 'Cancelled', expired: 'Expired' }[s];
+}
+
+/** 8-character codes are shown as XXXX-XXXX. */
+export function formatAccessCode(code: string): string {
+  const c = normalizeAccessCode(code);
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c;
+}
+export function normalizeAccessCode(raw: string): string {
+  return raw.replace(/[\s-]/g, '').toUpperCase();
+}
+
+export function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+/** Split tiles into what fits the grid and the "+N more" count. */
+export function visibleTiles<T>(items: T[], max: number): { shown: T[]; more: number } {
+  if (items.length <= max) return { shown: items, more: 0 };
+  return { shown: items.slice(0, max - 1), more: items.length - (max - 1) };
+}
+
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}

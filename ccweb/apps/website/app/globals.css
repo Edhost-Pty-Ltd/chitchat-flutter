@@ -1,0 +1,25 @@
+@import "tailwindcss";
+@import "@chitchat/ui/theme.css";
+@source "../../../packages/ui/src";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: dark;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--color-ink-950);
+  color: var(--color-mist);
+}
+
+.glow-bg {
+  background:
+    radial-gradient(60rem 30rem at 15% -10%, rgb(47 123 255 / 0.22), transparent 60%),
+    radial-gradient(50rem 30rem at 90% 10%, rgb(62 146 204 / 0.18), transparent 60%),
+    var(--color-ink-950);
+}

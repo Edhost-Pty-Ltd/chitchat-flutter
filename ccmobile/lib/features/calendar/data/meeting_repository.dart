@@ -34,6 +34,11 @@ class Meeting {
     this.notes = '',
     this.room,
     this.status = 'scheduled',
+    this.description = '',
+    this.hosts = const [],
+    this.guestAccess = false,
+    this.accessCode,
+    this.locked = false,
   });
 
   final String id;
@@ -51,10 +56,40 @@ class Meeting {
   final double? lng;
   final String notes;
   final String? room;
+
+  /// scheduled → active → ended | cancelled | expired (functions meetings.service.ts).
   final String status;
+  final String description;
+  final List<String> hosts;
+
+  /// People without an invite may ask to join from the web with [accessCode].
+  final bool guestAccess;
+  final String? accessCode;
+  final bool locked;
 
   bool get inPerson => type == 'in-person';
-  bool get ended => status == 'ended';
+
+  /// Over for good: nobody can join any more.
+  bool get ended => status == 'ended' || status == 'cancelled' || status == 'expired';
+  bool get cancelled => status == 'cancelled';
+  bool isHost(String? uid) => uid != null && (uid == organizerId || hosts.contains(uid));
+
+  /// The invitation link; opens the web meeting app (meet.mychitchat.co.za).
+  String get webUrl => meetingWebUrl(id);
+
+  /// Access code shown as XXXX-XXXX.
+  String? get prettyAccessCode {
+    final c = accessCode;
+    if (c == null || c.length != 8) return c;
+    return '${c.substring(0, 4)}-${c.substring(4)}';
+  }
+
+  /// Text for Copy / Share: title, link and, with guests on, the code.
+  String get invitation => [
+        title,
+        webUrl,
+        if (guestAccess && prettyAccessCode != null) 'Access code: $prettyAccessCode',
+      ].join('\n');
   bool isLive([DateTime? now]) {
     final t = now ?? DateTime.now();
     return !ended && !t.isBefore(startsAt) && t.isBefore(endsAt);
@@ -89,8 +124,25 @@ class Meeting {
       notes: m['notes'] as String? ?? '',
       room: readString(m['room']),
       status: readString(m['status']) ?? 'scheduled',
+      description: readString(m['description']) ?? '',
+      hosts: readStringList(m['hosts']),
+      guestAccess: m['guestAccess'] == true,
+      accessCode: readString(m['accessCode']),
+      locked: m['locked'] == true,
     );
   }
+}
+
+/// The web meeting app (ccweb/apps/meetings).
+const kMeetingsWebBase = String.fromEnvironment('MEETINGS_WEB_URL', defaultValue: 'https://meet.mychitchat.co.za');
+String meetingWebUrl(String meetingId) => '$kMeetingsWebBase/meeting/$meetingId';
+
+/// Someone in a meeting's waiting room (meetings/{id}/participants, state waiting).
+class JoinRequest {
+  const JoinRequest({required this.id, required this.displayName, required this.guest});
+  final String id;
+  final String displayName;
+  final bool guest;
 }
 
 /// A personal reminder kept on this phone only (RN cc_calendar_reminders_v1).
@@ -165,12 +217,20 @@ class MeetingRepository {
     double? lng,
     String? notes,
     String? chatId,
+    bool guestAccess = false,
+    bool instant = false,
   }) => _api.createMeeting({
     'chatId': ?chatId,
     'title': title,
     'participants': invitees,
-    'startsAt': startsAt.millisecondsSinceEpoch,
-    'endsAt': endsAt.millisecondsSinceEpoch,
+    'guestAccess': guestAccess,
+    if (instant) ...{
+      'instant': true,
+      'durationMinutes': endsAt.difference(startsAt).inMinutes.clamp(5, 24 * 60),
+    } else ...{
+      'startsAt': startsAt.millisecondsSinceEpoch,
+      'endsAt': endsAt.millisecondsSinceEpoch,
+    },
     'type': type,
     'reminders': kMeetingReminders,
     if (locationName != null && locationName.isNotEmpty)
@@ -186,6 +246,37 @@ class MeetingRepository {
   });
 
   Future<void> end(String id) => _api.endMeeting(id);
+  Future<void> cancel(String id) => _api.cancelMeeting(id);
+
+  /// The meeting in the browser, already signed in as me when the server
+  /// allows it (invited, on my phone); otherwise the plain link (QR or guest).
+  Future<Uri> browserUrl(String id) async {
+    final plain = meetingWebUrl(id);
+    try {
+      final code = await _api.createMeetingSignInLink(id);
+      return Uri.parse('$plain#signin=$code');
+    } catch (_) {
+      return Uri.parse(plain);
+    }
+  }
+  Future<void> setGuestAccess(String id, bool on) => _api.updateMeetingSettings(id, guestAccess: on);
+  Future<void> respond(String id, String participantId, {required bool admit}) =>
+      _api.respondToJoinRequest(id, participantId, admit: admit);
+
+  /// The waiting room, for hosts (rules let invitees read participants).
+  Stream<List<JoinRequest>> watchWaiting(String id) => _db
+      .collection('meetings')
+      .doc(id)
+      .collection('participants')
+      .where('state', isEqualTo: 'waiting')
+      .snapshots()
+      .map((q) => q.docs
+          .map((d) => JoinRequest(
+                id: d.id,
+                displayName: readString(d.data()['displayName']) ?? 'Guest',
+                guest: d.data()['kind'] != 'user',
+              ))
+          .toList());
 
   // ── Local notifications ──
   int _notificationId(String key) => key.hashCode & 0x7fffffff;

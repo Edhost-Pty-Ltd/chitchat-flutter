@@ -1,0 +1,563 @@
+// ─── Meetings (calendar, instant and web) ────────────────────────────────────
+// meetings/{id}                    written here only; invitees read it
+//   participants[]                 invited ChitChat users (organizer first)
+//   hosts[]                        may admit, deny, remove and lock
+//   guestAccess, accessCode        people outside the invite list need both,
+//                                  and still wait for a host to admit them
+//   locked                         no new join requests
+//   removed[]                      invitees a host removed (no new tokens)
+//   status                         scheduled → active → ended | cancelled | expired
+// meetings/{id}/participants/{authUid}
+//   state                          waiting → admitted | denied, admitted → removed
+//   kind                           'user' (ChitChat account) | 'guest' (anonymous)
+// meetings/{id}/messages/{id}      meeting chat; admitted people write it under
+//                                  firestore.rules
+//
+// Knowing a meeting id is never enough to join: an invitee needs their own
+// ChitChat session; everyone else needs guest access on, the access code and
+// a host's approval.
+import { onCall, HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { FieldValue, Timestamp, type DocumentSnapshot } from 'firebase-admin/firestore';
+import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
+import { auth, db } from '../config/firebase_admin';
+import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL, REGION, SCHEDULER_REGION } from '../config/environment';
+import { parse, requirePrimaryDevice, requireSignedIn, requireUid, idSchema } from '../utils/validators';
+import { assertSessionAllowed, forgetCompanion } from '../auth/session_gate';
+import { consumeRateLimit, sha256 } from '../security/security.service';
+import { firstNoticeAt } from '../calendar/calendar_bot';
+import { ensureDirectChat } from '../chats/chats.service';
+import { log } from '../utils/logger';
+
+export type MeetingStatus = 'scheduled' | 'active' | 'ended' | 'cancelled' | 'expired';
+export const OPEN_STATUSES: MeetingStatus[] = ['scheduled', 'active'];
+type ParticipantState = 'waiting' | 'admitted' | 'denied' | 'removed';
+
+/** No 0/O, 1/I/L or U: easy to read out and type. 31^8 ≈ 8.5e11 codes. */
+const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+export function newAccessCode(length = 8): string {
+  let code = '';
+  for (let i = 0; i < length; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return code;
+}
+export function normalizeAccessCode(raw: string): string {
+  return raw.replace(/[\s-]/g, '').toUpperCase();
+}
+export function accessCodeMatches(expected: string, given: string): boolean {
+  const a = Buffer.from(normalizeAccessCode(expected));
+  const b = Buffer.from(normalizeAccessCode(given));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const meetings = () => db.collection('meetings');
+const participantRef = (meetingId: string, pid: string) => meetings().doc(meetingId).collection('participants').doc(pid);
+const arr = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : []);
+
+export function isOpen(m: DocumentSnapshot): boolean {
+  return OPEN_STATUSES.includes(m.get('status') as MeetingStatus);
+}
+function hostsOf(m: DocumentSnapshot): string[] {
+  const hosts = arr(m.get('hosts'));
+  return hosts.length > 0 ? hosts : [m.get('organizerId') as string];
+}
+
+/** The caller has a full ChitChat session (face-verified phone or active companion), not a guest. */
+async function fullSessionUid(request: CallableRequest<unknown>): Promise<string | null> {
+  const token = request.auth?.token;
+  if (!request.auth || !token || token.firebase?.sign_in_provider === 'anonymous') return null;
+  try {
+    await assertSessionAllowed(request.auth.uid, token);
+    return request.auth.uid;
+  } catch {
+    return null;
+  }
+}
+
+async function displayNameOf(uid: string): Promise<string> {
+  const s = await db.collection('users').doc(uid).get();
+  return (s.get('displayName') as string | undefined) ?? 'ChitChat user';
+}
+
+async function photoPathOf(uid: string): Promise<string | null> {
+  const s = await db.collection('users').doc(uid).get();
+  if (s.get('privacyPublic.profilePhoto') === 'Nobody') return null;
+  return (s.get('photoPath') as string | undefined) ?? null;
+}
+
+async function loadMeeting(meetingId: string): Promise<DocumentSnapshot> {
+  const m = await meetings().doc(meetingId).get();
+  if (!m.exists) throw new HttpsError('not-found', 'Meeting not found');
+  return m;
+}
+
+async function requireHost(request: CallableRequest<unknown>, meetingId: string): Promise<{ uid: string; meeting: DocumentSnapshot }> {
+  const uid = await requireUid(request);
+  const meeting = await loadMeeting(meetingId);
+  if (!hostsOf(meeting).includes(uid)) throw new HttpsError('permission-denied', 'Only a host can do this');
+  return { uid, meeting };
+}
+
+function roomService(): RoomServiceClient | null {
+  const url = LIVEKIT_URL.value();
+  const key = LIVEKIT_API_KEY.value();
+  const secret = LIVEKIT_API_SECRET.value();
+  if (!url || !key || !secret) return null;
+  return new RoomServiceClient(url.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), key, secret);
+}
+
+/** Disconnect everyone (meeting ended or cancelled). Best effort: the room may not exist yet. */
+async function closeRoom(room: string): Promise<void> {
+  await roomService()?.deleteRoom(room).catch(() => undefined);
+}
+
+const LIVEKIT_SECRETS = [LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET];
+
+// ── Create / end / cancel ────────────────────────────────────────────────────
+
+const meetingSchema = z.object({
+  title: z.string().trim().min(1).max(200).default('Meeting'),
+  /** Invited ChitChat users. An instant meeting may invite nobody and share the link instead. */
+  participants: z.array(z.string().min(1).max(128)).max(100).default([]),
+  startsAt: z.number().int().optional(),
+  endsAt: z.number().int().optional(),
+  /** Start now: startsAt = now, endsAt = now + durationMinutes. */
+  instant: z.boolean().default(false),
+  durationMinutes: z.number().int().min(5).max(24 * 60).default(60),
+  type: z.enum(['online', 'in-person']).default('online'),
+  reminders: z.array(z.number().int().min(0).max(10080)).max(6).default([60, 15]),
+  location: z.object({ name: z.string().max(200), address: z.string().max(300).optional(), lat: z.number().optional(), lng: z.number().optional() }).optional(),
+  notes: z.string().max(2000).optional(),
+  description: z.string().max(4000).optional(),
+  /** People without an invite may ask to join with the access code (waiting room). */
+  guestAccess: z.boolean().default(false),
+  /** Post the invitation card in this chat (a group) instead of each direct chat. */
+  chatId: z.string().min(1).max(128).optional(),
+});
+
+export const createMeeting = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const input = parse(meetingSchema, request.data);
+  const now = Date.now();
+  const startsAt = input.instant ? now : input.startsAt;
+  const endsAt = input.instant ? now + input.durationMinutes * 60000 : input.endsAt;
+  if (startsAt === undefined || endsAt === undefined) throw new HttpsError('invalid-argument', 'Choose when the meeting starts and ends');
+  if (endsAt <= startsAt) throw new HttpsError('invalid-argument', 'The meeting must end after it starts');
+  if (!input.instant && input.participants.length === 0 && !input.chatId && !input.guestAccess) {
+    throw new HttpsError('invalid-argument', 'Invite someone or turn on guest access');
+  }
+  const invitees = [...new Set(input.participants)].filter((p) => p !== uid);
+  const blocks = invitees.length === 0 ? [] : await db.getAll(...invitees.map((p) => db.doc(`users/${p}/blocked/${uid}`)));
+  const allowed = invitees.filter((_, i) => !blocks[i].exists);
+  const ref = meetings().doc();
+  const organizerName = await displayNameOf(uid);
+  const tokenApp = request.auth?.token?.app;
+  await ref.set({
+    title: input.title,
+    organizerId: uid,
+    organizerName,
+    organizerApp: tokenApp === 'business' || tokenApp === 'messenger' ? tokenApp : null,
+    participants: [uid, ...allowed],
+    hosts: [uid],
+    removed: [],
+    startsAt: Timestamp.fromMillis(startsAt),
+    endsAt: Timestamp.fromMillis(endsAt),
+    instant: input.instant,
+    type: input.type,
+    reminders: input.reminders,
+    location: input.location ?? null,
+    notes: input.notes ?? '',
+    description: input.description ?? '',
+    guestAccess: input.guestAccess,
+    accessCode: newAccessCode(),
+    locked: false,
+    room: `meeting_${ref.id}`,
+    status: 'scheduled',
+    // ChitChat Calendar messages before it starts (calendar_bot.ts). An
+    // instant meeting is already starting: nothing to remind about.
+    noticesSent: [],
+    ...(input.instant ? {} : { nextNoticeAt: firstNoticeAt(startsAt) }),
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  const card = {
+    meetingId: ref.id, title: input.title, startsAt, endsAt, type: input.type, location: input.location ?? null,
+  };
+  const message = (meeting: Record<string, unknown>) => ({
+    senderId: uid,
+    type: 'meeting',
+    text: null,
+    meeting,
+    createdAt: FieldValue.serverTimestamp(),
+    deliveredTo: {},
+    readBy: {},
+    reactions: {},
+  });
+  // A group call link / scheduled group call: one card in that group.
+  if (input.chatId) {
+    const chat = await db.collection('chats').doc(input.chatId).get();
+    const members = (chat.get('members') as string[] | undefined) ?? [];
+    if (!chat.exists || !members.includes(uid)) throw new HttpsError('permission-denied', 'You are not in this chat');
+    await db.collection(`chats/${input.chatId}/messages`).add(message(card));
+    return { meetingId: ref.id, invited: allowed.length };
+  }
+  // Invitation card in each invitee's direct chat (RN: sendMeetingInvites),
+  // starting that chat if they never talked (they passed the privacy check).
+  for (const p of allowed) {
+    const chatId = await ensureDirectChat(uid, p);
+    await db.collection(`chats/${chatId}/messages`).add(message({
+      ...card, organizerId: uid, organizerName, people: allowed.length + 1,
+    }));
+  }
+  return { meetingId: ref.id, invited: allowed.length };
+});
+
+const meetingIdSchema = z.object({ meetingId: idSchema }).strict();
+
+export const endMeeting = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, async (request) => {
+  const uid = await requireUid(request);
+  const { meetingId } = parse(z.object({ meetingId: idSchema }), request.data);
+  const m = await loadMeeting(meetingId);
+  if (m.get('organizerId') !== uid) throw new HttpsError('permission-denied', 'Only the organiser can end the meeting');
+  if (!isOpen(m)) return { ok: true };
+  await m.ref.update({ status: 'ended', endedAt: FieldValue.serverTimestamp(), nextNoticeAt: FieldValue.delete() });
+  await closeRoom(m.get('room') as string);
+  return { ok: true };
+});
+
+export const cancelMeeting = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, async (request) => {
+  const uid = await requireUid(request);
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  const m = await loadMeeting(meetingId);
+  if (m.get('organizerId') !== uid) throw new HttpsError('permission-denied', 'Only the organiser can cancel the meeting');
+  if (m.get('status') !== 'scheduled') throw new HttpsError('failed-precondition', 'Only a meeting that has not started can be cancelled');
+  await m.ref.update({ status: 'cancelled', cancelledAt: FieldValue.serverTimestamp(), nextNoticeAt: FieldValue.delete() });
+  await closeRoom(m.get('room') as string);
+  return { ok: true };
+});
+
+// ── Joining ──────────────────────────────────────────────────────────────────
+
+/**
+ * What the join page may show before someone is let in. Only signed-in
+ * callers (a guest's anonymous session counts), and never the participants
+ * or the access code.
+ */
+export const getMeetingPreview = onCall({ region: REGION, maxInstances: 50 }, async (request) => {
+  const authUid = requireSignedIn(request);
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  await consumeRateLimit(`meetingPreview:${authUid}`, 60, 600);
+  const m = await loadMeeting(meetingId);
+  const uid = await fullSessionUid(request);
+  const invited = uid !== null && arr(m.get('participants')).includes(uid) && !arr(m.get('removed')).includes(uid);
+  const mine = await participantRef(meetingId, authUid).get();
+  return {
+    meetingId,
+    title: m.get('title') as string,
+    organizerName: (m.get('organizerName') as string | undefined) ?? 'ChitChat user',
+    organizerApp: (m.get('organizerApp') as string | null | undefined) ?? null,
+    startsAt: (m.get('startsAt') as Timestamp).toMillis(),
+    endsAt: (m.get('endsAt') as Timestamp).toMillis(),
+    status: m.get('status') as MeetingStatus,
+    type: m.get('type') as string,
+    guestAccess: m.get('guestAccess') === true,
+    locked: m.get('locked') === true,
+    invited,
+    isHost: uid !== null && hostsOf(m).includes(uid),
+    myState: (mine.get('state') as ParticipantState | undefined) ?? null,
+  };
+});
+
+const joinSchema = z.object({
+  meetingId: idSchema,
+  accessCode: z.string().max(32).optional(),
+  displayName: z.string().trim().min(1).max(60).optional(),
+}).strict();
+
+/**
+ * Ask to join. Invitees with their own session are admitted at once; everyone
+ * else needs guest access, the access code and an unlocked meeting, and then
+ * waits for a host (respondToJoinRequest).
+ */
+export const requestMeetingJoin = onCall({ region: REGION, maxInstances: 50 }, async (request) => {
+  const authUid = requireSignedIn(request);
+  const input = parse(joinSchema, request.data);
+  await consumeRateLimit(`meetingJoin:${authUid}`, 10, 600);
+  const ip = request.rawRequest?.ip;
+  if (ip) await consumeRateLimit(`meetingJoinIp:${ip}`, 60, 600);
+  const m = await loadMeeting(input.meetingId);
+  if (!isOpen(m)) throw new HttpsError('failed-precondition', `This meeting has ${m.get('status')}`);
+  const uid = await fullSessionUid(request);
+  const removed = arr(m.get('removed'));
+  const ref = participantRef(input.meetingId, authUid);
+
+  if (uid !== null && arr(m.get('participants')).includes(uid)) {
+    if (removed.includes(uid)) throw new HttpsError('permission-denied', 'A host removed you from this meeting');
+    await ref.set({
+      uid, kind: 'user', displayName: await displayNameOf(uid), role: hostsOf(m).includes(uid) ? 'host' : 'participant',
+      state: 'admitted', invited: true, admittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return { state: 'admitted' as const };
+  }
+
+  if (m.get('guestAccess') !== true) throw new HttpsError('permission-denied', 'This meeting is for invited people only');
+  if (!input.accessCode || !accessCodeMatches(m.get('accessCode') as string, input.accessCode)) {
+    throw new HttpsError('permission-denied', 'That access code is not right');
+  }
+  const displayName = uid !== null ? await displayNameOf(uid) : input.displayName;
+  if (!displayName) throw new HttpsError('invalid-argument', 'Enter your name');
+
+  const state = await db.runTransaction(async (tx) => {
+    const [fresh, mine] = await Promise.all([tx.get(m.ref), tx.get(ref)]);
+    const current = mine.get('state') as ParticipantState | undefined;
+    if (current === 'admitted' || current === 'waiting') return current;
+    if (current === 'removed' || current === 'denied') {
+      throw new HttpsError('permission-denied', current === 'removed' ? 'A host removed you from this meeting' : 'A host declined your request');
+    }
+    if (fresh.get('locked') === true) throw new HttpsError('failed-precondition', 'This meeting is locked');
+    tx.set(ref, {
+      uid: authUid, kind: uid !== null ? 'user' : 'guest', displayName, role: 'guest',
+      state: 'waiting', invited: false, requestedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    });
+    return 'waiting' as const;
+  });
+  log.info('meeting join requested', { meetingId: input.meetingId, state });
+  return { state };
+});
+
+/**
+ * LiveKit token for the web meeting app (guests and ChitChat users). The
+ * caller must be admitted; invitees are admitted on the spot.
+ */
+export const joinMeetingRoom = onCall({ region: REGION, maxInstances: 50, secrets: LIVEKIT_SECRETS }, async (request) => {
+  const authUid = requireSignedIn(request);
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  const key = LIVEKIT_API_KEY.value();
+  const secret = LIVEKIT_API_SECRET.value();
+  const url = LIVEKIT_URL.value();
+  if (!key || !secret || !url) throw new HttpsError('failed-precondition', 'Meetings are not configured on the server');
+  const m = await loadMeeting(meetingId);
+  if (!isOpen(m)) throw new HttpsError('failed-precondition', `This meeting has ${m.get('status')}`);
+  const uid = await fullSessionUid(request);
+  const ref = participantRef(meetingId, authUid);
+  let mine = await ref.get();
+  const invitee = uid !== null && arr(m.get('participants')).includes(uid);
+  if (invitee && arr(m.get('removed')).includes(uid)) throw new HttpsError('permission-denied', 'A host removed you from this meeting');
+  if (invitee && mine.get('state') !== 'admitted') {
+    await ref.set({
+      uid, kind: 'user', displayName: await displayNameOf(uid), role: hostsOf(m).includes(uid) ? 'host' : 'participant',
+      state: 'admitted', invited: true, admittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    mine = await ref.get();
+  }
+  if (mine.get('state') !== 'admitted') throw new HttpsError('permission-denied', 'Wait for a host to let you in');
+  const role = mine.get('role') as string;
+  await markActive(m);
+  // ChitChat users show their profile photo when their camera is off
+  // (unless they hide it from everyone); guests have none.
+  const photoPath = mine.get('kind') === 'user' ? await photoPathOf(authUid) : null;
+  const token = new AccessToken(key, secret, {
+    identity: authUid,
+    name: mine.get('displayName') as string,
+    metadata: JSON.stringify({ kind: mine.get('kind'), role, photoPath }),
+    ttl: '2h',
+  });
+  token.addGrant({ roomJoin: true, room: m.get('room') as string, canPublish: true, canSubscribe: true, canPublishData: false });
+  await ref.update({ lastJoinedAt: FieldValue.serverTimestamp() });
+  return { token: await token.toJwt(), url, room: m.get('room') as string, role, identity: authUid };
+});
+
+/** First person in: the meeting is active. */
+export async function markActive(m: DocumentSnapshot): Promise<void> {
+  if (m.get('status') !== 'scheduled') return;
+  await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(m.ref);
+    if (fresh.get('status') !== 'scheduled') return;
+    tx.update(m.ref, { status: 'active', startedAt: FieldValue.serverTimestamp() });
+  });
+}
+
+/**
+ * The Flutter app's liveKitToken path for meetings: invited, not removed,
+ * still open. Records the invitee as admitted so the meeting chat works.
+ */
+export async function admitInviteeForToken(meetingId: string, uid: string): Promise<void> {
+  const m = await meetings().doc(meetingId).get();
+  if (!m.exists || !arr(m.get('participants')).includes(uid) || arr(m.get('removed')).includes(uid) || !isOpen(m)) {
+    throw new HttpsError('permission-denied', 'You are not invited to this meeting');
+  }
+  const ref = participantRef(meetingId, uid);
+  const mine = await ref.get();
+  if (mine.get('state') !== 'admitted') {
+    await ref.set({
+      uid, kind: 'user', displayName: await displayNameOf(uid), role: hostsOf(m).includes(uid) ? 'host' : 'participant',
+      state: 'admitted', invited: true, admittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  }
+  await markActive(m);
+}
+
+// ── Host controls ────────────────────────────────────────────────────────────
+
+const participantSchema = z.object({ meetingId: idSchema, participantId: z.string().min(1).max(128) }).strict();
+
+export const respondToJoinRequest = onCall({ region: REGION }, async (request) => {
+  const input = parse(participantSchema.extend({ admit: z.boolean() }), request.data);
+  const { uid } = await requireHost(request, input.meetingId);
+  const ref = participantRef(input.meetingId, input.participantId);
+  await db.runTransaction(async (tx) => {
+    const p = await tx.get(ref);
+    if (!p.exists || p.get('state') !== 'waiting') throw new HttpsError('failed-precondition', 'This request is no longer waiting');
+    tx.update(ref, {
+      state: input.admit ? 'admitted' : 'denied',
+      decidedBy: uid,
+      ...(input.admit ? { admittedAt: FieldValue.serverTimestamp() } : { deniedAt: FieldValue.serverTimestamp() }),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return { ok: true };
+});
+
+export const removeMeetingParticipant = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, async (request) => {
+  const input = parse(participantSchema, request.data);
+  const { uid, meeting } = await requireHost(request, input.meetingId);
+  if (input.participantId === meeting.get('organizerId')) throw new HttpsError('permission-denied', 'The organiser cannot be removed');
+  if (input.participantId === uid) throw new HttpsError('invalid-argument', 'Leave the meeting instead');
+  const ref = participantRef(input.meetingId, input.participantId);
+  const p = await ref.get();
+  const invitee = arr(meeting.get('participants')).includes(input.participantId);
+  if (!p.exists && !invitee) throw new HttpsError('not-found', 'Participant not found');
+  const batch = db.batch();
+  if (p.exists) batch.update(ref, { state: 'removed', removedBy: uid, removedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+  if (invitee) batch.update(meeting.ref, { removed: FieldValue.arrayUnion(input.participantId), hosts: FieldValue.arrayRemove(input.participantId) });
+  await batch.commit();
+  await roomService()?.removeParticipant(meeting.get('room') as string, input.participantId).catch(() => undefined);
+  return { ok: true };
+});
+
+export const updateMeetingSettings = onCall({ region: REGION }, async (request) => {
+  const input = parse(z.object({
+    meetingId: idSchema,
+    locked: z.boolean().optional(),
+    guestAccess: z.boolean().optional(),
+    /** New access code (old one stops working). */
+    rotateAccessCode: z.boolean().optional(),
+  }).strict(), request.data);
+  const { meeting } = await requireHost(request, input.meetingId);
+  if (!isOpen(meeting)) throw new HttpsError('failed-precondition', 'This meeting is over');
+  const update: Record<string, unknown> = {};
+  if (input.locked !== undefined) update.locked = input.locked;
+  if (input.guestAccess !== undefined) update.guestAccess = input.guestAccess;
+  if (input.rotateAccessCode) update.accessCode = newAccessCode();
+  if (Object.keys(update).length > 0) await meeting.ref.update(update);
+  return { ok: true };
+});
+
+/** Organizer makes an admitted ChitChat invitee a host, or takes it back. */
+export const setMeetingHost = onCall({ region: REGION }, async (request) => {
+  const input = parse(participantSchema.extend({ host: z.boolean() }), request.data);
+  const uid = await requireUid(request);
+  const m = await loadMeeting(input.meetingId);
+  if (m.get('organizerId') !== uid) throw new HttpsError('permission-denied', 'Only the organiser can choose hosts');
+  if (input.participantId === uid) throw new HttpsError('invalid-argument', 'The organiser is always a host');
+  if (!arr(m.get('participants')).includes(input.participantId)) throw new HttpsError('failed-precondition', 'Only invited ChitChat users can be hosts');
+  const batch = db.batch();
+  batch.update(m.ref, { hosts: input.host ? FieldValue.arrayUnion(input.participantId) : FieldValue.arrayRemove(input.participantId) });
+  const p = participantRef(input.meetingId, input.participantId);
+  if ((await p.get()).exists) batch.update(p, { role: input.host ? 'host' : 'participant', updatedAt: FieldValue.serverTimestamp() });
+  await batch.commit();
+  return { ok: true };
+});
+
+// ── Housekeeping ─────────────────────────────────────────────────────────────
+
+/** Active meetings close this long after their planned end. */
+const ACTIVE_GRACE_MS = 4 * 3600 * 1000;
+
+/**
+ * Scheduled meetings nobody joined become expired once their end passes;
+ * active ones end a few hours after their planned end.
+ */
+export const expireMeetings = onSchedule(
+  { schedule: 'every 15 minutes', region: SCHEDULER_REGION, secrets: LIVEKIT_SECRETS },
+  async () => {
+    const now = Date.now();
+    const stale = await meetings().where('status', '==', 'scheduled').where('endsAt', '<', Timestamp.fromMillis(now)).limit(300).get();
+    const overrun = await meetings().where('status', '==', 'active').where('endsAt', '<', Timestamp.fromMillis(now - ACTIVE_GRACE_MS)).limit(300).get();
+    const batch = db.batch();
+    for (const d of stale.docs) batch.update(d.ref, { status: 'expired', expiredAt: FieldValue.serverTimestamp(), nextNoticeAt: FieldValue.delete() });
+    for (const d of overrun.docs) batch.update(d.ref, { status: 'ended', endedAt: FieldValue.serverTimestamp() });
+    if (stale.size + overrun.size > 0) await batch.commit();
+    await Promise.all(overrun.docs.map((d) => closeRoom(d.get('room') as string)));
+    if (stale.size + overrun.size > 0) log.info('meetings closed', { expired: stale.size, ended: overrun.size });
+  },
+);
+
+// ── "Open in browser" from the app ───────────────────────────────────────────
+// The phone asks for a one-time code and opens
+//   meet.mychitchat.co.za/meeting/<id>#signin=<code>
+// The browser redeems it and signs in as the user's linked device (same as
+// QR linking: it shows in Linked devices and stops working once removed), so
+// the meeting uses their ChitChat name and photo without scanning a QR code.
+// The code lives in the URL fragment (never sent to a server), works once and
+// expires after 2 minutes.
+
+export const WEB_SIGNIN_TTL_MS = 2 * 60 * 1000;
+const webSignIns = () => db.collection('webSignInLinks');
+const deviceIdSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
+
+export const createMeetingSignInLink = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  requirePrimaryDevice(request);
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  await consumeRateLimit(`webSignIn:${uid}`, 10, 600);
+  const m = await loadMeeting(meetingId);
+  if (!isOpen(m)) throw new HttpsError('failed-precondition', `This meeting has ${m.get('status')}`);
+  if (!arr(m.get('participants')).includes(uid) || arr(m.get('removed')).includes(uid)) {
+    throw new HttpsError('permission-denied', 'You are not invited to this meeting');
+  }
+  const code = randomBytes(32).toString('base64url');
+  const tokenApp = request.auth?.token?.app;
+  await webSignIns().doc(sha256(code)).set({
+    ownerUid: uid,
+    meetingId,
+    app: tokenApp === 'business' || tokenApp === 'messenger' ? tokenApp : 'messenger',
+    used: false,
+    createdAt: FieldValue.serverTimestamp(),
+    expiresAt: Timestamp.fromMillis(Date.now() + WEB_SIGNIN_TTL_MS),
+  });
+  return { code, expiresInSeconds: WEB_SIGNIN_TTL_MS / 1000 };
+});
+
+export const redeemMeetingSignInLink = onCall({ region: REGION, maxInstances: 20 }, async (request) => {
+  const input = parse(z.object({
+    code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    deviceId: deviceIdSchema,
+    deviceName: z.string().max(256).optional(),
+    os: z.string().max(128).optional(),
+  }).strict(), request.data);
+  const ip = request.rawRequest?.ip;
+  if (ip) await consumeRateLimit(`webSignInRedeem:${ip}`, 30, 600);
+  const ref = webSignIns().doc(sha256(input.code));
+  const link = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get('used') === true || (snap.get('expiresAt') as Timestamp).toMillis() < Date.now()) return null;
+    tx.update(ref, { used: true, usedAt: FieldValue.serverTimestamp() });
+    const ownerUid = snap.get('ownerUid') as string;
+    tx.set(db.collection('users').doc(ownerUid).collection('linkedDevices').doc(input.deviceId), {
+      name: input.deviceName ?? 'Web browser',
+      type: 'web',
+      os: input.os ?? '',
+      platform: 'web',
+      isCompanion: true,
+      linkedAt: FieldValue.serverTimestamp(),
+      lastActiveAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return { ownerUid, meetingId: snap.get('meetingId') as string, app: snap.get('app') as string };
+  });
+  if (!link) throw new HttpsError('failed-precondition', 'This sign-in link was already used or has expired. Open the meeting from the app again.');
+  forgetCompanion(link.ownerUid, input.deviceId);
+  const customToken = await auth.createCustomToken(link.ownerUid, { companion: true, deviceId: input.deviceId, app: link.app });
+  log.info('meeting web sign-in', { meetingId: link.meetingId });
+  return { customToken, meetingId: link.meetingId };
+});

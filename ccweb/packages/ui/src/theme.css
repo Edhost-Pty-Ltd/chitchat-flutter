@@ -1,0 +1,34 @@
+/* ChitChat design tokens (Tailwind v4). Primary #0A2463 and accent #3E92CC
+   match the Flutter apps; the deep navy surfaces match the app icon and the
+   meeting reference designs. */
+@theme {
+  --color-ink-950: #030817;
+  --color-ink-900: #060d22;
+  --color-ink-850: #0a132e;
+  --color-ink-800: #0e1a3b;
+  --color-ink-700: #16254d;
+  --color-ink-600: #22356a;
+  --color-brand: #0a2463;
+  --color-brand-600: #12338a;
+  --color-accent: #3e92cc;
+  --color-accent-400: #5aa8e0;
+  --color-accent-300: #8cc4ee;
+  --color-glow: #2f7bff;
+  --color-mist: #c9d6ee;
+  --color-muted: #8494b8;
+  --color-success: #2fbf71;
+  --color-danger: #e5484d;
+  --color-warning: #f5a524;
+
+  --radius-card: 1.25rem;
+  --radius-panel: 1.75rem;
+
+  --shadow-glow: 0 0 0 1px rgb(62 146 204 / 0.25), 0 10px 40px -10px rgb(47 123 255 / 0.45);
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent-400);
+    outline-offset: 2px;
+  }
+}

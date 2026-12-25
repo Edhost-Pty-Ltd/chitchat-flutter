@@ -1,0 +1,9 @@
+{
+  "name": "@chitchat/auth",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./link": "./src/link.ts" },
+  "dependencies": { "@chitchat/firebase": "*" },
+  "peerDependencies": { "firebase": "^13", "react": "^19" }
+}

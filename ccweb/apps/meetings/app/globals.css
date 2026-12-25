@@ -1,0 +1,25 @@
+@import "tailwindcss";
+@import "@chitchat/ui/theme.css";
+@source "../../../packages/ui/src";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background:
+    radial-gradient(50rem 28rem at 10% -10%, rgb(47 123 255 / 0.16), transparent 60%),
+    var(--color-ink-950);
+  color: var(--color-mist);
+}
+
+/* Thin scrollbars inside the dark panels. */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.15) transparent;
+}

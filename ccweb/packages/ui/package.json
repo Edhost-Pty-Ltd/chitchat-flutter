@@ -1,0 +1,12 @@
+{
+  "name": "@chitchat/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.tsx",
+    "./theme.css": "./src/theme.css"
+  },
+  "dependencies": { "@chitchat/config": "*" },
+  "peerDependencies": { "react": "^19", "next": "^16" }
+}
