@@ -1,16 +1,17 @@
 # Netlify site: meet.mychitchat.co.za (ChitChat Meetings)
 #
-# Netlify UI → Project configuration → Build settings:
-#   Base directory:     ccweb                 (npm workspace root: installs and builds here)
-#   Package directory:  ccweb/apps/meetings   (where this file lives; UI-only setting)
-# Netlify's OpenNext adapter for Next.js is added automatically; do not pin it.
+# This app is its own Netlify site. One setting in the Netlify UI:
+#   Site configuration → Build & deploy → Build settings
+#     Base directory:  ccweb/apps/meetings
+#   (leave Package directory empty; Netlify then reads this file)
+# npm installs from here using the workspace lockfile in ccweb/, so the shared
+# packages in ccweb/packages come along. Netlify adds its Next.js adapter itself.
 
 [build]
-  command = "npm run build -w @chitchat/meetings-app"
-  # Relative to the base directory (ccweb).
-  publish = "apps/meetings/.next"
-  # Only rebuild when this app, the shared packages or the lockfile change.
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- apps/meetings packages package.json package-lock.json"
+  command = "npm run build"
+  publish = ".next"
+  # Rebuild only when this app, the shared packages or the lockfile change.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../../packages ../../package.json ../../package-lock.json"
 
 [build.environment]
   NODE_VERSION = "22"

@@ -52,14 +52,13 @@ Backend code: `../ccmobile/functions/src/meetings/meetings.service.ts`. Rules: `
 2. **Firebase Console**:
    - Under Authentication → Settings → Authorized domains, add `meet.mychitchat.co.za`.
    - If the web API key has HTTP referrer restrictions, allow `https://meet.mychitchat.co.za/*`.
-3. **Netlify**: create two sites from this repo. Each app has its own `netlify.toml` with the build command, publish directory and env vars.
+3. **Netlify**: two separate sites from the same repo, each with its own `netlify.toml`. Set only the base directory in Netlify (Site configuration → Build & deploy → Build settings) and leave the package directory empty.
 
-   | Site | Base directory | Package directory | Domain |
-   | --- | --- | --- | --- |
-   | Website | `ccweb` | `ccweb/apps/website` | `mychitchat.co.za`, alias `www.mychitchat.co.za` |
-   | Meetings | `ccweb` | `ccweb/apps/meetings` | `meet.mychitchat.co.za` |
+   | Site | Base directory | Domain |
+   | --- | --- | --- |
+   | Website | `ccweb/apps/website` | `mychitchat.co.za`, alias `www.mychitchat.co.za` |
+   | Meetings | `ccweb/apps/meetings` | `meet.mychitchat.co.za` |
 
-   The package directory can only be set in the Netlify UI, under Project configuration → Build settings.
 4. **DNS**: add the records Netlify shows for each domain. Leave `web.mychitchat.co.za` pointing at the Flutter Web hosting.
 
 ## Placeholders to replace
