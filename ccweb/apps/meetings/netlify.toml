@@ -5,13 +5,20 @@
 #     Base directory:  ccweb/apps/meetings
 #   (leave Package directory empty; Netlify then reads this file)
 # npm installs from here using the workspace lockfile in ccweb/, so the shared
-# packages in ccweb/packages come along. Netlify adds its Next.js adapter itself.
+# packages in ccweb/packages come along.
 
 [build]
   command = "npm run build"
   publish = ".next"
   # Rebuild only when this app, the shared packages or the lockfile change.
   ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../../packages ../../package.json ../../package-lock.json"
+
+# Next.js adapter (server functions, routing, image CDN). Declared here, and as
+# a devDependency of this app, because Netlify did not add it automatically:
+# without it the raw .next folder is published and every page is a 404.
+# The ^5 range keeps it on the latest 5.x release.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
 
 [build.environment]
   NODE_VERSION = "22"
