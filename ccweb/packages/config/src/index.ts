@@ -48,14 +48,11 @@ export const content: {
   supportEmail: string | Placeholder;
   companyDetails: string | Placeholder;
   pricing: string | Placeholder;
-  privacyPolicy: string | Placeholder;
-  terms: string | Placeholder;
 } = {
   appStoreUrl: placeholder('Apple App Store link (PLACEHOLDER)'),
   playStoreUrl: placeholder('Google Play link (PLACEHOLDER)'),
   supportEmail: placeholder('Support email (PLACEHOLDER)'),
   companyDetails: placeholder('Company details (PLACEHOLDER)'),
   pricing: placeholder('Pricing and plans (PLACEHOLDER)'),
-  privacyPolicy: placeholder('Privacy Policy (PLACEHOLDER – awaiting approved text)'),
-  terms: placeholder('Terms and Conditions (PLACEHOLDER – awaiting approved text)'),
+  // Privacy Policy and Terms of Use: apps/website/content/legal.ts (draft until approved).
 };

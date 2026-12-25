@@ -107,7 +107,7 @@ export function QrSignIn({ onSignedIn }: { onSignedIn: () => void }) {
           )}
         </div>
         <p className="min-h-5 text-center text-xs text-muted" role="status" aria-live="polite">
-          {state.kind === "showing" && <>Or type <span className="font-mono text-white">{state.request.prettyCode}</span> · {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}</>}
+          {state.kind === "showing" && <>Or type <span className="font-mono text-fg">{state.request.prettyCode}</span> · {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}</>}
           {state.kind === "signing-in" && "Approved. Signing you in…"}
           {state.kind === "expired" && "This code expired."}
           {state.kind === "error" && <span className="text-danger">{state.message}</span>}

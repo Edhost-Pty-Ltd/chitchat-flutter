@@ -8,7 +8,8 @@
 }
 
 html {
-  color-scheme: dark;
+  /* Light or dark from the system setting (tokens in @chitchat/ui/theme.css). */
+  color-scheme: light dark;
   scroll-behavior: smooth;
 }
 

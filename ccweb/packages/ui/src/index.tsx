@@ -15,7 +15,7 @@ export function Logo({ variant = 'messenger', size = 36, withName = true, classN
     <span className={cn('inline-flex items-center gap-2.5', className)}>
       <Image src={v.logo} alt={withName ? '' : v.name} width={size} height={size} className="rounded-[22%] shadow-glow" priority />
       {withName && (
-        <span className="font-semibold tracking-tight text-white">
+        <span className="font-semibold tracking-tight text-fg">
           ChitChat{variant === 'business' && <span className="ml-1 text-accent-300">Business</span>}
         </span>
       )}
@@ -26,8 +26,8 @@ export function Logo({ variant = 'messenger', size = 36, withName = true, classN
 type Tone = 'primary' | 'secondary' | 'ghost' | 'danger';
 const tones: Record<Tone, string> = {
   primary: 'bg-accent text-white hover:bg-accent-400 shadow-glow',
-  secondary: 'bg-white/8 text-white ring-1 ring-white/12 hover:bg-white/14',
-  ghost: 'text-mist hover:bg-white/8 hover:text-white',
+  secondary: 'bg-fg/8 text-fg ring-1 ring-fg/12 hover:bg-fg/14',
+  ghost: 'text-mist hover:bg-fg/8 hover:text-fg',
   danger: 'bg-danger text-white hover:brightness-110',
 };
 const base = 'inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50';
@@ -49,7 +49,7 @@ export function Badge({ children, className }: { children: ReactNode; className?
 }
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('rounded-card bg-ink-850/80 p-6 ring-1 ring-white/8 backdrop-blur', className)}>{children}</div>;
+  return <div className={cn('rounded-card bg-ink-850/80 p-6 ring-1 ring-fg/8 backdrop-blur', className)}>{children}</div>;
 }
 
 /** Clearly marked owner content that is not available yet. */

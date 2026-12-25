@@ -17,7 +17,7 @@ export default function DownloadPage() {
           </Card>
         ))}
         <Card className="md:col-span-2">
-          <h2 className="text-lg font-semibold text-white">On a computer</h2>
+          <h2 className="text-lg font-semibold text-fg">On a computer</h2>
           <p className="mt-2 text-sm text-muted">Open ChitChat Web, then scan the QR code with ChitChat on your phone (Linked devices).</p>
           <ButtonLink className="mt-4" href={urls.webApp}>Open ChitChat Web</ButtonLink>
         </Card>

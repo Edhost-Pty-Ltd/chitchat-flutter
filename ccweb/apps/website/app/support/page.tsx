@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { content, isPlaceholder, urls } from "@chitchat/config";
-import { ButtonLink, Card, PlaceholderNote } from "@chitchat/ui";
+import { ButtonLink, Card } from "@chitchat/ui";
 import { PageHero } from "@/components/blocks";
 
 export const metadata: Metadata = { title: "Support" };
@@ -19,18 +19,20 @@ export default function SupportPage() {
       <div className="mx-auto max-w-3xl space-y-4 px-5 pb-10">
         {faqs.map(([q, a]) => (
           <Card key={q}>
-            <h2 className="font-semibold text-white">{q}</h2>
+            <h2 className="font-semibold text-fg">{q}</h2>
             <p className="mt-2 text-sm text-muted">{a}</p>
           </Card>
         ))}
         <Card>
-          <h2 className="font-semibold text-white">Contact us</h2>
-          <div className="mt-3">
-            {isPlaceholder(email) ? <PlaceholderNote label={email.label} /> : <ButtonLink href={`mailto:${email}`}>{email}</ButtonLink>}
+          <h2 className="font-semibold text-fg">Contact us</h2>
+          <p className="mt-1 text-sm text-muted">Send us a message and we&apos;ll reply by email.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <ButtonLink href="/contact">Open the contact form</ButtonLink>
+            {!isPlaceholder(email) && <a className="text-sm text-accent-300 hover:text-fg" href={`mailto:${email}`}>{email}</a>}
           </div>
         </Card>
         <p className="pt-4 text-center text-sm text-muted">
-          Looking for meetings? <a className="text-accent-300 hover:text-white" href={urls.meetings}>Open ChitChat Meetings</a>
+          Looking for meetings? <a className="text-accent-300 hover:text-fg" href={urls.meetings}>Open ChitChat Meetings</a>
         </p>
       </div>
     </>

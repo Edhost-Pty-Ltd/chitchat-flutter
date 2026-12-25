@@ -50,9 +50,9 @@ export function ChatPanel({ meetingId, me, messages, canSend }: { meetingId: str
         })}
         <div ref={end} />
       </div>
-      <form onSubmit={send} className="border-t border-white/6 p-3">
+      <form onSubmit={send} className="border-t border-fg/6 p-3">
         {error && <p className="mb-2 text-xs text-danger" role="alert">{error}</p>}
-        <div className="flex items-center gap-2 rounded-full bg-ink-800 p-1.5 pl-4 ring-1 ring-white/10 focus-within:ring-accent">
+        <div className="flex items-center gap-2 rounded-full bg-ink-800 p-1.5 pl-4 ring-1 ring-fg/10 focus-within:ring-accent">
           <label htmlFor="chat-input" className="sr-only">Message</label>
           <input
             id="chat-input"
@@ -61,7 +61,7 @@ export function ChatPanel({ meetingId, me, messages, canSend }: { meetingId: str
             maxLength={2000}
             disabled={!canSend}
             placeholder={canSend ? "Type a message…" : "Chat is closed"}
-            className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-muted focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-muted focus:outline-none"
           />
           <button type="submit" disabled={!canSend || !text.trim()} aria-label="Send" className="flex size-9 items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-400 disabled:opacity-40">
             <SendHorizontal className="size-4" aria-hidden />

@@ -8,7 +8,7 @@ import { meetingsApi } from "@chitchat/meetings";
 import { Button, Card, cn } from "@chitchat/ui";
 import { FullScreenMessage, Shell } from "./shell";
 
-const field = "w-full rounded-2xl bg-ink-800 px-4 py-3 text-sm text-white ring-1 ring-white/10 placeholder:text-muted focus:outline-none focus:ring-accent";
+const field = "w-full rounded-2xl bg-ink-800 px-4 py-3 text-sm text-fg ring-1 ring-fg/10 placeholder:text-muted focus:outline-none focus:ring-accent";
 const durations = [15, 30, 45, 60, 90, 120];
 
 function localInputValue(d: Date): string {
@@ -64,20 +64,20 @@ export function NewMeeting() {
   return (
     <Shell session={session}>
       <div className="mx-auto max-w-2xl">
-        <h1 className="text-3xl font-semibold tracking-tight text-white">New meeting</h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-fg">New meeting</h1>
         <p className="mt-2 text-muted">Share the link and access code after you create it. To invite ChitChat contacts directly, schedule it from the ChitChat app.</p>
         <Card className="mt-8">
           <form onSubmit={submit} className="space-y-5">
             <div>
-              <label htmlFor="title" className="mb-1.5 block text-sm font-medium text-white">Title</label>
+              <label htmlFor="title" className="mb-1.5 block text-sm font-medium text-fg">Title</label>
               <input id="title" className={field} maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Client presentation prep" />
             </div>
             <div>
-              <label htmlFor="desc" className="mb-1.5 block text-sm font-medium text-white">Description <span className="text-muted">(optional)</span></label>
+              <label htmlFor="desc" className="mb-1.5 block text-sm font-medium text-fg">Description <span className="text-muted">(optional)</span></label>
               <textarea id="desc" className={cn(field, "min-h-24")} maxLength={4000} value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
             <fieldset>
-              <legend className="mb-2 text-sm font-medium text-white">When</legend>
+              <legend className="mb-2 text-sm font-medium text-fg">When</legend>
               <div className="flex gap-2">
                 {[["Schedule", false], ["Start now", true]].map(([label, v]) => (
                   <button
@@ -85,7 +85,7 @@ export function NewMeeting() {
                     type="button"
                     aria-pressed={instant === v}
                     onClick={() => setInstant(v as boolean)}
-                    className={cn("rounded-full px-4 py-2 text-sm ring-1", instant === v ? "bg-accent text-white ring-accent" : "text-mist ring-white/12 hover:bg-white/8")}
+                    className={cn("rounded-full px-4 py-2 text-sm ring-1", instant === v ? "bg-accent text-white ring-accent" : "text-mist ring-fg/12 hover:bg-fg/8")}
                   >
                     {label}
                   </button>
@@ -106,10 +106,10 @@ export function NewMeeting() {
                 </div>
               </div>
             </fieldset>
-            <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-ink-800/60 p-4 ring-1 ring-white/8">
+            <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-ink-800/60 p-4 ring-1 ring-fg/8">
               <input type="checkbox" className="mt-1 size-4 accent-[#3e92cc]" checked={guestAccess} onChange={(e) => setGuestAccess(e.target.checked)} />
               <span>
-                <span className="block text-sm font-medium text-white">Allow guests</span>
+                <span className="block text-sm font-medium text-fg">Allow guests</span>
                 <span className="block text-xs text-muted">People without an invite can ask to join with the access code. A host admits them from the waiting room.</span>
               </span>
             </label>

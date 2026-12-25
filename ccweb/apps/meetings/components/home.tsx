@@ -45,7 +45,7 @@ export function Home() {
       <div className="mx-auto max-w-5xl">
         <header className="mb-10">
           <Badge className="mb-4">ChitChat Meetings</Badge>
-          <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+          <h1 className="text-3xl font-semibold tracking-tight text-fg sm:text-4xl">
             {session.status === "user" ? "Your meetings" : "Join or host a meeting"}
           </h1>
           <p className="mt-2 text-muted">
@@ -57,7 +57,7 @@ export function Home() {
 
         <div className="grid gap-5 md:grid-cols-2">
           <Card>
-            <h2 className="flex items-center gap-2 font-semibold text-white"><Video className="size-5 text-accent-300" aria-hidden /> Join a meeting</h2>
+            <h2 className="flex items-center gap-2 font-semibold text-fg"><Video className="size-5 text-accent-300" aria-hidden /> Join a meeting</h2>
             <form onSubmit={join} className="mt-4 flex gap-2">
               <label htmlFor="join" className="sr-only">Meeting link or ID</label>
               <input
@@ -65,7 +65,7 @@ export function Home() {
                 value={joinInput}
                 onChange={(e) => { setJoinInput(e.target.value); setJoinError(null); }}
                 placeholder="Paste a meeting link or ID"
-                className="min-w-0 flex-1 rounded-full bg-ink-800 px-4 py-2.5 text-sm text-white ring-1 ring-white/10 placeholder:text-muted focus:outline-none focus:ring-accent"
+                className="min-w-0 flex-1 rounded-full bg-ink-800 px-4 py-2.5 text-sm text-fg ring-1 ring-fg/10 placeholder:text-muted focus:outline-none focus:ring-accent"
               />
               <Button type="submit" aria-label="Join"><ArrowRight className="size-4" aria-hidden /></Button>
             </form>
@@ -74,12 +74,12 @@ export function Home() {
 
           {session.status === "user" ? (
             <Card>
-              <h2 className="font-semibold text-white">Host</h2>
+              <h2 className="font-semibold text-fg">Host</h2>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button onClick={() => void startInstant()} disabled={starting}>
                   <Zap className="size-4" aria-hidden /> {starting ? "Starting…" : "Start now"}
                 </Button>
-                <Link href="/new" className="inline-flex items-center gap-2 rounded-full bg-white/8 px-5 py-2.5 text-sm font-medium text-white ring-1 ring-white/12 hover:bg-white/14">
+                <Link href="/new" className="inline-flex items-center gap-2 rounded-full bg-fg/8 px-5 py-2.5 text-sm font-medium text-fg ring-1 ring-fg/12 hover:bg-fg/14">
                   <CalendarClock className="size-4" aria-hidden /> Schedule
                 </Link>
               </div>
@@ -88,7 +88,7 @@ export function Home() {
             </Card>
           ) : (
             <Card>
-              <h2 className="font-semibold text-white">ChitChat user?</h2>
+              <h2 className="font-semibold text-fg">ChitChat user?</h2>
               <p className="mt-2 text-sm text-muted">Sign in with your phone to host meetings and see the ones you were invited to.</p>
               <Link href="/signin" className="mt-4 inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-white shadow-glow hover:bg-accent-400">
                 <LogIn className="size-4" aria-hidden /> Sign in with QR code
@@ -142,21 +142,21 @@ function MeetingRow({ m }: { m: Meeting }) {
     setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <li className="flex flex-wrap items-center gap-4 rounded-card bg-ink-850/80 p-4 ring-1 ring-white/6">
+    <li className="flex flex-wrap items-center gap-4 rounded-card bg-ink-850/80 p-4 ring-1 ring-fg/6">
       <div className="flex size-12 flex-col items-center justify-center rounded-2xl bg-ink-700 text-center">
         <span className="text-[10px] uppercase text-muted">{when.toLocaleDateString(undefined, { month: "short" })}</span>
-        <span className="text-lg font-semibold leading-none text-white">{when.getDate()}</span>
+        <span className="text-lg font-semibold leading-none text-fg">{when.getDate()}</span>
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-white">{m.title}</p>
+        <p className="truncate font-medium text-fg">{m.title}</p>
         <p className="text-xs text-muted">
           {when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} – {new Date(m.endsAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · {m.organizerName}
         </p>
       </div>
-      <span className={cn("rounded-full px-2.5 py-1 text-xs", m.status === "active" ? "bg-success/15 text-success" : "bg-white/6 text-muted")}>{statusLabel(m.status)}</span>
+      <span className={cn("rounded-full px-2.5 py-1 text-xs", m.status === "active" ? "bg-success/15 text-success" : "bg-fg/6 text-muted")}>{statusLabel(m.status)}</span>
       {isOpen(m.status) && (
         <>
-          <button type="button" onClick={() => void copy()} className="rounded-full p-2 text-muted hover:bg-white/8 hover:text-white" aria-label="Copy invitation">
+          <button type="button" onClick={() => void copy()} className="rounded-full p-2 text-muted hover:bg-fg/8 hover:text-fg" aria-label="Copy invitation">
             <Copy className="size-4" aria-hidden />
           </button>
           {copied && <span className="text-xs text-success" role="status">Copied</span>}

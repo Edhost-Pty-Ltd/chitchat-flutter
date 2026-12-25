@@ -101,7 +101,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
   if (loadError) {
     return (
       <FullScreenMessage title="Meeting not available" body={loadError}>
-        <Link href="/" className="rounded-full bg-white/8 px-5 py-2.5 text-sm text-white ring-1 ring-white/12">Back</Link>
+        <Link href="/" className="rounded-full bg-fg/8 px-5 py-2.5 text-sm text-fg ring-1 ring-fg/12">Back</Link>
       </FullScreenMessage>
     );
   }
@@ -111,7 +111,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
   if (!isOpen(preview.status)) {
     return (
       <FullScreenMessage title={preview.title} body={`This meeting is ${statusLabel(preview.status).toLowerCase()}.`}>
-        <Link href="/" className="rounded-full bg-white/8 px-5 py-2.5 text-sm text-white ring-1 ring-white/12">Back to meetings</Link>
+        <Link href="/" className="rounded-full bg-fg/8 px-5 py-2.5 text-sm text-fg ring-1 ring-fg/12">Back to meetings</Link>
       </FullScreenMessage>
     );
   }
@@ -132,7 +132,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     return (
       <FullScreenMessage title="You left the meeting" body={preview.title}>
         <Button onClick={() => void enterRoom()}>Rejoin</Button>
-        <Link href="/" className="rounded-full bg-white/8 px-5 py-2.5 text-sm text-white ring-1 ring-white/12">Home</Link>
+        <Link href="/" className="rounded-full bg-fg/8 px-5 py-2.5 text-sm text-fg ring-1 ring-fg/12">Home</Link>
       </FullScreenMessage>
     );
   }

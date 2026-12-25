@@ -70,7 +70,7 @@ function Row({ p, online, me, children }: { p: Participant; online?: boolean; me
         {online !== undefined && <span className={cn("absolute -bottom-0.5 -right-0.5 size-3 rounded-full ring-2 ring-ink-800", online ? "bg-success" : "bg-muted")} />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm text-white">{p.displayName}{me && " (you)"}</span>
+        <span className="block truncate text-sm text-fg">{p.displayName}{me && " (you)"}</span>
         <span className="block text-[11px] text-muted">{p.role === "host" ? "Host" : p.kind === "guest" ? "Guest" : "ChitChat user"}</span>
       </span>
       <span className="flex gap-1">{children}</span>
@@ -80,7 +80,7 @@ function Row({ p, online, me, children }: { p: Participant; online?: boolean; me
 
 function IconBtn({ label, className, onClick, children }: { label: string; className?: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" aria-label={label} title={label} onClick={onClick} className={cn("flex size-8 items-center justify-center rounded-full text-muted transition hover:bg-white/10 hover:text-white", className)}>
+    <button type="button" aria-label={label} title={label} onClick={onClick} className={cn("flex size-8 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg", className)}>
       {children}
     </button>
   );

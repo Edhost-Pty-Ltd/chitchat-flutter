@@ -1,7 +1,16 @@
 /* ChitChat design tokens (Tailwind v4). Primary #0A2463 and accent #3E92CC
    match the Flutter apps; the deep navy surfaces match the app icon and the
-   meeting reference designs. */
+   meeting reference designs.
+
+   Follows the system setting: these are the dark values; the light ones
+   below replace them when the device is in light mode. Components use the
+   tokens (ink-*, fg, mist, muted, accent-300), so they switch on their own.
+   - fg      main text and neutral overlays (fg/8 hover, fg/10 rings)
+   - night   always dark: anything drawn over video (labels, call controls)
+   - white   only on coloured fills (accent, danger, success buttons) */
 @theme {
+  --color-fg: #ffffff;
+  --color-night: #030817;
   --color-ink-950: #030817;
   --color-ink-900: #060d22;
   --color-ink-850: #0a132e;
@@ -24,6 +33,26 @@
   --radius-panel: 1.75rem;
 
   --shadow-glow: 0 0 0 1px rgb(62 146 204 / 0.25), 0 10px 40px -10px rgb(47 123 255 / 0.45);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --color-fg: #0b1530;
+    --color-ink-950: #f3f6fb;
+    --color-ink-900: #ffffff;
+    --color-ink-850: #ffffff;
+    --color-ink-800: #edf1f8;
+    --color-ink-700: #e1e7f1;
+    --color-ink-600: #c9d3e4;
+    --color-mist: #334155;
+    --color-muted: #64748b;
+    --color-accent-300: #1c6aa6;
+    --color-accent-400: #2f86c4;
+    --color-success: #15803d;
+    --color-danger: #dc2626;
+    --color-warning: #b45309;
+    --shadow-glow: 0 0 0 1px rgb(62 146 204 / 0.18), 0 10px 30px -12px rgb(10 36 99 / 0.25);
+  }
 }
 
 @layer base {

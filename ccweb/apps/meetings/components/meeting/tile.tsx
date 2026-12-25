@@ -35,7 +35,7 @@ export function Tile({ trackRef, large, className, onClick }: {
       className={cn(
         "group relative overflow-hidden bg-ink-800 ring-1 transition",
         large ? "rounded-panel" : "rounded-card",
-        speaking && !screen ? "ring-2 ring-accent shadow-glow" : "ring-white/8",
+        speaking && !screen ? "ring-2 ring-accent shadow-glow" : "ring-fg/8",
         onClick && "cursor-pointer",
         className,
       )}
@@ -49,7 +49,7 @@ export function Tile({ trackRef, large, className, onClick }: {
         <div className="flex size-full items-center justify-center bg-gradient-to-br from-ink-700 to-ink-850">
           {photo ? (
             // eslint-disable-next-line @next/next/no-img-element -- Firebase Storage URL with a token
-            <img src={photo} alt="" className={cn("rounded-full object-cover ring-4 ring-white/10", large ? "size-28 sm:size-36" : "size-12 sm:size-14")} />
+            <img src={photo} alt="" className={cn("rounded-full object-cover ring-4 ring-fg/10", large ? "size-28 sm:size-36" : "size-12 sm:size-14")} />
           ) : (
             <span className={cn("flex items-center justify-center rounded-full bg-accent/25 font-semibold text-accent-300", large ? "size-24 text-3xl sm:size-28 sm:text-4xl" : "size-12 text-base sm:size-14 sm:text-lg")}>
               {initials(name)}
@@ -57,10 +57,10 @@ export function Tile({ trackRef, large, className, onClick }: {
           )}
         </div>
       )}
-      <div className={cn("absolute flex items-center gap-1.5 rounded-full bg-ink-950/70 px-3 py-1 text-xs text-white backdrop-blur", large ? "left-3 top-3 sm:left-5 sm:top-5" : "bottom-2 left-2 max-w-[calc(100%-1rem)]")}>
+      <div className={cn("absolute flex items-center gap-1.5 rounded-full bg-night/70 px-3 py-1 text-xs text-white backdrop-blur", large ? "left-3 top-3 sm:left-5 sm:top-5" : "bottom-2 left-2 max-w-[calc(100%-1rem)]")}>
         {screen && <MonitorUp className="size-3.5 text-accent-300" aria-hidden />}
         <span className={cn("truncate", large ? "max-w-48 sm:max-w-72" : "max-w-24 sm:max-w-40")}>{screen ? `${name} is presenting` : p.isLocal ? `${name} (you)` : name}</span>
-        {!screen && meta.kind === "guest" && <span className="rounded bg-white/10 px-1 text-[10px] text-muted">Guest</span>}
+        {!screen && meta.kind === "guest" && <span className="rounded bg-white/15 px-1 text-[10px] text-white/80">Guest</span>}
         {!screen && meta.role === "host" && <span className="rounded bg-accent/30 px-1 text-[10px] text-accent-300">Host</span>}
         {!screen && micMuted && <MicOff className="size-3.5 text-danger" aria-label="Muted" />}
       </div>

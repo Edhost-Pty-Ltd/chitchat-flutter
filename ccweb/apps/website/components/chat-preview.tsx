@@ -11,12 +11,12 @@ export function ChatPreview() {
   return (
     <div aria-hidden className="relative mx-auto w-full max-w-md">
       <div className="absolute -inset-6 rounded-[2.5rem] bg-glow/20 blur-3xl" />
-      <div className="relative overflow-hidden rounded-panel bg-ink-900 ring-1 ring-white/10 shadow-glow">
-        <div className="flex items-center justify-between border-b border-white/6 px-5 py-4">
+      <div className="relative overflow-hidden rounded-panel bg-ink-900 ring-1 ring-fg/10 shadow-glow">
+        <div className="flex items-center justify-between border-b border-fg/6 px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex size-10 items-center justify-center rounded-full bg-accent/25 font-semibold text-accent-300">NM</span>
             <div>
-              <p className="font-medium text-white">Naledi M.</p>
+              <p className="font-medium text-fg">Naledi M.</p>
               <p className="text-xs text-success">online</p>
             </div>
           </div>
@@ -37,11 +37,11 @@ export function ChatPreview() {
             </div>
           ))}
           <div className="mx-auto w-fit rounded-2xl bg-ink-800 px-4 py-3 text-xs ring-1 ring-accent/30">
-            <p className="font-medium text-white">📅 Client presentation prep</p>
+            <p className="font-medium text-fg">📅 Client presentation prep</p>
             <p className="text-muted">Today · 15:00 – 15:45 · Online</p>
           </div>
         </div>
-        <div className="flex items-center gap-3 border-t border-white/6 px-4 py-3 text-muted">
+        <div className="flex items-center gap-3 border-t border-fg/6 px-4 py-3 text-muted">
           <Paperclip className="size-5" />
           <span className="flex-1 rounded-full bg-ink-800 px-4 py-2 text-sm">Message</span>
           <Mic className="size-5" />
