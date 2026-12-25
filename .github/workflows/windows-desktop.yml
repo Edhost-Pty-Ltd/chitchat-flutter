@@ -56,7 +56,7 @@ jobs:
         run: |
           flutter test integration_test/desktop_smoke_test.dart -d windows --dart-define=APP_VARIANT=messenger 2>&1 | Tee-Object -FilePath smoke.log
           $code = $LASTEXITCODE
-          $lines = Select-String -Path smoke.log -Pattern 'SMOKE|Expected|Actual|reason|On screen|Exception|Error|error|failed|passed' | Select-Object -Last 60 | ForEach-Object { $_.Line.Trim() }
+          $lines = Select-String -Path smoke.log -Pattern 'SMOKE|Expected:|Actual:|On screen|EXCEPTION|tests passed|tests failed' | Select-Object -Last 30 | ForEach-Object { $_.Line.Trim() }
           $level = if ($code -ne 0) { 'error' } else { 'notice' }
           Write-Output ("::$level title=Windows smoke test::" + (($lines -join "%0A") -replace '::', ': :'))
           exit $code
