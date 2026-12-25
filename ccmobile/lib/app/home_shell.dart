@@ -81,6 +81,27 @@ class HomeShell extends ConsumerWidget {
           ],
         ),
       );
+      // Windows / Linux: no native menu bar, but the same keyboard shortcuts
+      // with Ctrl (WhatsApp for Windows).
+      if (PlatformInfo.isWindows || PlatformInfo.isLinux) {
+        int? at(HomeTab t) => tabs.contains(t) ? tabs.indexOf(t) : null;
+        void tab(HomeTab t) {
+          final i = at(t);
+          if (i != null) _go(i);
+        }
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyN, control: true): () => context.push(Routes.newChat),
+            const SingleActivator(LogicalKeyboardKey.keyN, control: true, shift: true): () => context.push(Routes.newGroup),
+            const SingleActivator(LogicalKeyboardKey.digit1, control: true): () => tab(HomeTab.chats),
+            const SingleActivator(LogicalKeyboardKey.digit2, control: true): () => tab(HomeTab.updates),
+            const SingleActivator(LogicalKeyboardKey.digit3, control: true): () => tab(HomeTab.calls),
+            const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+                PlatformInfo.isCompanion ? showCompanionAccount(context) : tab(HomeTab.you),
+          },
+          child: Focus(autofocus: true, child: body),
+        );
+      }
       if (!PlatformInfo.isMacOS) return body;
       return _MacMenuBar(
         appName: ref.watch(brandProvider).appName,

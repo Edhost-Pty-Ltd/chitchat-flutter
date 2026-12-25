@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/platform/desktop_files.dart';
 import '../../../core/storage/media_service.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/media_thumbnail.dart';
@@ -44,6 +45,22 @@ abstract final class ChatMediaActions {
   }
 
   static Future<void> save(BuildContext context, WidgetRef ref, List<ChatMessage> items) async {
+    // Windows / Linux: no photo library plugin; save into Downloads/ChitChat.
+    if (DesktopFiles.savesToDownloads) {
+      final saved = await runWithProgress<int>(context, () async {
+        var n = 0;
+        for (final m in items) {
+          final path = m.media?.path;
+          if (path == null) continue;
+          final f = await ref.read(mediaServiceProvider).download(path, fileName: m.media?.fileName);
+          await DesktopFiles.saveToDownloads(f, name: m.media?.fileName);
+          n++;
+        }
+        return n;
+      }, label: items.length > 1 ? 'Saving ${items.length} items...' : 'Saving...');
+      if (saved != null && context.mounted) showSnack(context, saved == 1 ? 'Saved to Downloads › ChitChat' : 'Saved $saved items to Downloads › ChitChat');
+      return;
+    }
     final perm = await PhotoManager.requestPermissionExtend();
     if (!perm.hasAccess && perm != PermissionState.limited) {
       if (context.mounted) showSnack(context, 'Allow ChitChat to add photos in Settings to save them.', error: true);

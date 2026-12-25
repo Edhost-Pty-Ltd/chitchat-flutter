@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 
 import '../../../core/media/video_edit.dart';
+import '../../../core/platform/desktop_files.dart';
 import '../../../core/utils/link_preview.dart';
 
 import 'package:chat_bubbles/chat_bubbles.dart';
@@ -16,7 +17,6 @@ import 'package:just_audio/just_audio.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:material_ui/material_ui.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/brand_config.dart';
@@ -2232,9 +2232,9 @@ class _FileTileState extends ConsumerState<_FileTile> {
       final file = await ref
           .read(mediaServiceProvider)
           .download(widget.media.path, fileName: widget.media.fileName);
-      final result = await OpenFilex.open(file.path);
-      if (result.type != ResultType.done && mounted) {
-        showSnack(context, 'No app on this phone can open this file');
+      final opened = await DesktopFiles.open(file.path);
+      if (!opened && mounted) {
+        showSnack(context, 'No app on this device can open this file');
       }
     } catch (e) {
       if (mounted) showError(context, e);

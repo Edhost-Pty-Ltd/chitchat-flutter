@@ -1,0 +1,68 @@
+# Builds and starts the ChitChat Windows app on a Windows machine (the app
+# cannot be compiled on a Mac). Runs on pushes that touch the Flutter app, and
+# by hand from the Actions tab.
+name: Windows desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'ci/**']
+    paths:
+      - 'ccmobile/**'
+      - '.github/workflows/windows-desktop.yml'
+
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ccmobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos lib
+
+      - name: Unit tests
+        run: flutter test
+
+      - name: Build (release)
+        run: flutter build windows --release -t lib/main_messenger.dart --dart-define=APP_VARIANT=messenger
+
+      - name: Start the app and reach the server (integration test)
+        run: flutter test integration_test/desktop_smoke_test.dart -d windows --dart-define=APP_VARIANT=messenger
+
+      - name: Launch the release build for 30 s
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "build/windows/x64/runner/Release/chitchat.exe"
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 30
+          if ($p.HasExited) {
+            Write-Output "::error::chitchat.exe exited after start (exit code $($p.ExitCode))"
+            exit 1
+          }
+          $p.Refresh()
+          Write-Output "::notice::chitchat.exe still running after 30 s, window title '$($p.MainWindowTitle)', memory $([math]::Round($p.WorkingSet64 / 1MB)) MB"
+          Stop-Process -Id $p.Id
+
+      - name: Upload the Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: chitchat-windows
+          path: ccmobile/build/windows/x64/runner/Release
+          retention-days: 14

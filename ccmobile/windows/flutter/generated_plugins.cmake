@@ -16,6 +16,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   flutter_secure_storage_windows
   flutter_webrtc
   geolocator_windows
+  just_audio_windows
   livekit_client
   local_auth_windows
   no_screenshot
@@ -25,6 +26,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   screen_retriever_windows
   url_launcher_windows
   share_plus
+  video_player_win
   window_manager
 )
 

@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../core/firebase/firebase_providers.dart';
+import '../core/firebase/functions_api.dart' show functionsEmulatorOrigin;
 import '../core/platform/platform_info.dart';
 import '../core/routing/routes.dart';
 import '../core/storage/local_db.dart';
@@ -210,6 +211,8 @@ Future<FirebaseApp> _connectEmulators(BrandConfig brand) async {
     app: app,
     region: brand.functionsRegion,
   ).useFunctionsEmulator(host, 5001);
+  // Windows / Linux call functions over HTTPS (functions_api.dart).
+  functionsEmulatorOrigin = 'http://$host:5001';
   debugPrint('[bootstrap] Using Firebase emulators ($project) on $host');
   return app;
 }

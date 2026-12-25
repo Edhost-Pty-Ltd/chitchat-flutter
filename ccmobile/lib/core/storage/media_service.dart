@@ -10,6 +10,8 @@ import 'package:uuid/uuid.dart';
 
 import '../errors/app_exception.dart';
 import '../firebase/firebase_providers.dart';
+import '../platform/platform_info.dart';
+import 'image_compress_dart.dart';
 import 'local_db.dart';
 
 /// Size limits mirror storage.rules (and RN presign.ts).
@@ -56,6 +58,10 @@ class MediaService {
   }) async {
     final dir = await getTemporaryDirectory();
     final target = '${dir.path}/${_uuid.v4()}.jpg';
+    // Windows / Linux: no native compressor, so resize in Dart off the UI thread.
+    if (PlatformInfo.lacksApplePlugins) {
+      return await compressInDart(source, target, maxEdge: maxEdge, quality: quality) ?? source;
+    }
     final result = await FlutterImageCompress.compressAndGetFile(
       source.absolute.path,
       target,

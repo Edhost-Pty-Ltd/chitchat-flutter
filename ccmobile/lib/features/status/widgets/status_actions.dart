@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/platform/desktop_files.dart';
 import '../../../core/storage/media_service.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../chats/data/chat_repository.dart';
@@ -26,6 +27,19 @@ abstract final class StatusActions {
   /// Into the phone's gallery (Photos on iPhone), photos and videos.
   static Future<void> save(BuildContext context, WidgetRef ref, StatusItem s) async {
     if (s.isText || s.isVoice || s.mediaPath == null) return;
+    // Windows / Linux: no photo library plugin; save into Downloads/ChitChat.
+    if (DesktopFiles.savesToDownloads) {
+      final saved = await runWithProgress<bool>(context, () async {
+        final f = await _file(ref, s);
+        if (f == null) return false;
+        await DesktopFiles.saveToDownloads(f, name: 'ChitChat_status_${s.id}');
+        return true;
+      }, label: 'Saving...');
+      if (!context.mounted) return;
+      if (saved == true) showSnack(context, 'Saved to Downloads › ChitChat');
+      if (saved == false) showSnack(context, 'This status could not be saved.', error: true);
+      return;
+    }
     final perm = await PhotoManager.requestPermissionExtend(
       requestOption: const PermissionRequestOption(iosAccessLevel: IosAccessLevel.addOnly),
     );

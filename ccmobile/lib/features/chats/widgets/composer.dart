@@ -499,7 +499,23 @@ class _ComposerState extends ConsumerState<Composer>
             );
           }
         case 'gallery':
-          if (kIsWeb) {
+          // Windows / Linux: no photo library plugin, so the system file
+          // picker; like the web, the picks are sent straight away.
+          if (PlatformInfo.lacksApplePlugins) {
+            final picked = await FilePicker.pickFiles(type: FileType.media);
+            for (final f in picked.where((f) => f.path != null).take(10)) {
+              final isVideo = (lookupMimeType(f.path!) ?? '').startsWith('video/');
+              unawaited(
+                queue.enqueue(
+                  chatId: widget.chatId,
+                  file: File(f.path!),
+                  type: isVideo ? MessageType.video : MessageType.image,
+                  replyTo: reply,
+                  statusReply: statusReply,
+                ),
+              );
+            }
+          } else if (kIsWeb) {
             final picked = await ImagePicker().pickMultipleMedia(limit: 10);
             for (final x in picked) {
               final isVideo = (lookupMimeType(x.path) ?? '').startsWith(
@@ -1457,7 +1473,8 @@ class _ComposerState extends ConsumerState<Composer>
                           ),
                         ),
                       ),
-                      if (!hasText && target.editing == null)
+                      // No camera plugin on desktop (the attach menu has no Camera either).
+                      if (!hasText && target.editing == null && !PlatformInfo.isDesktop)
                         IconButton(
                           tooltip: 'Camera',
                           icon: const Icon(Ionicons.cameraOutline, size: 26),

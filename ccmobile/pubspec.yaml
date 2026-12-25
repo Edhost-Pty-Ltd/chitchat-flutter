@@ -126,11 +126,16 @@ dependencies:
   geolocator: ^14.0.1
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
+  just_audio_windows: ^0.2.4
+  video_player_win: ^3.3.2
+  image: ^4.14.0
 dependency_overrides:
   google_mlkit_face_detection: 0.15.1
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to

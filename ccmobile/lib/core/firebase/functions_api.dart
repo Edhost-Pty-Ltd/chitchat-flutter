@@ -1,18 +1,39 @@
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/brand_config.dart';
 import '../errors/app_exception.dart';
+import 'callable_http.dart';
 import 'firebase_providers.dart';
+
+/// Windows and Linux: the cloud_functions plugin has no native code there,
+/// so callables go over HTTPS instead (same protocol, same errors).
+/// `--dart-define=CALLABLES_OVER_HTTP=true` forces it elsewhere (to test
+/// the Windows path on a Mac).
+bool get callablesOverHttp =>
+    !kIsWeb &&
+    (const bool.fromEnvironment('CALLABLES_OVER_HTTP') ||
+        defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.linux);
+
+/// Set by bootstrap when the app runs against the emulators (HTTPS callables).
+String? functionsEmulatorOrigin;
 
 /// Typed wrappers for every callable in functions/src/index.ts.
 class FunctionsApi {
-  FunctionsApi(this._functions);
+  // A private field cannot be a named initializing formal.
+  // ignore: prefer_initializing_formals
+  FunctionsApi(this._functions, {CallableHttp? http}) : _http = http;
   final FirebaseFunctions _functions;
+  final CallableHttp? _http;
 
   Future<Map<String, dynamic>> _call(
     String name, [
     Map<String, dynamic>? data,
   ]) async {
+    final http = _http;
+    if (http != null) return http.call(name, data);
     try {
       final result = await _functions
           .httpsCallable(
@@ -314,5 +335,14 @@ class FunctionsApi {
 }
 
 final functionsApiProvider = Provider<FunctionsApi>(
-  (ref) => FunctionsApi(ref.watch(functionsProvider)),
+  (ref) => FunctionsApi(
+    ref.watch(functionsProvider),
+    http: callablesOverHttp
+        ? CallableHttp(
+            app: ref.watch(firebaseAppProvider),
+            region: ref.watch(brandProvider).functionsRegion,
+            emulatorOrigin: functionsEmulatorOrigin,
+          )
+        : null,
+  ),
 );
