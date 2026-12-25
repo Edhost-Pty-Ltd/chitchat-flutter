@@ -40,11 +40,26 @@ jobs:
       - name: Unit tests
         run: flutter test
 
+      # On failure the key log lines become an annotation on the run summary.
       - name: Build (release)
-        run: flutter build windows --release -t lib/main_messenger.dart --dart-define=APP_VARIANT=messenger
+        shell: pwsh
+        run: |
+          flutter build windows --release -t lib/main_messenger.dart --dart-define=APP_VARIANT=messenger 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) {
+            $lines = Select-String -Path build.log -Pattern 'error|Error|failed|FAILED|fatal|Exception' | Select-Object -Last 60 | ForEach-Object { $_.Line.Trim() }
+            Write-Output ("::error title=Windows build failed::" + (($lines -join "%0A") -replace '::', ': :'))
+            exit 1
+          }
 
       - name: Start the app and reach the server (integration test)
-        run: flutter test integration_test/desktop_smoke_test.dart -d windows --dart-define=APP_VARIANT=messenger
+        shell: pwsh
+        run: |
+          flutter test integration_test/desktop_smoke_test.dart -d windows --dart-define=APP_VARIANT=messenger 2>&1 | Tee-Object -FilePath smoke.log
+          $code = $LASTEXITCODE
+          $lines = Select-String -Path smoke.log -Pattern 'SMOKE|Expected|Actual|reason|On screen|Exception|Error|error|failed|passed' | Select-Object -Last 60 | ForEach-Object { $_.Line.Trim() }
+          $level = if ($code -ne 0) { 'error' } else { 'notice' }
+          Write-Output ("::$level title=Windows smoke test::" + (($lines -join "%0A") -replace '::', ': :'))
+          exit $code
 
       - name: Launch the release build for 30 s
         shell: pwsh
