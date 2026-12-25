@@ -2874,7 +2874,8 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
         action(
           live ? 'Join now' : 'Join',
           Icons.videocam_rounded,
-          () => context.push(Routes.meeting(id)),
+          // Meetings run in the browser, signed in as me.
+          () => openMeetingInBrowser(context, ref, id),
           primary: true,
         ),
       if (inPerson && (place.isNotEmpty || address.isNotEmpty))

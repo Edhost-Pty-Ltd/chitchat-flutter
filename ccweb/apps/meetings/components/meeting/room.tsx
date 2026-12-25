@@ -150,7 +150,7 @@ function RoomLayout({ meetingId, preview, session, access, mediaError, onDismiss
       <section className="flex min-w-0 flex-1 flex-col gap-3">
         <Header title={preview.title} elapsed={formatDuration(now - joinedAt)} meetingId={meetingId} people={lkPeople.map((p) => p.name || p.identity)} />
         <div className="relative min-h-0 flex-1">
-          {main && <Tile trackRef={main} large className="size-full" />}
+          {main && <Tile trackRef={main} large className="size-full" onClick={pinned ? () => setPinned(null) : undefined} />}
           <Controls />
           {isHost && <AdmitPopup meetingId={meetingId} waiting={waiting} onViewAll={() => setPanel("people")} />}
           {mediaError && (

@@ -1,0 +1,32 @@
+# Netlify site: meet.mychitchat.co.za (ChitChat Meetings)
+#
+# Netlify UI → Project configuration → Build settings:
+#   Base directory:     ccweb                 (npm workspace root: installs and builds here)
+#   Package directory:  ccweb/apps/meetings   (where this file lives; UI-only setting)
+# Netlify's OpenNext adapter for Next.js is added automatically; do not pin it.
+
+[build]
+  command = "npm run build -w @chitchat/meetings-app"
+  # Relative to the base directory (ccweb).
+  publish = "apps/meetings/.next"
+  # Only rebuild when this app, the shared packages or the lockfile change.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- apps/meetings packages package.json package-lock.json"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+  # Firebase web config: public values (they ship to every browser), same
+  # project as the Flutter apps. No secrets here: LiveKit tokens come from the
+  # joinMeetingRoom Cloud Function.
+  NEXT_PUBLIC_FIREBASE_API_KEY = "AIzaSyCI0JKu1z1VqiDo3y7iVRrkmkAEAs-8SVk"
+  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN = "chitchatbusiness-880ce.firebaseapp.com"
+  NEXT_PUBLIC_FIREBASE_PROJECT_ID = "chitchatbusiness-880ce"
+  NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET = "chitchatbusiness-880ce.firebasestorage.app"
+  NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID = "600971982253"
+  NEXT_PUBLIC_FIREBASE_APP_ID = "1:600971982253:web:dd538d6ce55373234e5d24"
+  NEXT_PUBLIC_FUNCTIONS_REGION = "africa-south1"
+  NEXT_PUBLIC_WEBSITE_URL = "https://mychitchat.co.za"
+  NEXT_PUBLIC_MEETINGS_URL = "https://meet.mychitchat.co.za"
+  NEXT_PUBLIC_WEB_APP_URL = "https://web.mychitchat.co.za"
+
+# Security headers (camera/microphone allowed for this site only) come from next.config.ts.

@@ -105,7 +105,7 @@ class MeetingInviteCard extends ConsumerWidget {
               const Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Meeting link', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
-                  Text('Joins in the app or any web browser', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                  Text('Opens in any web browser', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
                 ]),
               ),
             ]),

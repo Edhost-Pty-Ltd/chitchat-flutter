@@ -15,7 +15,7 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // Shared workspace packages (TypeScript source).
   transpilePackages: ["@chitchat/config", "@chitchat/ui"],
-  // www.mychitchat.co.za → mychitchat.co.za (also set the redirect in Vercel → Domains).
+  // www.mychitchat.co.za → mychitchat.co.za (Netlify: add www as a domain alias too).
   async redirects() {
     return [
       {

@@ -16,6 +16,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/state_views.dart';
 import '../data/meeting_repository.dart';
+import '../widgets/meeting_share.dart';
 import '../../../core/widgets/app_sheet.dart';
 
 bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
@@ -243,7 +244,7 @@ class _MeetingTile extends ConsumerWidget {
           '${DateFormat.MMMd().format(meeting.startsAt)} · ${time.format(meeting.startsAt)} – ${time.format(meeting.endsAt)}'
           '${meeting.inPerson && meeting.locationName != null ? ' · ${meeting.locationName}' : ''}',
         ),
-        trailing: live && !meeting.inPerson ? FilledButton(onPressed: () => context.push(Routes.meeting(meeting.id)), child: const Text('Join')) : null,
+        trailing: live && !meeting.inPerson ? FilledButton(onPressed: () => openMeetingInBrowser(context, ref, meeting.id), child: const Text('Join')) : null,
         onTap: () => context.push(Routes.meeting(meeting.id)),
         onLongPress: () => _menu(context, ref, me),
       ),
@@ -252,7 +253,8 @@ class _MeetingTile extends ConsumerWidget {
 
   Future<void> _menu(BuildContext context, WidgetRef ref, String? me) async {
     final v = await showChoiceSheet<String>(context, anchor: anchorOf(context), choices: [
-      Choice('open', meeting.isLive() && !meeting.inPerson ? 'Join' : 'Open', icon: Icons.open_in_new_rounded),
+      Choice('open', 'Open', icon: Icons.open_in_new_rounded),
+      if (meeting.isLive() && !meeting.inPerson) const Choice('join', 'Join in browser', icon: Icons.open_in_browser_rounded),
       if (!meeting.inPerson) const Choice('copy', 'Copy invitation', icon: Icons.link_rounded),
       if (!meeting.inPerson) const Choice('share', 'Share invite', icon: Icons.ios_share_rounded),
       if (meeting.organizerId == me && !meeting.isPast()) const Choice('end', 'End meeting', icon: Icons.stop_circle_outlined, destructive: true),
@@ -261,6 +263,8 @@ class _MeetingTile extends ConsumerWidget {
     switch (v) {
       case 'open':
         context.push(Routes.meeting(meeting.id));
+      case 'join':
+        await openMeetingInBrowser(context, ref, meeting.id);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: meeting.invitation));
         if (context.mounted) showSnack(context, 'Link copied');

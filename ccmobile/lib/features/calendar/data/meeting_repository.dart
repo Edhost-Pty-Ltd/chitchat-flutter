@@ -137,14 +137,6 @@ class Meeting {
 const kMeetingsWebBase = String.fromEnvironment('MEETINGS_WEB_URL', defaultValue: 'https://meet.mychitchat.co.za');
 String meetingWebUrl(String meetingId) => '$kMeetingsWebBase/meeting/$meetingId';
 
-/// Someone in a meeting's waiting room (meetings/{id}/participants, state waiting).
-class JoinRequest {
-  const JoinRequest({required this.id, required this.displayName, required this.guest});
-  final String id;
-  final String displayName;
-  final bool guest;
-}
-
 /// A personal reminder kept on this phone only (RN cc_calendar_reminders_v1).
 class Reminder {
   const Reminder({
@@ -260,23 +252,7 @@ class MeetingRepository {
     }
   }
   Future<void> setGuestAccess(String id, bool on) => _api.updateMeetingSettings(id, guestAccess: on);
-  Future<void> respond(String id, String participantId, {required bool admit}) =>
-      _api.respondToJoinRequest(id, participantId, admit: admit);
 
-  /// The waiting room, for hosts (rules let invitees read participants).
-  Stream<List<JoinRequest>> watchWaiting(String id) => _db
-      .collection('meetings')
-      .doc(id)
-      .collection('participants')
-      .where('state', isEqualTo: 'waiting')
-      .snapshots()
-      .map((q) => q.docs
-          .map((d) => JoinRequest(
-                id: d.id,
-                displayName: readString(d.data()['displayName']) ?? 'Guest',
-                guest: d.data()['kind'] != 'user',
-              ))
-          .toList());
 
   // ── Local notifications ──
   int _notificationId(String key) => key.hashCode & 0x7fffffff;

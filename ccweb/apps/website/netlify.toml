@@ -1,0 +1,23 @@
+# Netlify site: mychitchat.co.za (marketing website)
+#
+# Netlify UI → Project configuration → Build settings:
+#   Base directory:     ccweb                 (npm workspace root: installs and builds here)
+#   Package directory:  ccweb/apps/website    (where this file lives; UI-only setting)
+# Netlify's OpenNext adapter for Next.js is added automatically; do not pin it.
+
+[build]
+  command = "npm run build -w @chitchat/website"
+  # Relative to the base directory (ccweb).
+  publish = "apps/website/.next"
+  # Only rebuild when this app, the shared packages or the lockfile change.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- apps/website packages package.json package-lock.json"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+  NEXT_PUBLIC_WEBSITE_URL = "https://mychitchat.co.za"
+  NEXT_PUBLIC_MEETINGS_URL = "https://meet.mychitchat.co.za"
+  NEXT_PUBLIC_WEB_APP_URL = "https://web.mychitchat.co.za"
+
+# Security headers and the www → apex redirect come from next.config.ts.
+# Also add www.mychitchat.co.za as a domain alias in Netlify (Domain management).

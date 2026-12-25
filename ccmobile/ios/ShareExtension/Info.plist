@@ -33,7 +33,11 @@
             <array>
                 <string>INSendMessageIntent</string>
             </array>
-            <!-- Accept images, videos, text, URLs and files -->
+            <!-- Accept anything shareable: images (including the in-memory image a
+                 screenshot shares from Markup), videos, text, links (TikTok, Safari
+                 and most apps share a URL plus text), audio and files.
+                 public.data / public.content / public.item cover types apps register
+                 that are not listed above. Not TRUEPREDICATE (App Store rejects it). -->
             <key>NSExtensionActivationRule</key>
             <string>SUBQUERY (
                 extensionItems,
@@ -48,6 +52,10 @@
                         || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.movie"
                         || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
                         || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.audio"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.data"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.content"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.item"
                     )
                 ).@count > 0
             ).@count > 0</string>

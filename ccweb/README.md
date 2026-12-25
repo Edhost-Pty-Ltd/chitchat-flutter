@@ -33,7 +33,7 @@ The backend tests are in `../ccmobile/functions`. Run them with `npm run test:em
 
 ## Environment
 
-- `apps/meetings/.env.example` lists the public Firebase web config. Copy it to `.env.local` for local dev and set the same values in Vercel.
+- `apps/meetings/.env.example` lists the public Firebase web config. Copy it to `.env.local` for local dev. The same values are already in `apps/meetings/netlify.toml` for Netlify builds.
 - The website needs no secrets.
 - LiveKit and Firebase Admin credentials are not needed by either app. LiveKit tokens come from the `joinMeetingRoom` Cloud Function, which already holds the LiveKit secrets.
 
@@ -52,10 +52,15 @@ Backend code: `../ccmobile/functions/src/meetings/meetings.service.ts`. Rules: `
 2. **Firebase Console**:
    - Under Authentication → Settings → Authorized domains, add `meet.mychitchat.co.za`.
    - If the web API key has HTTP referrer restrictions, allow `https://meet.mychitchat.co.za/*`.
-3. **Vercel**: create two projects from this repo. Both use framework Next.js and install command `npm install`.
-   - Website project: root directory `ccweb/apps/website`, domains `mychitchat.co.za` and `www.mychitchat.co.za` (redirect www to the apex).
-   - Meetings project: root directory `ccweb/apps/meetings`, domain `meet.mychitchat.co.za`, and the env vars from `.env.example`.
-4. **DNS**: add the records Vercel shows for each domain. Leave `web.mychitchat.co.za` pointing at the Flutter Web hosting.
+3. **Netlify**: create two sites from this repo. Each app has its own `netlify.toml` with the build command, publish directory and env vars.
+
+   | Site | Base directory | Package directory | Domain |
+   | --- | --- | --- | --- |
+   | Website | `ccweb` | `ccweb/apps/website` | `mychitchat.co.za`, alias `www.mychitchat.co.za` |
+   | Meetings | `ccweb` | `ccweb/apps/meetings` | `meet.mychitchat.co.za` |
+
+   The package directory can only be set in the Netlify UI, under Project configuration → Build settings.
+4. **DNS**: add the records Netlify shows for each domain. Leave `web.mychitchat.co.za` pointing at the Flutter Web hosting.
 
 ## Placeholders to replace
 

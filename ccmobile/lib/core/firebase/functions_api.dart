@@ -302,9 +302,6 @@ class FunctionsApi {
         'locked': ?locked,
         'guestAccess': ?guestAccess,
       });
-  /// Host admits or declines someone in the waiting room.
-  Future<void> respondToJoinRequest(String meetingId, String participantId, {required bool admit}) =>
-      _call('respondToJoinRequest', {'meetingId': meetingId, 'participantId': participantId, 'admit': admit});
   // ── Presence ──
   /// Rebuild who may see my last seen and online (presenceAccess).
   Future<void> refreshPresenceAccess() => _call('refreshPresenceAccess');

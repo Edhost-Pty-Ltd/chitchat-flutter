@@ -22,7 +22,10 @@ import '../providers/call_controller.dart';
 ///   smaller tiles get a lower-resolution layer.
 /// - Each tile repaints on its own (GridView gives every item a
 ///   RepaintBoundary).
-class CallGrid extends StatelessWidget {
+///
+/// Tap a tile (mine too) to make it full size with everyone else in a small
+/// strip below; tap a small tile to switch, or the big one to go back.
+class CallGrid extends StatefulWidget {
   const CallGrid({
     super.key,
     required this.room,
@@ -35,7 +38,18 @@ class CallGrid extends StatelessWidget {
   final String myUid;
 
   @override
+  State<CallGrid> createState() => _CallGridState();
+}
+
+class _CallGridState extends State<CallGrid> {
+  /// The person shown full size; null shows the grid.
+  String? _focus;
+
+  @override
   Widget build(BuildContext context) {
+    final room = widget.room;
+    final session = widget.session;
+    final myUid = widget.myUid;
     final local = room?.localParticipant;
     final remotes = room?.remoteParticipants.values.toList() ?? const <RemoteParticipant>[];
     final connected = {for (final r in remotes) r.identity};
@@ -45,6 +59,57 @@ class CallGrid extends StatelessWidget {
       for (final uid in session.participants)
         if (uid != myUid && !connected.contains(uid)) _TileData(uid: uid),
     ].take(maxCallParticipants).toList();
+
+    Widget tile(_TileData t, {required VoidCallback onTap, bool small = false}) => GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: _ParticipantTile(data: t, mirror: t.isLocal && session.frontCamera, small: small),
+        );
+
+    // ── Spotlight: one person big, the rest in a strip ──
+    final focused = tiles.where((t) => t.uid == _focus).firstOrNull;
+    if (focused != null && tiles.length > 1) {
+      final others = tiles.where((t) => t.uid != focused.uid).toList();
+      return Column(children: [
+        Expanded(
+          child: KeyedSubtree(
+            key: ValueKey('focus-${focused.uid}'),
+            child: Stack(fit: StackFit.expand, children: [
+              tile(focused, onTap: () => setState(() => _focus = null)),
+              Positioned(
+                top: 8,
+                right: 8,
+                child: Material(
+                  color: Colors.black45,
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    tooltip: 'Show everyone',
+                    icon: const Icon(Icons.grid_view_rounded, color: Colors.white, size: 20),
+                    onPressed: () => setState(() => _focus = null),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 118,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: others.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 6),
+            itemBuilder: (context, i) => SizedBox(
+              width: 86,
+              child: KeyedSubtree(
+                key: ValueKey('strip-${others[i].uid}'),
+                child: tile(others[i], small: true, onTap: () => setState(() => _focus = others[i].uid)),
+              ),
+            ),
+          ),
+        ),
+      ]);
+    }
 
     return LayoutBuilder(builder: (context, box) {
       const gap = 6.0;
@@ -82,10 +147,7 @@ class CallGrid extends StatelessWidget {
           // GridView already puts each item in its own RepaintBoundary.
           return KeyedSubtree(
             key: ValueKey(t.uid),
-            child: _ParticipantTile(
-              data: t,
-              mirror: t.isLocal && session.frontCamera,
-            ),
+            child: tile(t, onTap: () => setState(() => _focus = t.uid)),
           );
         },
       );
@@ -119,9 +181,12 @@ final _tileIdentityProvider =
 });
 
 class _ParticipantTile extends ConsumerWidget {
-  const _ParticipantTile({required this.data, required this.mirror});
+  const _ParticipantTile({required this.data, required this.mirror, this.small = false});
   final _TileData data;
   final bool mirror;
+
+  /// In the spotlight strip: shorter label.
+  final bool small;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -134,7 +199,7 @@ class _ParticipantTile extends ConsumerWidget {
         background: _AvatarFill(name: who.name, photoPath: who.photo, dim: !data.isLocal),
         label: name,
         // Me before the room connects; everyone else is still being rung.
-        status: data.isLocal ? null : 'Ringing...',
+        status: data.isLocal || small ? null : 'Ringing...',
       );
     }
     return ListenableBuilder(

@@ -12,6 +12,7 @@ import '../../../core/widgets/app_sheet.dart';
 import '../../chats/screens/location_picker_screen.dart';
 import '../../chats/widgets/location_card.dart';
 import '../data/meeting_repository.dart';
+import '../widgets/meeting_share.dart';
 
 /// "Organize Meeting" (RN CalenderScreen NewMeetingSheet). The function
 /// invites each participant with a card in your direct chat with them.
@@ -122,6 +123,8 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
             instant: online && _instant,
           );
       router.pushReplacement(Routes.meeting(id));
+      // Start now: the meeting opens in the browser straight away.
+      if (_venue == 'online' && _instant && mounted) await openMeetingInBrowser(context, ref, id);
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -203,8 +206,8 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
             const ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.link),
-              title: Text('Join in the app or a browser'),
-              subtitle: Text('Invitees get a card with a Join button. The meeting link also opens on meet.mychitchat.co.za.'),
+              title: Text('Runs in the web browser'),
+              subtitle: Text('Invitees get a card with a Join button that opens the meeting on meet.mychitchat.co.za, signed in with their ChitChat account.'),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,

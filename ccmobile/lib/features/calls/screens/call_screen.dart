@@ -57,6 +57,10 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
   Timer? _autoClose;
   Timer? _autoHide;
   bool _controlsVisible = true;
+
+  /// 1:1 video: my camera full screen and theirs in the small tile (tap
+  /// the small tile to swap, like WhatsApp).
+  bool _swapped = false;
   late final AnimationController _fadeCtrl;
   late final Animation<double> _fade;
 
@@ -232,6 +236,9 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
             final showRemoteVideo = remoteVideo != null && session.phase != CallPhase.ended;
             final remoteMuted = primaryRemote != null && !primaryRemote.isMicrophoneEnabled() && session.phase == CallPhase.connected;
             final isVideo = showRemoteVideo || (session.cameraEnabled && localVideo != null);
+            final myCameraOn = session.cameraEnabled && localVideo != null && session.phase != CallPhase.ended;
+            // Only while my camera is on; turning it off goes back to normal.
+            final swapped = _swapped && myCameraOn;
 
             return GestureDetector(
               onTap: isVideo ? _toggleControls : null,
@@ -240,9 +247,16 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
               onVerticalDragEnd: _onSwipeEnd,
               behavior: HitTestBehavior.opaque,
               child: Stack(fit: StackFit.expand, children: [
-                // ── Remote feed or wallpaper ──
-                if (showRemoteVideo)
-                  VideoTrackRenderer(remoteVideo, fit: VideoViewFit.cover)
+                // ── Full screen: their feed (or mine, swapped) or wallpaper ──
+                if (swapped)
+                  VideoTrackRenderer(
+                    localVideo,
+                    key: const ValueKey('big-local'),
+                    fit: VideoViewFit.cover,
+                    mirrorMode: session.frontCamera ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off,
+                  )
+                else if (showRemoteVideo)
+                  VideoTrackRenderer(remoteVideo, key: const ValueKey('big-remote'), fit: VideoViewFit.cover)
                 else
                   ChatWallpaper(tint: brand.primary, background: _callBg, forceDark: true),
 
@@ -268,7 +282,7 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
                     ),
                     const _HeldCallBar(),
                     Expanded(
-                      child: showRemoteVideo
+                      child: showRemoteVideo || swapped
                           ? const SizedBox.expand()
                           : Center(
                               child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -315,12 +329,26 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
                   ]),
                 ),
 
-                // ── Draggable self-view tile ──
-                if (session.cameraEnabled && localVideo != null && session.phase != CallPhase.ended)
-                  _DraggableLocalVideo(
-                    video: localVideo,
-                    mirror: session.frontCamera,
-                    onFlip: () { controller.switchCamera(); _keepControlsVisible(); },
+                // ── Small draggable tile: me, or them when swapped. Tap to swap. ──
+                if (myCameraOn)
+                  _DraggablePip(
+                    onTap: () {
+                      setState(() => _swapped = !swapped);
+                      _keepControlsVisible();
+                    },
+                    child: swapped
+                        ? (showRemoteVideo
+                            ? VideoTrackRenderer(remoteVideo, key: const ValueKey('pip-remote'), fit: VideoViewFit.cover)
+                            : ColoredBox(
+                                color: const Color(0xFF1C2333),
+                                child: Center(child: Avatar(name: session.otherName, photoPath: session.otherPhotoPath, size: 56)),
+                              ))
+                        : VideoTrackRenderer(
+                            localVideo,
+                            key: const ValueKey('pip-local'),
+                            fit: VideoViewFit.cover,
+                            mirrorMode: session.frontCamera ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off,
+                          ),
                   ),
               ]),
             );
@@ -809,18 +837,17 @@ Future<void> _confirmCameraOn(BuildContext context, CallController c) async {
 
 // ── Draggable local-video tile ────────────────────────────────────────────────
 
-/// A draggable self-view tile that the user can move to any corner.
-/// Tap it to flip the camera. The flip icon shows in the corner.
-class _DraggableLocalVideo extends StatefulWidget {
-  const _DraggableLocalVideo({required this.video, required this.mirror, required this.onFlip});
-  final VideoTrack video;
-  final bool mirror;
-  final VoidCallback onFlip;
+/// The small tile on a 1:1 video call (my camera, or theirs when swapped).
+/// Drag it to any corner; tap it to swap it with the full screen view.
+class _DraggablePip extends StatefulWidget {
+  const _DraggablePip({required this.child, required this.onTap});
+  final Widget child;
+  final VoidCallback onTap;
   @override
-  State<_DraggableLocalVideo> createState() => _DraggableLocalVideoState();
+  State<_DraggablePip> createState() => _DraggablePipState();
 }
 
-class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleTickerProviderStateMixin {
+class _DraggablePipState extends State<_DraggablePip> with SingleTickerProviderStateMixin {
   static const _w = 108.0;
   static const _h = 160.0;
   static const _margin = 12.0;
@@ -877,11 +904,7 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
     final tile = ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: Stack(fit: StackFit.expand, children: [
-        VideoTrackRenderer(
-          widget.video,
-          fit: VideoViewFit.cover,
-          mirrorMode: widget.mirror ? VideoViewMirrorMode.mirror : VideoViewMirrorMode.off,
-        ),
+        widget.child,
         // Subtle dark gradient at the top so the icon is always visible.
         const Positioned(
           top: 0,
@@ -900,7 +923,7 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
           child: Container(
             decoration: const BoxDecoration(color: Colors.black38, shape: BoxShape.circle),
             padding: const EdgeInsets.all(4),
-            child: const Icon(Icons.flip_camera_ios_rounded, color: Colors.white, size: 15),
+            child: const Icon(Icons.open_in_full_rounded, color: Colors.white, size: 13),
           ),
         ),
       ]),
@@ -915,14 +938,14 @@ class _DraggableLocalVideoState extends State<_DraggableLocalVideo> with SingleT
           top: pos.dy,
           width: _w,
           height: _h,
-          // Moves as soon as the finger does (no long press), tap flips.
+          // Moves as soon as the finger does (no long press), tap swaps.
           child: ImmediateDrag(
             onUpdate: (d) {
               if (_snapCtrl.isAnimating) _snapCtrl.stop();
               setState(() => _pos = _clamp(_effectivePos(size, mq) + d, _area(size, mq)));
             },
             onEnd: (_) => _snapToCorner(size, mq),
-            onTap: widget.onFlip,
+            onTap: widget.onTap,
             child: child!,
           ),
         );
