@@ -1,0 +1,202 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/storage/app_image_cache.dart';
+import '../../../core/storage/local_db.dart';
+import '../../../core/storage/media_service.dart';
+import '../domain/chat_models.dart';
+import '../providers/voice_playback.dart';
+
+/// "Keep chats on this phone".
+///
+/// Messages are deleted from the server 72 hours after they are sent
+/// (functions cleanupExpiredMessages). With this on, every message this
+/// phone receives is also written to its SQLite database (collection
+/// `keep:<chatId>`, scoped to the signed-in account) and stays there, with
+/// the photos and voice notes downloaded, so the chat history stays on the
+/// phone. Nothing is uploaded anywhere.
+///
+/// Signing out deletes it (SessionActions clears the account's rows), so
+/// signing in again starts empty. It is per phone and per account.
+class ChatArchive {
+  ChatArchive(this._local, this._db, this._media);
+  final LocalDb _local;
+  final FirebaseFirestore _db;
+  final MediaService _media;
+
+  static String coll(String chatId) => 'keep:$chatId';
+  static const _prefix = 'keep:';
+  static String _flag(String uid) => 'keepChats:$uid';
+  static String _since(String uid, String chatId) => 'keepSince:$uid:$chatId';
+  static String _syncedAt(String uid) => 'keepSyncedAt:$uid';
+
+  /// How often the background pass looks for messages in chats not opened.
+  static const syncEvery = Duration(minutes: 20);
+
+  bool enabled(String uid) => !kIsWeb && _local.kvGet(_flag(uid))?.value == '1';
+
+  /// Turn on (and save what is on the server now), or off (and delete the
+  /// saved messages from this phone).
+  Future<void> setEnabled(String uid, bool on) async {
+    if (on) {
+      _local.kvSet(_flag(uid), '1');
+      await syncAll(uid, force: true);
+    } else {
+      _local.kvRemove(_flag(uid));
+      _local.kvClear('keepSince:$uid:');
+      _local.kvRemove(_syncedAt(uid));
+      _local.clearPrefix(uid, _prefix);
+    }
+  }
+
+  /// Messages saved on this phone for [uid].
+  int count(String uid) => _local.countPrefix(uid, _prefix);
+
+  /// Save a server answer for [chatId] (live chat listeners call this).
+  void record(String uid, String chatId, Iterable<DocumentSnapshot<Map<String, dynamic>>> docs) {
+    if (!enabled(uid)) return;
+    final rows = <({String id, Map<String, dynamic> data, int sort})>[];
+    var newest = 0;
+    for (final d in docs) {
+      final data = d.data();
+      if (data == null || d.metadata.hasPendingWrites) continue;
+      final at = _ms(data['createdAt']);
+      if (at == 0) continue;
+      if (at > newest) newest = at;
+      rows.add((id: d.id, data: jsonSafeMap(data), sort: at));
+      _keepMedia(data);
+    }
+    _local.putAll(uid, coll(chatId), rows);
+    if (newest > (_sinceMs(uid, chatId) ?? 0)) _local.kvSet(_since(uid, chatId), '$newest');
+  }
+
+  /// Saved messages of [chatId] sent before [before], newest first.
+  List<ChatMessage> older(String uid, String chatId, DateTime before, {required int limit}) {
+    if (!enabled(uid) || limit <= 0) return const [];
+    return [
+      for (final d in _local.listBefore(uid, coll(chatId), before.millisecondsSinceEpoch, limit: limit))
+        ChatMessage.fromMap(chatId, d.id, d.data),
+    ];
+  }
+
+  bool _syncing = false;
+
+  /// Save new messages of every chat in the chat list, including chats that
+  /// were not opened (at most every [syncEvery] unless [force]).
+  Future<void> syncAll(String uid, {bool force = false}) async {
+    if (!enabled(uid) || _syncing) return;
+    final last = _local.kvGet(_syncedAt(uid));
+    if (!force && last != null && DateTime.now().millisecondsSinceEpoch - last.savedAt < syncEvery.inMilliseconds) {
+      return;
+    }
+    _syncing = true;
+    try {
+      final inbox = _local.list(uid, 'inbox');
+      for (final row in inbox) {
+        if (!enabled(uid)) return;
+        final updated = _ms(row.data['updatedAt']);
+        final since = _sinceMs(uid, row.id);
+        if (since != null && updated != 0 && updated <= since) continue;
+        Query<Map<String, dynamic>> q = _db
+            .collection('chats')
+            .doc(row.id)
+            .collection('messages')
+            .orderBy('createdAt');
+        if (since != null) q = q.startAfter([Timestamp.fromMillisecondsSinceEpoch(since)]);
+        try {
+          final snap = await q.limit(500).get();
+          if (!snap.metadata.isFromCache) record(uid, row.id, snap.docs);
+        } catch (e) {
+          debugPrint('[keep] ${row.id}: $e');
+        }
+      }
+      _local.kvSet(_syncedAt(uid), '${DateTime.now().millisecondsSinceEpoch}');
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  int? _sinceMs(String uid, String chatId) => int.tryParse(_local.kvGet(_since(uid, chatId))?.value ?? '');
+
+  static int _ms(Object? v) => switch (v) {
+        Timestamp t => t.millisecondsSinceEpoch,
+        int i => i,
+        _ => 0,
+      };
+
+  // ── Media: photos, video thumbnails and voice notes go to the phone ──
+  // (videos and documents stay where they are: they are kept once opened).
+
+  final _queue = Queue<Future<void> Function()>();
+  final _queued = <String>{};
+  bool _draining = false;
+
+  void _keepMedia(Map<String, dynamic> m) {
+    final media = m['media'];
+    if (media is! Map) return;
+    final type = m['type'];
+    final path = media['path'];
+    final thumb = media['thumbPath'];
+    if (m['viewOnce'] == true || m['deletedForEveryone'] == true) return;
+    if (type == 'image' && path is String) _enqueue(path, () => _image(path));
+    if (type == 'video' && thumb is String) _enqueue(thumb, () => _image(thumb));
+    if (type == 'voice' && path is String) {
+      _enqueue(path, () async => VoicePlaybackController.keepVoiceNote(path, await _media.url(path)));
+    }
+  }
+
+  Future<void> _image(String path) async {
+    if (await appImageCache.getFileFromCache(path) != null) return;
+    await appImageCache.getSingleFile(await _media.url(path), key: path);
+  }
+
+  void _enqueue(String key, Future<void> Function() job) {
+    if (kIsWeb || !_queued.add(key)) return;
+    _queue.add(job);
+    if (!_draining) unawaited(_drain());
+  }
+
+  Future<void> _drain() async {
+    _draining = true;
+    try {
+      while (_queue.isNotEmpty) {
+        try {
+          await _queue.removeFirst()();
+        } catch (_) {
+          // Gone from the server already, or offline: shown as before.
+        }
+      }
+    } finally {
+      _draining = false;
+    }
+  }
+}
+
+final chatArchiveProvider = Provider<ChatArchive>((ref) => ChatArchive(
+      ref.watch(localDbProvider),
+      ref.watch(firestoreProvider),
+      ref.watch(mediaServiceProvider),
+    ));
+
+/// Whether this account keeps its chats on this phone.
+class KeepChats extends Notifier<bool> {
+  @override
+  bool build() {
+    final uid = ref.watch(currentUidProvider);
+    return uid != null && ref.watch(chatArchiveProvider).enabled(uid);
+  }
+
+  Future<void> set(bool on) async {
+    final uid = ref.read(currentUidProvider);
+    if (uid == null) return;
+    state = on;
+    await ref.read(chatArchiveProvider).setEnabled(uid, on);
+  }
+}
+
+final keepChatsProvider = NotifierProvider<KeepChats, bool>(KeepChats.new);

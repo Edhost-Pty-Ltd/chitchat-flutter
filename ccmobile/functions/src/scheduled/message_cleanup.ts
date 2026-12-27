@@ -40,7 +40,7 @@ const ARCHIVE_DAYS = 30;
 /** Fields copied from statuses/{id} into users/{owner}/statusArchive/{id}. */
 const ARCHIVE_FIELDS = [
   'ownerId', 'ownerName', 'type', 'text', 'mediaPath', 'thumbPath', 'overlayPath', 'caption',
-  'backgroundColor', 'textColor', 'durationMs', 'muted', 'mentionNames', 'audience', 'createdAt', 'expiresAt',
+  'backgroundColor', 'textColor', 'durationMs', 'muted', 'mentionNames', 'audience', 'createdAt', 'expiresAt', 'resharedFrom',
 ] as const;
 
 /**

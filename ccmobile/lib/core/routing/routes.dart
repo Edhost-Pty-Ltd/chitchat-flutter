@@ -56,6 +56,7 @@ abstract final class Routes {
   static const notifications = '/you/notifications';
   static const appearance = '/you/appearance';
   static const storage = '/you/storage';
+  static const chatHistory = '/you/chat-history';
   static const about = '/you/about';
   static const linkedDevices = '/you/linked-devices';
   static const appSecurity = '/you/security';

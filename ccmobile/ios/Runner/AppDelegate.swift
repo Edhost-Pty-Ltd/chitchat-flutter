@@ -135,7 +135,7 @@ import flutter_webrtc
     let data = flutter_callkit_incoming.Data(
       id: callId,
       nameCaller: callerName,
-      handle: phone.isEmpty ? callerName : phone,
+      handle: phone.isEmpty ? callerName : phone.replacingOccurrences(of: " ", with: ""),
       type: (p["callType"] as? String) == "video" ? 1 : 0
     )
     // Pass callerPhotoPath so the Android full-screen UI shows the caller's photo.
@@ -147,7 +147,11 @@ import flutter_webrtc
     data.supportsVideo = true
     // Call waiting: iOS offers "Hold & Accept" when a second call comes in.
     data.maximumCallGroups = 2
-    data.handleType = "generic"
+    // Recents shows the caller's number (matched to their contact) or name,
+    // not the plugin's encoded blob of name, number, call id and room
+    // (normalHandle; same as CallKitHandle in native_call_ui.dart).
+    data.normalHandle = 1
+    data.handleType = phone.isEmpty ? "generic" : "number"
     data.ringtonePath = "system_ringtone_default"
     data.supportsDTMF = false
     data.supportsHolding = true
@@ -764,74 +768,50 @@ final class IntentDonationChannel {
     channel = ch
   }
 
+  /// One conversation for the share sheet's people row (WhatsApp-style):
+  /// args = { conversationId, name, isGroup, phone, uid, avatar (bytes) }.
+  /// A direct chat is one recipient with their phone number (so iOS can match
+  /// the Contacts card and show the saved name and photo); a group carries
+  /// its name and photo as the group.
   private func donate(_ args: [String: Any]) {
-    guard let name = args["name"] as? String, !name.isEmpty else { return }
-    let uid            = args["uid"] as? String ?? ""
-    let avatarUrl      = args["avatarUrl"] as? String ?? ""
-    let conversationId = args["conversationId"] as? String ?? uid
-
-    var personHandle: INPersonHandle
-    // Use the uid as the identifier so iOS groups messages from the same person.
-    personHandle = INPersonHandle(value: uid, type: .unknown)
-
+    guard let name = args["name"] as? String, !name.isEmpty,
+          let conversationId = args["conversationId"] as? String, !conversationId.isEmpty else { return }
+    let isGroup = args["isGroup"] as? Bool ?? false
+    let phone = args["phone"] as? String ?? ""
+    let uid = args["uid"] as? String ?? conversationId
     var image: INImage? = nil
-    if let url = URL(string: avatarUrl), !avatarUrl.isEmpty {
-      // Download the avatar in the background; the first donation may have no photo.
-      URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-        guard let data = data else { return }
-        DispatchQueue.main.async {
-          let img = INImage(imageData: data)
-          self?.donateIntent(handle: personHandle, name: name,
-                             conversationId: conversationId, image: img)
-        }
-      }.resume()
+    if let bytes = args["avatar"] as? FlutterStandardTypedData, !bytes.data.isEmpty {
+      image = INImage(imageData: bytes.data)
     }
-    donateIntent(handle: personHandle, name: name,
-                 conversationId: conversationId, image: image)
-  }
-
-  private func donateIntent(handle: INPersonHandle, name: String,
-                            conversationId: String, image: INImage?) {
-    let sender = INPerson(personHandle: handle,
-                         nameComponents: nil,
-                         displayName: name,
-                         image: image,
-                         contactIdentifier: nil,
-                         customIdentifier: conversationId,
-                         isMe: true)
+    let handle = phone.isEmpty
+      ? INPersonHandle(value: uid, type: .unknown)
+      : INPersonHandle(value: phone, type: .phoneNumber)
     let recipient = INPerson(personHandle: handle,
                              nameComponents: nil,
                              displayName: name,
-                             image: image,
+                             image: isGroup ? nil : image,
                              contactIdentifier: nil,
-                             customIdentifier: conversationId,
+                             customIdentifier: uid,
                              isMe: false)
-    
-    // Create the intent with ChitChat as the service
     let intent = INSendMessageIntent(recipients: [recipient],
                                      outgoingMessageType: .outgoingMessageText,
                                      content: nil,
-                                     speakableGroupName: INSpeakableString(spokenPhrase: name),
+                                     speakableGroupName: isGroup ? INSpeakableString(spokenPhrase: name) : nil,
                                      conversationIdentifier: conversationId,
-                                     serviceName: "ChitChat",
-                                     sender: sender,
+                                     serviceName: nil,
+                                     sender: nil,
                                      attachments: nil)
-    
-    // Set the app icon as the badge for the contact
-    // This creates the WhatsApp-style green badge effect
-    if let appIconImage = getAppIcon() {
-      intent.setImage(appIconImage, forParameterNamed: \.serviceName)
-    }
-    
-    if let image = image {
+    // A person's photo travels on the INPerson; a group's on its name.
+    if isGroup, let image = image {
       intent.setImage(image, forParameterNamed: \.speakableGroupName)
     }
-    
     let interaction = INInteraction(intent: intent, response: nil)
     interaction.direction = .outgoing
-    interaction.donate { _ in }
+    interaction.groupIdentifier = conversationId
+    interaction.donate { error in
+      if let error = error { NSLog("[donate] \(error.localizedDescription)") }
+    }
   }
-  
   // Get the app icon as an INImage for the badge
   private func getAppIcon() -> INImage? {
     // Try to get the app icon from the bundle

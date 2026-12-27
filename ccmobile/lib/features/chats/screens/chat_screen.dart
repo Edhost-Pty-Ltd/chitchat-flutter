@@ -48,15 +48,20 @@ import '../../media/screens/chat_media_viewer.dart';
 import '../providers/chat_wallpaper_store.dart';
 import '../../calendar/data/calendar_chat.dart' show isCalendarAccount;
 import '../widgets/task_list.dart' show ActiveTasksBar;
-import '../../business/widgets/chat_order_banner.dart';
-import '../../business/widgets/payment_sheet.dart';
-import '../../business/data/order_service.dart';
-import '../../business/domain/cart.dart' show OrderStatus;
+import '../../business/screens/business_catalog_screen.dart';
+import '../../business/widgets/order_widgets.dart' show OrderStatusBar;
 import '../widgets/message_info_sheet.dart';
 import '../../calendar/widgets/calendar_account.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../profile/screens/user_profile_screen.dart';
 import 'chat_info_screen.dart';
+
+/// Reads [uid]'s profile from the server if the copy on the phone is more
+/// than two minutes old, and updates everything showing it.
+final _freshProfileProvider = FutureProvider.autoDispose.family<void, String>((ref, uid) async {
+  final fresh = await ref.read(profileRepositoryProvider).refreshIfOlder(uid, const Duration(minutes: 2));
+  if (fresh) ref.invalidate(userProfileProvider(uid));
+});
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, required this.chatId, this.embedded = false});
@@ -299,11 +304,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         : ref.watch(activeCallWithProvider(otherUid));
     final blocked =
         otherUid != null && ref.watch(blockedIdsProvider).contains(otherUid);
+    ref.watch(anonymousExpiryProvider);
     final isMember = info.members.contains(uid);
     final canSend =
         isMember && !blocked && (!info.onlyAdminsCanSend || info.isAdmin(uid));
 
-    return Scaffold(
+    return PopScope(
+      // Opened with go() (a link, a share): nothing under it, so the system
+      // back gesture goes to the chat list instead of leaving the app.
+      // Live: ModalRoute.of rebuilds this when the pages under it change.
+      canPop: widget.embedded || !(ModalRoute.of(context)?.isFirst ?? false),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) context.go(Routes.chats);
+      },
+      child: Scaffold(
       backgroundColor: dark
           ? AppColors.chatBackgroundDark
           : AppColors.chatBackground,
@@ -323,7 +337,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           // Real-time order status banner (1-to-1 chats only).
           // Buyer sees status + Pay button; seller sees status + edit pencil.
           if (!info.isGroup && otherUid != null)
-            ChatOrderBanner(chatId: widget.chatId),
+            OrderStatusBar(chatId: widget.chatId),
           if (otherUid != null && otherUid != uid && !blocked)
             _AddContactBanner(otherUid: otherUid),
           Expanded(
@@ -507,7 +521,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           key: ValueKey(m.id),
                           builder: (bubbleContext) => MessageBubble(
                             message: m,
-                            isMine: m.senderId == uid,
+                            // My anonymous posts stay on my side for 10 minutes
+                            // (this phone knows); then they look like anyone's.
+                            isMine: m.senderId == uid ||
+                                (m.senderId == ChatRepository.anonymousId &&
+                                    ref.read(chatRepositoryProvider).isMyAnonymous(m.id)),
                             otherMembers: others,
                             showSender: info.isGroup,
                             firstInRun: !sameSender(k + 1),
@@ -564,6 +582,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
         ],
       ),
+    ),
     );
   }
 
@@ -948,6 +967,9 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
     final other = otherUid == null
         ? null
         : ref.watch(userProfileProvider(otherUid!)).value;
+    // Business or personal can change when they sign in to the other app:
+    // read their profile again on opening the chat (the shop button).
+    if (otherUid != null) ref.watch(_freshProfileProvider(otherUid!));
     final self = !info.isGroup && otherUid != null && otherUid == uid;
     final title = info.isGroup
         ? (info.groupName ?? 'Group')
@@ -1011,7 +1033,17 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
         ref.read(selectedChatProvider.notifier).state = null;
         return;
       }
-      context.pop();
+      // Opened with go() (a link, a share): nothing under it, so back goes
+      // to the chat list instead of doing nothing.
+      // Whatever opened the chat (the list, a profile, a link, the shop),
+      // back always leaves it: pop when there is a page under it, else go to
+      // the chat list.
+      final nav = Navigator.of(context);
+      if (nav.canPop()) {
+        nav.pop();
+      } else {
+        context.go(Routes.chats);
+      }
     }
 
     Future<void> more() async {
@@ -1870,55 +1902,21 @@ class _CartButton extends ConsumerWidget {
   final String uid;
   final String otherUid;
 
+  /// The business's catalog, to shop from it in this chat.
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final orderAsync = ref.watch(chatActiveOrderProvider(chatId));
-    final order = orderAsync.value;
-
-    // No active order → show a "Shop" icon to open the catalog/checkout.
-    if (order == null) {
-      return Tooltip(
+  Widget build(BuildContext context, WidgetRef ref) => Tooltip(
         message: 'Shop',
         child: IconButton(
           icon: const Icon(Ionicons.storefrontOutline, size: 24),
-          onPressed: () => context.push(
-            Routes.checkoutFor(sellerId: otherUid, chatId: chatId),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => BusinessCatalogScreen(
+                ownerUid: otherUid,
+                ownerProfile: ref.read(userProfileProvider(otherUid)).value,
+                chatId: chatId,
+              ),
+            ),
           ),
         ),
       );
-    }
-
-    // Only the buyer sees the cart / pay button.
-    if (order.customerId != uid) return const SizedBox.shrink();
-
-    final isPending = order.status == OrderStatus.pending;
-    return Tooltip(
-      message: isPending ? 'Pay now' : 'View order',
-      child: IconButton(
-        icon: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Icon(
-              isPending ? Ionicons.bagAddOutline : Ionicons.bagCheckOutline,
-              size: 24,
-            ),
-            if (isPending)
-              Positioned(
-                top: -4,
-                right: -4,
-                child: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.error,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        onPressed: () => PaymentSheet.show(context, order),
-      ),
-    );
-  }
 }

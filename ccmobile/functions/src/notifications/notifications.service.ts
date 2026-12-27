@@ -155,6 +155,8 @@ async function downloadUrl(path: string): Promise<string> {
  * Android, which loads the photo by its Storage path.
  */
 export function senderBasics(user: DocumentSnapshot): Record<string, string> {
+  // Anonymous group messages: no name, number or photo.
+  if (user.id === 'anonymous') return { senderId: 'anonymous', senderName: 'Anonymous', senderPhone: '', senderPhotoPath: '' };
   const photoPath = user.get('privacyPublic.profilePhoto') === 'Nobody'
     ? '' : ((user.get('photoPath') as string | undefined) ?? '');
   return {

@@ -14,6 +14,8 @@ import UserNotifications
 final class NotificationService: UNNotificationServiceExtension {
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var fallback: UNMutableNotificationContent?
+  /// The delivery receipt in flight; the notification waits for it briefly.
+  private let ack = DispatchGroup()
 
   override func didReceive(
     _ request: UNNotificationRequest,
@@ -23,6 +25,8 @@ final class NotificationService: UNNotificationServiceExtension {
     let content = (request.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
     fallback = content
     let info = request.content.userInfo
+    // The second tick: this phone has the message, even with ChitChat closed.
+    Self.sendDeliveryReceipt(info, group: ack)
     // Messages, and reactions to my messages / voice notes / status: all
     // shown as coming from the person (their photo, app icon as a badge).
     let type = info["type"] as? String ?? ""
@@ -98,7 +102,34 @@ final class NotificationService: UNNotificationServiceExtension {
   private func finish(_ content: UNNotificationContent) {
     guard let handler = contentHandler else { return }
     contentHandler = nil
-    handler(content)
+    // Let the receipt finish (up to 4 s) before the extension may be stopped.
+    DispatchQueue.global().async { [ack] in
+      _ = ack.wait(timeout: .now() + 4)
+      handler(content)
+    }
+  }
+
+  /// Tell the server this phone received the message (functions
+  /// ackDelivery). The push carries a one-time code for this person and
+  /// message, so the extension needs no sign-in.
+  static func sendDeliveryReceipt(_ info: [AnyHashable: Any], group: DispatchGroup) {
+    guard (info["type"] as? String) == "message",
+          let chatId = info["chatId"] as? String,
+          let messageId = info["messageId"] as? String,
+          let uid = info["ackUid"] as? String,
+          let code = info["ackCode"] as? String,
+          let urlString = info["ackUrl"] as? String,
+          let url = URL(string: urlString),
+          url.scheme == "https" || url.host == "127.0.0.1" else { return }
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.timeoutInterval = 4
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.httpBody = try? JSONSerialization.data(withJSONObject: [
+      "chatId": chatId, "messageId": messageId, "uid": uid, "code": code,
+    ])
+    group.enter()
+    URLSession.shared.dataTask(with: req) { _, _, _ in group.leave() }.resume()
   }
 
   /// Saved contact name for [phone], else the number, else [fallback].

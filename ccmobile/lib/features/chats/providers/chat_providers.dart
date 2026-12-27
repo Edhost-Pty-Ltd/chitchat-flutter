@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/storage/cached_stream.dart';
 import '../../calls/providers/call_controller.dart';
 import '../../profile/data/profile_repository.dart';
+import '../data/chat_archive.dart';
 import '../data/chat_repository.dart';
 import '../data/presence_service.dart';
 import '../domain/chat_models.dart';
@@ -101,7 +103,30 @@ final messagesProvider = StreamProvider.autoDispose.family<List<ChatMessage>, St
   final clearedAt = ref.watch(inboxEntryProvider(chatId).select((e) => e.value?.clearedAt));
   final blocked = ref.watch(blockedIdsProvider);
   final window = ref.read(messageWindowProvider(chatId).notifier);
-  return ref.watch(chatRepositoryProvider).watchMessages(chatId, limit: limit).map((list) {
+  final keep = ref.watch(keepChatsProvider);
+  final archive = ref.read(chatArchiveProvider);
+  final repo = ref.watch(chatRepositoryProvider);
+  final group = ref.watch(chatInfoProvider(chatId).select((c) => c.value?.isGroup ?? false));
+  // Groups: the hidden messages I am in the audience of, mixed in by time.
+  final main = repo.watchMessages(chatId, limit: limit);
+  final source = group ? _withHidden(main, repo.watchHidden(chatId, uid, limit: limit)) : main;
+  return source.map((live) {
+    var list = live;
+    // Kept on this phone: once the server has nothing older (fewer than the
+    // limit came back), the saved messages continue the history. They are
+    // older than everything on the server, so they go after it.
+    if (keep && live.length < limit) {
+      final ids = {for (final m in live) m.id};
+      final oldest = live
+          .map((m) => m.createdAt)
+          .whereType<DateTime>()
+          .fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a);
+      final before = oldest ?? DateTime.now().add(const Duration(minutes: 5));
+      final kept = archive
+          .older(uid, chatId, before, limit: limit - live.length)
+          .where((m) => !ids.contains(m.id));
+      list = [...live, ...kept];
+    }
     window.loaded(list.length);
     return list
             .where((m) => !m.deletedFor.contains(uid))
@@ -110,6 +135,50 @@ final messagesProvider = StreamProvider.autoDispose.family<List<ChatMessage>, St
             .toList();
   });
 });
+
+/// [main] with [hidden] merged in, newest first (hidden ones carry their
+/// audience). Either stream failing (no hidden messages allowed yet) keeps
+/// the other going.
+Stream<List<ChatMessage>> _withHidden(Stream<List<ChatMessage>> main, Stream<List<ChatMessage>> hidden) {
+  late final StreamController<List<ChatMessage>> out;
+  StreamSubscription<List<ChatMessage>>? a;
+  StreamSubscription<List<ChatMessage>>? b;
+  List<ChatMessage>? m;
+  var h = const <ChatMessage>[];
+  void emit() {
+    final base = m;
+    if (base == null) return;
+    if (h.isEmpty) {
+      out.add(base);
+      return;
+    }
+    final all = [...base, ...h]
+      ..sort((x, y) {
+        final tx = x.createdAt ?? DateTime(9999);
+        final ty = y.createdAt ?? DateTime(9999);
+        return ty.compareTo(tx);
+      });
+    out.add(all);
+  }
+
+  out = StreamController<List<ChatMessage>>(
+    onListen: () {
+      a = main.listen((v) {
+        m = v;
+        emit();
+      }, onError: out.addError);
+      b = hidden.listen((v) {
+        h = v;
+        emit();
+      }, onError: (Object _) {});
+    },
+    onCancel: () async {
+      await a?.cancel();
+      await b?.cancel();
+    },
+  );
+  return out.stream;
+}
 
 final typingProvider = StreamProvider.autoDispose.family<Set<String>, String>((ref, chatId) {
   final uid = ref.watch(currentUidProvider);
@@ -141,7 +210,13 @@ class PendingUpload {
     this.progress = 0,
     this.error,
     this.done = false,
+    this.audience,
+    this.anonymous = false,
   });
+  /// Group send mode when it was queued: only these people (hidden), or
+  /// without my name (anonymous). See [chatSendModeProvider].
+  final List<String>? audience;
+  final bool anonymous;
   final String id;
   final String chatId;
   final File file;
@@ -176,8 +251,42 @@ class PendingUpload {
         progress: progress ?? this.progress,
         error: clearError ? null : (error ?? this.error),
         done: done ?? this.done,
+        audience: audience,
+        anonymous: anonymous,
       );
 }
+
+/// How the next messages in a group go: to everyone (default), only to
+/// [audience] (hidden), or [anonymous]. Set from the composer; photos,
+/// videos, documents and voice notes queued meanwhile go the same way.
+class ChatSendMode {
+  const ChatSendMode({this.audience, this.anonymous = false});
+  final List<String>? audience;
+  final bool anonymous;
+  bool get private => audience != null || anonymous;
+}
+
+class ChatSendModeController extends Notifier<ChatSendMode> {
+  ChatSendModeController(this.chatId);
+  final String chatId;
+  @override
+  ChatSendMode build() => const ChatSendMode();
+  void setAudience(List<String>? audience) => state = ChatSendMode(audience: audience);
+  void setAnonymous(bool on) => state = ChatSendMode(anonymous: on);
+  void reset() => state = const ChatSendMode();
+}
+
+/// Bumped when one of my anonymous messages stops counting as mine on this
+/// phone (after ChatRepository.anonymousMineFor), so the chat redraws it.
+class AnonymousExpiry extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final anonymousExpiryProvider = NotifierProvider<AnonymousExpiry, int>(AnonymousExpiry.new);
+
+final chatSendModeProvider = NotifierProvider.family<ChatSendModeController, ChatSendMode, String>(ChatSendModeController.new);
 
 class UploadQueue extends Notifier<List<PendingUpload>> {
   @override
@@ -196,6 +305,10 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
     bool viewOnce = false,
     String? albumId,
   }) async {
+    // A reply to a hidden message goes to its audience; else the group's
+    // send mode (statuses replies and direct chats never use one).
+    final mode = statusReply == null ? ref.read(chatSendModeProvider(chatId)) : const ChatSendMode();
+    final audience = replyTo != null && replyTo.isHidden ? replyTo.audience : mode.audience;
     final item = PendingUpload(
       id: const Uuid().v4(),
       chatId: chatId,
@@ -207,8 +320,10 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
       waveform: waveform,
       replyTo: replyTo,
       statusReply: statusReply,
-      viewOnce: viewOnce,
+      viewOnce: viewOnce && audience == null && !mode.anonymous,
       albumId: albumId,
+      audience: audience,
+      anonymous: mode.anonymous && audience == null,
     );
     state = [...state, item];
     await _run(item);
@@ -252,6 +367,8 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
             statusReply: item.statusReply,
             viewOnce: item.viewOnce,
             albumId: item.albumId,
+            audience: item.audience,
+            anonymous: item.anonymous,
             onProgress: (p) => _update(item.id, (u) => u.copyWith(progress: p)),
           );
       if (item.albumId == null) {

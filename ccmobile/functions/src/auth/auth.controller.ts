@@ -100,8 +100,13 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
       registeredApp: challenge.app,
       updatedAt: FieldValue.serverTimestamp(),
     };
-    // Update accountType only when the user is switching to or already on Business.
-    // Switching back to Messenger keeps accountType as-is so business data is not lost.
+    // The account is the kind of the app it signed in to: Business shows the
+    // catalog, shop and business profile to others; Messenger shows a personal
+    // profile. The business details and catalog stay stored, so they come
+    // back the next time this number signs in to Business.
+    if (!isBusiness && profile.get('accountType') === 'business') {
+      updatePayload['accountType'] = 'personal';
+    }
     if (isBusiness) {
       updatePayload['accountType'] = 'business';
       // If the business sub-object is missing (Messenger-registered user opening Business),

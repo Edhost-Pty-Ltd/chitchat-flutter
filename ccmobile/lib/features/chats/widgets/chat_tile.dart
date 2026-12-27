@@ -146,6 +146,9 @@ class ChatTile extends ConsumerWidget {
         _ => null,
       };
       subtitle = Row(children: [
+        // Mentioned and not read yet: "@" before the message.
+        if (entry.mentioned && entry.unreadCount > 0 && entry.isGroup)
+          Text('@ ', style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w800)),
         if (sender != null && sender.isNotEmpty) Text('~$sender: ', style: TextStyle(color: muted)),
         // The real state of my latest message, the same as its bubble.
         if (mine && last.type != 'deleted' && last.type != 'call' && entry.otherUid != me) ...[
@@ -253,6 +256,17 @@ class ChatTile extends ConsumerWidget {
                     ),
                     if (entry.isMuted) ...[const SizedBox(width: 6), Icon(Icons.volume_off_rounded, size: 17, color: theme.colorScheme.onSurfaceVariant)],
                     if (entry.pinned) ...[const SizedBox(width: 6), Transform.rotate(angle: 0.6, child: Icon(Icons.push_pin_rounded, size: 17, color: theme.colorScheme.onSurfaceVariant))],
+                    // @mentioned in this group (WhatsApp): an "@" before the count.
+                    if (unread && entry.mentioned && entry.isGroup) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        width: 21,
+                        height: 21,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(color: brandColor, shape: BoxShape.circle),
+                        child: Text('@', style: TextStyle(color: theme.colorScheme.onPrimary, fontSize: 13, fontWeight: FontWeight.w800)),
+                      ),
+                    ],
                     if (unread) ...[
                       const SizedBox(width: 8),
                       Container(

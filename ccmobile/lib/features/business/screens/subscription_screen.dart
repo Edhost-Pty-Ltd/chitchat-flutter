@@ -1,631 +1,501 @@
-import 'dart:ui';
-
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:ionicons/ionicons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/routing/routes.dart';
-import '../../../core/theme/app_spacing.dart';
+import '../../../core/firebase/functions_api.dart';
+import '../../../core/widgets/dialogs.dart';
+import '../../../core/widgets/responsive_layout.dart';
+import '../data/business_plan.dart';
 
-/// Subscription tiers with premium design
+/// ChitChat Business plans: Starter (free), Growth and Team. Growth and
+/// Team add cloud backup of chats and more agents. Payments are a demo for
+/// now (marked); choosing a plan switches it on (plans.service.ts).
 class SubscriptionScreen extends ConsumerStatefulWidget {
   const SubscriptionScreen({super.key});
-
   @override
   ConsumerState<SubscriptionScreen> createState() => _SubscriptionScreenState();
 }
 
-class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen>
-    with SingleTickerProviderStateMixin {
-  bool _isAnnual = true;
-  late final AnimationController _animController;
-  late final Animation<double> _fadeIn;
+class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
+  bool _annual = false;
+  PlanTier? _busy;
 
-  @override
-  void initState() {
-    super.initState();
-    _animController = AnimationController(
-      duration: const Duration(milliseconds: 500),
-      vsync: this,
+  Future<void> _choose(PlanInfo plan, MyPlan current) async {
+    if (plan.tier == current.tier) return;
+    final downgrade = plan.tier.index < current.tier.index;
+    final price = _annual ? plan.annual : plan.monthly;
+    final ok = await confirm(
+      context,
+      title: downgrade ? 'Switch to ${plan.name}?' : 'Start ${plan.name}',
+      message: downgrade
+          ? (plan.cloudBackup
+                ? 'Your plan changes now.'
+                : 'Cloud backup stops. Chats already kept on this phone stay. Agents above the limit keep access until you remove them.')
+          : 'R$price ${_annual ? 'per year' : 'per month'}. Demo mode: no money is charged; the plan is switched on straight away.',
+      confirmLabel: downgrade ? 'Switch' : 'Start ${plan.name}',
     );
-    _fadeIn = CurvedAnimation(parent: _animController, curve: Curves.easeOut);
-    _animController.forward();
-  }
-
-  @override
-  void dispose() {
-    _animController.dispose();
-    super.dispose();
+    if (!ok || !mounted) return;
+    setState(() => _busy = plan.tier);
+    try {
+      await ref
+          .read(functionsApiProvider)
+          .setBusinessPlan(
+            plan.tier.name,
+            period: _annual ? 'annual' : 'monthly',
+          );
+      HapticFeedback.mediumImpact();
+      if (mounted) showSnack(context, '${plan.name} is now your plan');
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
+    final current = ref.watch(myPlanProvider).value ?? MyPlan.starter;
     return Scaffold(
-      extendBodyBehindAppBar: true,
+      backgroundColor: const Color(0xFF0B1020),
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        title: const Text('Choose Your Plan'),
+        backgroundColor: const Color(0xFF0B1020),
+        foregroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        title: const Text(
+          'Plans',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        centerTitle: true,
         actions: [
-          TextButton(
-            onPressed: () => context.pop(),
-            child: Text(
-              'Skip',
-              style: TextStyle(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0x33F59E0B),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0x66F59E0B)),
+                ),
+                child: const Text(
+                  'DEMO',
+                  style: TextStyle(
+                    color: Color(0xFFFBBF24),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1,
+                  ),
+                ),
               ),
             ),
           ),
         ],
       ),
-      body: Stack(
+      body: ReadableWidth(
+        maxWidth: 1100,
+        child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
         children: [
-          // Premium animated gradient background
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFF1a0a2e),
-                  Color(0xFF16213e),
-                  Color(0xFF0f3460),
-                ],
+          const Text(
+            'Grow with ChitChat Business',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Back up your chats to the cloud and bring your team in.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white60, fontSize: 14.5),
+          ),
+          const SizedBox(height: 18),
+          Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: _PeriodToggle(
+                annual: _annual,
+                onChanged: (v) => setState(() => _annual = v),
               ),
             ),
           ),
-          // Decorative circles
-          Positioned(
-            top: -80,
-            right: -60,
-            child: Container(
-              width: 300,
-              height: 300,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFF8B5CF6).withValues(alpha: 0.15),
-              ),
+          const SizedBox(height: 18),
+          // Wide screens: the three plans side by side, the same height.
+          LayoutBuilder(builder: (context, box) {
+            Widget card(PlanInfo p, {bool fill = false}) => _PlanCard(
+                  plan: p,
+                  annual: _annual,
+                  current: current.tier == p.tier,
+                  popular: p.tier == PlanTier.growth,
+                  busy: _busy == p.tier,
+                  fill: fill,
+                  renewsAt: current.tier == p.tier ? current.renewsAt : null,
+                  onTap: _busy == null ? () => _choose(p, current) : null,
+                );
+            if (box.maxWidth >= 860) {
+              return IntrinsicHeight(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (final (i, p) in plans.values.indexed) ...[
+                    if (i > 0) const SizedBox(width: 14),
+                    Expanded(child: card(p, fill: true)),
+                  ],
+                ]),
+              );
+            }
+            return Column(children: [
+              for (final p in plans.values) Padding(padding: const EdgeInsets.only(bottom: 14), child: card(p)),
+            ]);
+          }),
+          const SizedBox(height: 14),
+          ReadableWidth(child: _Explainer()),
+        ],
+      ),
+      ),
+    );
+  }
+}
+
+class _PeriodToggle extends StatelessWidget {
+  const _PeriodToggle({required this.annual, required this.onChanged});
+  final bool annual;
+  final ValueChanged<bool> onChanged;
+  @override
+  Widget build(BuildContext context) {
+    Widget tab(String label, bool on, VoidCallback tap, {String? badge}) =>
+        GestureDetector(
+          onTap: tap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+            decoration: BoxDecoration(
+              color: on ? Colors.white : Colors.transparent,
+              borderRadius: BorderRadius.circular(22),
             ),
-          ),
-          Positioned(
-            bottom: 100,
-            left: -80,
-            child: Container(
-              width: 250,
-              height: 250,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFF6366F1).withValues(alpha: 0.1),
-              ),
-            ),
-          ),
-          // Content
-          FadeTransition(
-            opacity: _fadeIn,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                Gap.lg,
-                kToolbarHeight + Gap.xl,
-                Gap.lg,
-                Gap.xxxl,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                // Hero text
                 Text(
-                  'Supercharge your\nbusiness',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    height: 1.2,
+                  label,
+                  style: TextStyle(
+                    color: on ? const Color(0xFF0B1020) : Colors.white70,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: Gap.sm),
-                Text(
-                  'Start free, scale as you grow',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    color: Colors.white60,
-                  ),
-                ),
-                const SizedBox(height: Gap.xl),
-
-                // Billing toggle
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
+                if (badge != null) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(Radii.xl),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+                      color: const Color(0xFF10B981),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _PeriodButton(
-                          label: 'Monthly',
-                          selected: !_isAnnual,
-                          onTap: () => setState(() => _isAnnual = false),
-                        ),
-                        _PeriodButton(
-                          label: 'Annual',
-                          badge: 'Save 20%',
-                          selected: _isAnnual,
-                          onTap: () => setState(() => _isAnnual = true),
-                        ),
-                      ],
+                    child: Text(
+                      badge,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: Gap.xl),
-
-                // Tiers
-                _SubscriptionTier(
-                  name: 'Free',
-                  monthlyPrice: 0,
-                  isAnnual: _isAnnual,
-                  description: 'Perfect for getting started',
-                  features: const [
-                    '100 customers',
-                    'Basic messaging',
-                    '5 catalog items',
-                    'Email support',
-                  ],
-                  accentColor: const Color(0xFF64748B),
-                  icon: Icons.rocket_launch_outlined,
-                  isCurrentPlan: true,
-                  onSelect: null,
-                ),
-                const SizedBox(height: Gap.lg),
-
-                _SubscriptionTier(
-                  name: 'Pro',
-                  monthlyPrice: 99,
-                  isAnnual: _isAnnual,
-                  description: 'For growing businesses',
-                  features: const [
-                    'Unlimited customers',
-                    'Advanced messaging',
-                    'Unlimited catalog items',
-                    'Priority support',
-                    'Team collaboration (5 agents)',
-                    'Advanced analytics',
-                    'Custom branding',
-                  ],
-                  accentColor: const Color(0xFF8B5CF6),
-                  icon: Icons.star_rounded,
-                  isPopular: true,
-                  onSelect: () => context.push(Routes.checkout),
-                ),
-                const SizedBox(height: Gap.lg),
-
-                _SubscriptionTier(
-                  name: 'Enterprise',
-                  monthlyPrice: 249,
-                  isAnnual: _isAnnual,
-                  description: 'For large teams',
-                  features: const [
-                    'Everything in Pro',
-                    'Unlimited agents',
-                    'API access',
-                    'Dedicated support',
-                    'Custom integrations',
-                    'Advanced security',
-                    'SLA guarantee',
-                    'White-label option',
-                  ],
-                  accentColor: const Color(0xFFD97706),
-                  icon: Icons.business_center_rounded,
-                  onSelect: () => context.push(Routes.checkout),
-                ),
-                const SizedBox(height: Gap.xxxl),
-
-                // Trust badges
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _TrustBadge(
-                      icon: Icons.lock_outline_rounded,
-                      label: 'Secure payment',
-                    ),
-                    const SizedBox(width: Gap.xl),
-                    _TrustBadge(
-                      icon: Icons.replay_rounded,
-                      label: 'Cancel anytime',
-                    ),
-                    const SizedBox(width: Gap.xl),
-                    _TrustBadge(
-                      icon: Icons.support_agent_rounded,
-                      label: '24/7 support',
-                    ),
-                  ],
-                ),
+                ],
               ],
             ),
           ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(26),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tab('Monthly', !annual, () => onChanged(false)),
+          tab('Yearly', annual, () => onChanged(true), badge: '2 MONTHS FREE'),
         ],
       ),
     );
   }
 }
 
-class _PeriodButton extends StatelessWidget {
-  const _PeriodButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.badge,
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({
+    required this.plan,
+    required this.annual,
+    required this.current,
+    required this.popular,
+    required this.busy,
+    this.fill = false,
+    this.renewsAt,
+    this.onTap,
   });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final String? badge;
+  /// Side by side: the button sits at the bottom of the full-height card.
+  final bool fill;
+  final PlanInfo plan;
+  final bool annual;
+  final bool current;
+  final bool popular;
+  final bool busy;
+  final DateTime? renewsAt;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(
-          horizontal: Gap.lg,
-          vertical: Gap.sm,
+    final (a, b) = switch (plan.tier) {
+      PlanTier.starter => (const Color(0xFF334155), const Color(0xFF1E293B)),
+      PlanTier.growth => (const Color(0xFF6366F1), const Color(0xFF7C3AED)),
+      PlanTier.team => (const Color(0xFF0EA5E9), const Color(0xFF10B981)),
+    };
+    final price = annual ? plan.annual : plan.monthly;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [a, b],
         ),
-        decoration: BoxDecoration(
-          gradient: selected
-              ? const LinearGradient(
-                  colors: [Color(0xFF8B5CF6), Color(0xFF6366F1)],
-                )
-              : null,
-          borderRadius: BorderRadius.circular(Radii.lg),
+        border: Border.all(
+          color: current ? Colors.white : Colors.white12,
+          width: current ? 2 : 1,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? Colors.white : Colors.white60,
-                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                fontSize: 15,
-              ),
-            ),
-            if (badge != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
+        boxShadow: popular
+            ? [
+                BoxShadow(
+                  color: a.withValues(alpha: 0.45),
+                  blurRadius: 26,
+                  offset: const Offset(0, 12),
+                ),
+              ]
+            : null,
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Flexible(
                 child: Text(
-                  badge!,
-                  style: TextStyle(
-                    color: selected ? Colors.white70 : Colors.white38,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
+                  plan.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
-          ],
-        ),
+              const SizedBox(width: 8),
+              if (popular && !current)
+                const Flexible(
+                  child: _Tag(
+                    'MOST POPULAR',
+                    Color(0xFFFBBF24),
+                    Color(0xFF78350F),
+                  ),
+                ),
+              if (current)
+                const Flexible(
+                  child: _Tag('YOUR PLAN', Colors.white, Color(0xFF0B1020)),
+                ),
+              const Spacer(),
+              if (plan.cloudBackup)
+                const Icon(Ionicons.cloudDone, color: Colors.white70),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                price == 0 ? 'Free' : 'R${NumberFormat('#,##0').format(price)}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 32,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
+              ),
+              if (price > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 6),
+                  child: Text(
+                    annual ? '/year' : '/month',
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (current && renewsAt != null)
+            Text(
+              'Renews ${DateFormat('d MMM y').format(renewsAt!)}',
+              style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+            ),
+          const SizedBox(height: 12),
+          for (final f in plan.features)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3.5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Ionicons.checkmarkCircle,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      f,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14.5,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        if (fill) const Spacer() else const SizedBox(height: 14),
+        if (fill) const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          height: 50,
+            child: FilledButton(
+              onPressed: current ? null : onTap,
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: b,
+                disabledBackgroundColor: Colors.white24,
+                disabledForegroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: busy
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: b,
+                      ),
+                    )
+                  : Text(
+                      current
+                          ? 'Current plan'
+                          : (price == 0
+                                ? 'Switch to Starter'
+                                : 'Choose ${plan.name}'),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                      ),
+                    ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _SubscriptionTier extends StatelessWidget {
-  const _SubscriptionTier({
-    required this.name,
-    required this.monthlyPrice,
-    required this.isAnnual,
-    required this.description,
-    required this.features,
-    required this.accentColor,
-    required this.icon,
-    required this.onSelect,
-    this.isPopular = false,
-    this.isCurrentPlan = false,
-  });
-
-  final String name;
-  final double monthlyPrice;
-  final bool isAnnual;
-  final String description;
-  final List<String> features;
-  final Color accentColor;
-  final IconData icon;
-  final VoidCallback? onSelect;
-  final bool isPopular;
-  final bool isCurrentPlan;
-
-  double get _displayPrice => isAnnual ? monthlyPrice * 12 * 0.8 : monthlyPrice;
-  String get _period => isAnnual ? 'per year' : 'per month';
-
+class _Tag extends StatelessWidget {
+  const _Tag(this.text, this.bg, this.fg);
+  final String text;
+  final Color bg;
+  final Color fg;
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(Radii.xl),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-            child: Container(
-              padding: const EdgeInsets.all(Gap.xl),
-              decoration: BoxDecoration(
-                color: isPopular
-                    ? accentColor.withValues(alpha: 0.15)
-                    : Colors.white.withValues(alpha: 0.07),
-                borderRadius: BorderRadius.circular(Radii.xl),
-                border: Border.all(
-                  color: isPopular
-                      ? accentColor.withValues(alpha: 0.6)
-                      : Colors.white.withValues(alpha: 0.1),
-                  width: isPopular ? 2 : 1.5,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Header row
-                  Row(
-                    children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [accentColor, accentColor.withValues(alpha: 0.7)],
-                          ),
-                          borderRadius: BorderRadius.circular(Radii.md),
-                          boxShadow: [
-                            BoxShadow(
-                              color: accentColor.withValues(alpha: 0.3),
-                              blurRadius: 8,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Icon(icon, color: Colors.white, size: 26),
-                      ),
-                      const SizedBox(width: Gap.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              name,
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                            Text(
-                              description,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: Colors.white60,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: Gap.xl),
-
-                  // Price
-                  if (monthlyPrice == 0)
-                    Text(
-                      'Free forever',
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: accentColor,
-                      ),
-                    )
-                  else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            'R',
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white70,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        Text(
-                          _displayPrice.toInt().toString(),
-                          style: theme.textTheme.displaySmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                            height: 1,
-                          ),
-                        ),
-                        const SizedBox(width: Gap.sm),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            _period,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: Colors.white54,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-
-                  if (isAnnual && monthlyPrice > 0) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'R${monthlyPrice.toInt()}/mo · billed annually',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white38,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: Gap.xl),
-
-                  // Feature list
-                  ...features.map(
-                    (f) => Padding(
-                      padding: const EdgeInsets.only(bottom: Gap.sm),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 20,
-                            height: 20,
-                            decoration: BoxDecoration(
-                              color: accentColor.withValues(alpha: 0.2),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.check_rounded,
-                              color: accentColor,
-                              size: 14,
-                            ),
-                          ),
-                          const SizedBox(width: Gap.sm),
-                          Expanded(
-                            child: Text(
-                              f,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: Colors.white.withValues(alpha: 0.85),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: Gap.xl),
-
-                  // CTA button
-                  SizedBox(
-                    width: double.infinity,
-                    height: 52,
-                    child: isCurrentPlan
-                        ? OutlinedButton(
-                            onPressed: null,
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.3),
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(Radii.lg),
-                              ),
-                            ),
-                            child: const Text(
-                              'Current Plan',
-                              style: TextStyle(color: Colors.white54),
-                            ),
-                          )
-                        : FilledButton(
-                            onPressed: onSelect,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: accentColor,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(Radii.lg),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  isPopular ? 'Get Started' : 'Choose Plan',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                                const SizedBox(width: Gap.sm),
-                                const Icon(
-                                  Icons.arrow_forward_rounded,
-                                  size: 18,
-                                ),
-                              ],
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-
-        // "Most Popular" badge
-        if (isPopular)
-          Positioned(
-            top: -12,
-            right: 20,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Gap.md,
-                vertical: 5,
-              ),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [accentColor, accentColor.withValues(alpha: 0.8)],
-                ),
-                borderRadius: BorderRadius.circular(Radii.full),
-                boxShadow: [
-                  BoxShadow(
-                    color: accentColor.withValues(alpha: 0.5),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.local_fire_department_rounded,
-                    color: Colors.white,
-                    size: 14,
-                  ),
-                  SizedBox(width: 4),
-                  Text(
-                    'MOST POPULAR',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Text(
+      text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.fade,
+      style: TextStyle(
+        color: fg,
+        fontSize: 10,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.6,
+      ),
+    ),
+  );
 }
 
-class _TrustBadge extends StatelessWidget {
-  const _TrustBadge({required this.icon, required this.label});
-  final IconData icon;
-  final String label;
-
+class _Explainer extends StatelessWidget {
   @override
-  Widget build(BuildContext context) {
-    return Column(
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.06),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: const Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, color: Colors.white38, size: 22),
-        const SizedBox(height: 4),
+        Row(
+          children: [
+            Icon(
+              Ionicons.phonePortraitOutline,
+              color: Color(0xFFFBBF24),
+              size: 18,
+            ),
+            SizedBox(width: 8),
+            Text(
+              'On this phone (free)',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: 4),
         Text(
-          label,
-          style: const TextStyle(color: Colors.white38, fontSize: 11),
+          'Chats are kept only on this phone. If you lose, reset or replace it, they are gone.',
+          style: TextStyle(color: Colors.white60, height: 1.35),
+        ),
+        SizedBox(height: 12),
+        Row(
+          children: [
+            Icon(Ionicons.cloudDoneOutline, color: Color(0xFF34D399), size: 18),
+            SizedBox(width: 8),
+            Text(
+              'Cloud backup (Growth and Team)',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: 4),
+        Text(
+          'Your chats, photos and voice notes are backed up to your account. Lose your phone and they come back when you sign in on the new one.',
+          style: TextStyle(color: Colors.white60, height: 1.35),
         ),
       ],
-    );
-  }
+    ),
+  );
 }

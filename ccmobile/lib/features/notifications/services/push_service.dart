@@ -164,7 +164,7 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
     CallKitParams(
       id: callId,
       nameCaller: label,
-      handle: phone?.isNotEmpty == true ? phone : label,
+      handle: CallKitHandle.valueOf(phone?.isNotEmpty == true ? phone! : label),
       type: data['callType'] == 'video' ? 1 : 0,
       duration: 60000,
       avatar: avatarUrl,
@@ -184,8 +184,10 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
         textAccept: 'Answer',
         textDecline: 'Decline',
       ),
-      ios: const IOSParams(
-        handleType: 'generic',
+      ios: IOSParams(
+        // The plain number or name in the Phone app's Recents (see CallKitHandle).
+        handleType: CallKitHandle.typeOf(phone?.isNotEmpty == true ? phone! : label),
+        normalHandle: 1,
         supportsVideo: true,
         // Call waiting: "Hold & Accept" while on another call.
         maximumCallGroups: 2,

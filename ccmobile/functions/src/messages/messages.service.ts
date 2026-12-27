@@ -4,13 +4,18 @@
 // enforce sender, membership and shape). This trigger does what the client is
 // not trusted to do: previews, unread counters, push, stats and auto-reply.
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
+import { onRequest } from 'firebase-functions/v2/https';
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
 import { FieldValue, Timestamp, type DocumentSnapshot } from 'firebase-admin/firestore';
 import { db, rtdb } from '../config/firebase_admin';
 import { APNS_KEY_P8, REGION, FIRESTORE_DATABASE_ID } from '../config/environment';
 import { devicesFor, senderBasics, senderFields, sendFcm, sendIosAlert, type DeviceRow } from '../notifications/notifications.service';
 import { maybeAutoRespond } from '../business/business.service';
 import { log } from '../utils/logger';
+import { safeEqualHex, sha256 } from '../security/security.service';
 import { registerTaskList, type TaskListPayload } from '../tasks/tasks.service';
+import { ANONYMOUS, anonymousSenderOf } from './anonymous.service';
 
 export interface MessageDoc {
   senderId: string;
@@ -31,6 +36,8 @@ export interface MessageDoc {
   tasks?: TaskListPayload | null;
   /** A shared reminder (type 'reminder'). */
   reminder?: ChatReminderPayload | null;
+  /** Group members @mentioned in the text. */
+  mentions?: string[] | null;
 }
 
 export interface ChatReminderPayload {
@@ -151,6 +158,78 @@ async function viewingChat(uid: string, chatId: string): Promise<boolean | null>
   }
 }
 
+/**
+ * One-time delivery codes for the iPhone recipients of a message: the code
+ * goes in their push, its SHA-256 on the message (`ackHash.<uid>`), so the
+ * notification extension can mark it delivered without a sign-in.
+ */
+async function deliveryCodesFor(
+  chatId: string,
+  messageId: string,
+  devices: DeviceRow[],
+  box: 'messages' | 'hidden' = 'messages',
+): Promise<{ codes: Record<string, string>; url: string }> {
+  const uids = [...new Set(devices.filter((d) => d.platform === 'ios').map((d) => d.uid))];
+  const project = process.env.GCLOUD_PROJECT ?? process.env.GCP_PROJECT ?? '';
+  const url = process.env.FUNCTIONS_EMULATOR === 'true'
+    ? `http://127.0.0.1:5001/${project}/${REGION.value()}/ackDelivery`
+    : `https://${REGION.value()}-${project}.cloudfunctions.net/ackDelivery`;
+  if (uids.length === 0) return { codes: {}, url };
+  const codes: Record<string, string> = {};
+  const hashes: Record<string, string> = {};
+  for (const uid of uids) {
+    const code = randomBytes(24).toString('base64url');
+    codes[uid] = code;
+    hashes[`ackHash.${uid}`] = sha256(code);
+  }
+  try {
+    // Written before the push leaves, so the extension never races it.
+    await db.doc(`chats/${chatId}/${box}/${messageId}`).update(hashes);
+    return { codes, url };
+  } catch (err) {
+    log.warn('delivery codes not saved', { err: String(err) });
+    return { codes: {}, url };
+  }
+}
+
+const ackSchema = z.object({
+  chatId: z.string().regex(/^[A-Za-z0-9_\-]{1,200}$/),
+  messageId: z.string().regex(/^[A-Za-z0-9_\-]{1,200}$/),
+  uid: z.string().regex(/^[A-Za-z0-9]{1,128}$/),
+  code: z.string().regex(/^[A-Za-z0-9_\-]{32}$/),
+}).strict();
+
+/**
+ * The iPhone notification extension: "this phone has the message" (the second
+ * tick). No sign-in in the extension, so the one-time code from the push is
+ * the proof; it works once.
+ */
+export const ackDelivery = onRequest({ region: REGION, maxInstances: 50, cors: false }, async (req, res) => {
+  if (req.method !== 'POST') {
+    res.status(405).end();
+    return;
+  }
+  const parsed = ackSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false });
+    return;
+  }
+  const { chatId, messageId, uid, code } = parsed.data;
+  // A hidden group message lives in chats/{chatId}/hidden (same ids).
+  const main = db.doc(`chats/${chatId}/messages/${messageId}`);
+  const ref = (await main.get()).exists ? main : db.doc(`chats/${chatId}/hidden/${messageId}`);
+  const ok = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const expected = snap.get(`ackHash.${uid}`) as string | undefined;
+    if (!snap.exists || !expected || !safeEqualHex(expected, sha256(code))) return false;
+    const update: Record<string, unknown> = { [`ackHash.${uid}`]: FieldValue.delete() };
+    if (!snap.get(`deliveredTo.${uid}`)) update[`deliveredTo.${uid}`] = FieldValue.serverTimestamp();
+    tx.update(ref, update);
+    return true;
+  });
+  res.status(ok ? 200 : 403).json({ ok });
+});
+
 interface NewMessagePush {
   chatId: string;
   messageId: string;
@@ -159,6 +238,8 @@ interface NewMessagePush {
   sender: DocumentSnapshot;
   recipients: string[];
   isGroup: boolean;
+  /** Where the message is: hidden group messages are in chats/{id}/hidden. */
+  box?: 'messages' | 'hidden';
 }
 
 /**
@@ -235,9 +316,14 @@ async function sendMessagePush(
   };
   const senderName = fields.senderName;
   const title = isGroup ? ((chat.get('groupName') as string | undefined) ?? 'Group') : senderName;
-  const data = (body: string) => ({
+  // iPhones mark the message delivered from the notification extension (the
+  // app may be closed): each recipient gets a one-time code, only its hash
+  // is kept on the message (functions ackDelivery checks it).
+  const ack = await deliveryCodesFor(chatId, messageId, devices, p.box ?? 'messages');
+  const data = (body: string, uid?: string) => ({
     type: 'message', chatId, messageId, senderId: message.senderId, isGroup: String(isGroup),
     title, body, ...fields, senderName,
+    ...(uid && ack.codes[uid] ? { ackUid: uid, ackCode: ack.codes[uid], ackUrl: ack.url } : {}),
   });
   // Android gets data only: the app draws the notification itself so it
   // can show the sender's photo and an inline Reply box. iOS gets an alert
@@ -249,7 +335,7 @@ async function sendMessagePush(
       }
     : {
         notification: { title, body },
-        data: data(body),
+        data: data(body, d.uid),
         apns: {
           payload: { aps: { sound: 'default', threadId: chatId, mutableContent: true, category: 'MESSAGE' } },
           headers: { 'apns-push-type': 'alert', 'apns-priority': '10' },
@@ -261,11 +347,15 @@ async function sendMessagePush(
     if (uids.length === 0) return 0;
     const mine = devices.filter((d) => uids.includes(d.uid));
     const viaApns = mine.filter((d) => d.platform === 'ios' && d.apnsToken);
-    const [fcm, apns] = await Promise.all([
+    // One APNs send per person: each carries that person's delivery code.
+    const apnsBy = new Map<string, DeviceRow[]>();
+    for (const d of viaApns) apnsBy.set(d.uid, [...(apnsBy.get(d.uid) ?? []), d]);
+    const [fcm, ...apns] = await Promise.all([
       sendFcm(mine.filter((d) => !viaApns.includes(d)), build(body)).then(stamp('fcm')),
-      sendIosAlert(viaApns, { title, body, data: data(body), threadId: chatId, category: 'MESSAGE' }).then(stamp('apns')),
+      ...[...apnsBy].map(([uid, ds]) =>
+        sendIosAlert(ds, { title, body, data: data(body, uid), threadId: chatId, category: 'MESSAGE' }).then(stamp('apns'))),
     ]);
-    return fcm + apns;
+    return fcm + apns.reduce((a, b) => a + b, 0);
   };
   const targets = [...showText.keys()];
   const preview = previewBody(message);
@@ -306,9 +396,11 @@ export const onMessageCreated = onDocumentCreated(
     const members: string[] = chat.get('members') ?? [];
     const isGroup = chat.get('type') === 'group';
     const at = message.createdAt ?? Timestamp.now();
-
+    // Anonymous: the real sender gets no unread bump and no push either.
+    const anonymous = message.senderId === ANONYMOUS;
+    const realSender = anonymous ? await anonymousSenderOf(chatId, messageId) : message.senderId;
     // Who blocked the sender? They get no unread bump, no un-hide and no push.
-    const others = members.filter((m) => m !== message.senderId);
+    const others = members.filter((m) => m !== message.senderId && m !== realSender);
     const blockSnaps = isSystem || others.length === 0
       ? []
       : await db.getAll(...others.map((m) => db.doc(`users/${m}/blocked/${message.senderId}`)));
@@ -321,16 +413,21 @@ export const onMessageCreated = onDocumentCreated(
       senderId: message.senderId,
       at,
       // The chat list shows the status icon before a reply to a status.
-      ...(message.statusReply ? { statusReply: true } : {}),
+      // Always written (false too): the inbox row is merged, so a missing
+      // key would keep the flag of an earlier status reply on a plain text.
+      statusReply: !!message.statusReply,
+      hidden: false,
     };
 
+    // @mentioned members: the chat list shows "@" until they read it.
+    const mentioned = new Set(isGroup && Array.isArray(message.mentions) ? message.mentions : []);
     // Chat list previews and unread counts.
     const writePreviews = async () => {
       const writer = db.bulkWriter();
       void writer.update(chatRef, { lastMessage, updatedAt: at });
       for (const uid of members) {
         if (blockedBy.has(uid)) continue;
-        const isSender = uid === message.senderId;
+        const isSender = uid === message.senderId || uid === realSender;
         void writer.set(
           db.doc(`users/${uid}/inbox/${chatId}`),
           {
@@ -338,6 +435,7 @@ export const onMessageCreated = onDocumentCreated(
             updatedAt: at,
             hidden: false,
             ...(isSender || isSystem ? {} : { unreadCount: FieldValue.increment(1) }),
+            ...(!isSender && mentioned.has(uid) ? { mentioned: true } : {}),
           },
           { merge: true },
         );
@@ -349,7 +447,7 @@ export const onMessageCreated = onDocumentCreated(
     // every delivered and read receipt (onMessageUpdated), and retries on it
     // must not hold up the chat list.
     const countSent = async () => {
-      if (isSystem || message.type === 'call') return;
+      if (isSystem || anonymous || message.type === 'call') return;
       await db.doc(`users/${message.senderId}/stats/counters`).set({ messagesSent: FieldValue.increment(1) }, { merge: true });
     };
 
@@ -405,6 +503,67 @@ export const onMessageCreated = onDocumentCreated(
 );
 
 /**
+ * A hidden group message (chats/{chatId}/hidden): the chat list preview,
+ * unread count and push go to its audience only. The chat document's own
+ * lastMessage is left alone, since every member reads it.
+ */
+export const onHiddenMessageCreated = onDocumentCreated(
+  {
+    database: FIRESTORE_DATABASE_ID,
+    document: 'chats/{chatId}/hidden/{messageId}',
+    region: REGION,
+    retry: false,
+    secrets: [APNS_KEY_P8],
+    minInstances: 0,
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const { chatId, messageId } = event.params;
+    const message = snap.data() as MessageDoc & { audience?: string[] };
+    const [chat, sender] = await Promise.all([
+      db.collection('chats').doc(chatId).get(),
+      db.collection('users').doc(message.senderId).get(),
+    ]);
+    if (!chat.exists || !sender.exists) return;
+    const members = new Set<string>(chat.get('members') ?? []);
+    // Only current members of the audience (someone may have left since).
+    const audience = [...new Set(message.audience ?? [])].filter((u) => members.has(u));
+    const others = audience.filter((u) => u !== message.senderId);
+    const blockSnaps = others.length === 0
+      ? []
+      : await db.getAll(...others.map((m) => db.doc(`users/${m}/blocked/${message.senderId}`)));
+    const blockedBy = new Set(blockSnaps.filter((s) => s.exists).map((s) => s.ref.parent.parent!.id));
+    const at = message.createdAt ?? Timestamp.now();
+    const lastMessage = { id: messageId, text: previewBody(message), type: message.type, senderId: message.senderId, at, hidden: true, statusReply: false };
+    const writer = db.bulkWriter();
+    for (const uid of audience) {
+      if (blockedBy.has(uid)) continue;
+      void writer.set(
+        db.doc(`users/${uid}/inbox/${chatId}`),
+        {
+          lastMessage,
+          updatedAt: at,
+          hidden: false,
+          ...(uid === message.senderId ? {} : { unreadCount: FieldValue.increment(1) }),
+          ...(uid !== message.senderId && (message.mentions ?? []).includes(uid) ? { mentioned: true } : {}),
+        },
+        { merge: true },
+      );
+    }
+    const recipients = others.filter((u) => !blockedBy.has(u));
+    const [previews, pushed] = await Promise.allSettled([
+      writer.close(),
+      recipients.length === 0
+        ? Promise.resolve(null)
+        : pushNewMessage({ chatId, messageId, message, chat, sender, recipients, isGroup: true, box: 'hidden' }),
+    ]);
+    if (pushed.status === 'rejected') log.warn('hidden message push failed', { chatId, err: String(pushed.reason) });
+    if (previews.status === 'rejected') throw previews.reason;
+  },
+);
+
+/**
  * users/{uid}/inbox/{chatId}.lastReaction for the message author and the
  * reactor: { by, emoji, messageId, snippet, at }. A new reaction also moves
  * the chat to the top (updatedAt). Removing it clears the preview it set.
@@ -423,14 +582,14 @@ async function syncReactionPreview(
   for (const [by, emoji] of added) {
     if (!emoji) continue;
     const preview = { lastReaction: { by, emoji, messageId, snippet, at: now }, updatedAt: now };
-    for (const uid of new Set([after.senderId, by])) {
+    for (const uid of new Set([after.senderId, by].filter((u) => u !== ANONYMOUS))) {
       void writer.set(db.doc(`users/${uid}/inbox/${chatId}`), preview, { merge: true });
     }
   }
   // Reactions taken back: drop the preview if it was that one.
   const removed = Object.keys(before.reactions ?? {}).filter((uid) => !(after.reactions ?? {})[uid]);
   for (const by of removed) {
-    for (const uid of new Set([after.senderId, by])) {
+    for (const uid of new Set([after.senderId, by].filter((u) => u !== ANONYMOUS))) {
       const ref = db.doc(`users/${uid}/inbox/${chatId}`);
       const row = await ref.get();
       if (row.get('lastReaction.by') === by && row.get('lastReaction.messageId') === messageId) {
@@ -511,7 +670,7 @@ export const onMessageUpdated = onDocumentUpdated(
       const chatRef = db.collection('chats').doc(chatId);
       const chat = await chatRef.get();
       if (chat.get('lastMessage.id') === messageId) {
-        const preview = { ...(chat.get('lastMessage') as object), text: 'This message was deleted', type: 'deleted' };
+        const preview = { ...(chat.get('lastMessage') as object), text: 'This message was deleted', type: 'deleted', statusReply: false };
         const writer = db.bulkWriter();
         void writer.update(chatRef, { lastMessage: preview });
         for (const uid of (chat.get('members') as string[]) ?? []) {

@@ -50,7 +50,11 @@ class FaceCapture {
       thresholds: const [
         BlinkDetectionThreshold(),
         SmileDetectionThreshold(),
-        HeadTurnDetectionThreshold(),
+        // The package asks for 45° by default (50° to the right), more than
+        // most people turn while looking at a phone held at eye level, and
+        // past ~35° the detector's yaw gets unreliable. 25° is a clear,
+        // deliberate turn in either direction.
+        HeadTurnDetectionThreshold(rotationAngle: 25),
         NodDetectionThreshold(),
         HoldStillDetectionThreshold(),
       ],

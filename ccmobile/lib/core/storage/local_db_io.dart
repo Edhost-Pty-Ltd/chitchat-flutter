@@ -115,6 +115,65 @@ class LocalDb {
         }
       });
 
+  /// Rows of [coll] with sort below [before], highest first.
+  List<CachedDoc> listBefore(String owner, String coll, int before, {int limit = 50}) => _guard(const [], (db) {
+        final rows = db.select(
+          'SELECT id, data, saved_at FROM docs WHERE owner = ? AND coll = ? AND sort < ? ORDER BY sort DESC LIMIT ?',
+          [owner, coll, before, limit],
+        );
+        return [
+          for (final r in rows)
+            CachedDoc(r['id'] as String, _decode(r['data'] as String), r['saved_at'] as int),
+        ];
+      });
+
+  /// Insert or update [rows] in one transaction (other rows stay).
+  void putAll(String owner, String coll, List<({String id, Map<String, dynamic> data, int sort})> rows) =>
+      _guard(null, (db) {
+        if (rows.isEmpty) return;
+        db.execute('BEGIN');
+        try {
+          final stmt = db.prepare('INSERT OR REPLACE INTO docs(owner, coll, id, data, sort, saved_at) VALUES (?, ?, ?, ?, ?, ?)');
+          final now = _now;
+          for (final r in rows) {
+            stmt.execute([owner, coll, r.id, jsonEncode(r.data), r.sort, now]);
+          }
+          stmt.close();
+          db.execute('COMMIT');
+        } catch (_) {
+          db.execute('ROLLBACK');
+          rethrow;
+        }
+      });
+
+  /// Every row of [owner] in collections starting with [prefix] (backups).
+  List<({String coll, String id, Map<String, dynamic> data, int sort})> listPrefix(String owner, String prefix) =>
+      _guard(const [], (db) {
+        final rows = db.select(
+          "SELECT coll, id, data, sort FROM docs WHERE owner = ? AND coll LIKE ? ESCAPE '\\'",
+          [owner, '${_escapeLike(prefix)}%'],
+        );
+        return [
+          for (final r in rows)
+            (coll: r['coll'] as String, id: r['id'] as String, data: _decode(r['data'] as String), sort: r['sort'] as int),
+        ];
+      });
+
+  /// How many rows [owner] has in collections starting with [prefix].
+  int countPrefix(String owner, String prefix) => _guard(0, (db) {
+        final rows = db.select(
+          "SELECT COUNT(*) AS n FROM docs WHERE owner = ? AND coll LIKE ? ESCAPE '\\'",
+          [owner, '${_escapeLike(prefix)}%'],
+        );
+        return rows.first['n'] as int;
+      });
+
+  /// Removes [owner]'s collections starting with [prefix].
+  void clearPrefix(String owner, String prefix) => _guard(null, (db) => db.execute(
+        "DELETE FROM docs WHERE owner = ? AND coll LIKE ? ESCAPE '\\'",
+        [owner, '${_escapeLike(prefix)}%'],
+      ));
+
   /// Everything cached for [owner] (sign-out).
   void clearOwner(String owner) => _guard(null, (db) => db.execute('DELETE FROM docs WHERE owner = ?', [owner]));
 

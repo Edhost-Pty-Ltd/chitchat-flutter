@@ -45,15 +45,33 @@ class AppContact {
 enum ContactsPermission { granted, denied, permanentlyDenied }
 
 class ContactsSnapshot {
-  const ContactsSnapshot({required this.permission, required this.contacts, this.syncedAt});
+  const ContactsSnapshot({
+    required this.permission,
+    required this.contacts,
+    this.syncedAt,
+    this.accountContacts = const [],
+  });
   final ContactsPermission permission;
   final List<AppContact> contacts;
   final DateTime? syncedAt;
 
+  /// Names this account saved on its phones before (users/{uid}/private/
+  /// contacts): used for people this phone book does not have, so the names
+  /// follow the account to another phone. This phone's own names win.
+  final List<AppContact> accountContacts;
+
   List<AppContact> get onApp => contacts.where((c) => c.onApp).toList();
   List<AppContact> get toInvite => contacts.where((c) => !c.onApp).toList();
-  Map<String, String> get namesByPhone => {for (final c in contacts) c.phone: c.name};
-  Map<String, String> get namesByUid => {for (final c in contacts) if (c.uid != null) c.uid!: c.name};
+  Map<String, String> get namesByPhone => {
+        for (final c in accountContacts) c.phone: c.name,
+        for (final c in contacts) c.phone: c.name,
+      };
+  Map<String, String> get namesByUid => {
+        for (final c in accountContacts)
+          if (c.uid != null) c.uid!: c.name,
+        for (final c in contacts)
+          if (c.uid != null) c.uid!: c.name,
+      };
 }
 
 class ContactsRepository {
@@ -103,6 +121,7 @@ class ContactsRepository {
     final region = _regionOf(myPhone);
     final device = await FlutterContacts.getAll(properties: {ContactProperty.name, ContactProperty.phone});
     final byPhone = <String, String>{};
+    var ownFound = false;
     for (final c in device) {
       final name = (c.displayName ?? '').trim();
       for (final p in c.phones) {
@@ -110,10 +129,13 @@ class ContactsRepository {
         if (e164 != null && e164 == myPhone && name.isNotEmpty) {
           // What I saved my own number as: my chat is "<that> (You)".
           unawaited(_prefs.setString(ownNameKey, name));
+          ownFound = true;
         }
         if (e164 != null && e164 != myPhone) byPhone.putIfAbsent(e164, () => name.isEmpty ? prettyPhone(e164) : name);
       }
     }
+    // Signed in with another number: the old number's saved name is not mine.
+    if (!ownFound) unawaited(_prefs.remove(ownNameKey));
     return byPhone;
   }
 
@@ -190,11 +212,22 @@ const _maxPublished = 3000;
 DocumentReference<Map<String, dynamic>> _phoneContactsDoc(FirebaseFirestore db, String uid) =>
     db.collection('users').doc(uid).collection('private').doc('contacts');
 
-Future<void> _publishForCompanions(Ref ref, String uid, List<AppContact> contacts) async {
+Future<void> _publishForCompanions(
+  Ref ref,
+  String uid,
+  List<AppContact> contacts, {
+  List<AppContact> earlier = const [],
+}) async {
   if (PlatformInfo.isCompanion) return;
+  // This phone's names, then the ones saved on this account's other phones
+  // (kept, so signing in on a new phone does not lose them).
+  final local = {for (final c in contacts) if (c.uid != null) c.uid!};
   final onApp = [
     for (final c in contacts)
       if (c.uid != null && c.uid != uid)
+        {'uid': c.uid, 'name': c.name, 'phone': c.phone, 'photoPath': ?c.photoPath},
+    for (final c in earlier)
+      if (c.uid != null && c.uid != uid && !local.contains(c.uid))
         {'uid': c.uid, 'name': c.name, 'phone': c.phone, 'photoPath': ?c.photoPath},
   ].take(_maxPublished).toList();
   final encoded = jsonEncode(onApp);
@@ -253,9 +286,11 @@ class ContactsController extends AsyncNotifier<ContactsSnapshot> {
     }
     final repo = ref.watch(contactsRepositoryProvider);
     final perm = await repo.permission();
-    // No access to this phone's contacts: nobody has a saved name here.
+    final account = uid == null ? const <AppContact>[] : await _accountContacts();
+    // No access to this phone's contacts: only the names saved on this
+    // account's other phones.
     if (perm != ContactsPermission.granted) {
-      return ContactsSnapshot(permission: perm, contacts: const []);
+      return ContactsSnapshot(permission: perm, contacts: const [], accountContacts: account);
     }
     final phone = ref.read(authUserProvider).value?.phoneNumber;
     final known = {for (final c in repo.cached()) c.phone: c};
@@ -263,25 +298,39 @@ class ContactsController extends AsyncNotifier<ContactsSnapshot> {
     try {
       byPhone = await repo.readDevice(myPhone: phone);
     } catch (_) {
-      return ContactsSnapshot(permission: perm, contacts: known.values.toList(), syncedAt: repo.syncedAt);
+      return ContactsSnapshot(
+          permission: perm, contacts: known.values.toList(), syncedAt: repo.syncedAt, accountContacts: account);
     }
     final contacts = repo.combine(byPhone, known);
     await repo.save(contacts);
-    if (uid != null) unawaited(_publishForCompanions(ref, uid, contacts));
+    if (uid != null) unawaited(_publishForCompanions(ref, uid, contacts, earlier: account));
     final last = repo.syncedAt;
     final newNumbers = byPhone.keys.any((p) => !known.containsKey(p));
     if (uid != null && (last == null || newNumbers || DateTime.now().difference(last) > autoSyncEvery)) {
       Future.microtask(refresh);
     }
-    return ContactsSnapshot(permission: perm, contacts: contacts, syncedAt: last);
+    return ContactsSnapshot(permission: perm, contacts: contacts, syncedAt: last, accountContacts: account);
+  }
+
+  /// The account's published contacts (see [ContactsSnapshot.accountContacts]).
+  /// Read once per session; a slow or failed read does not hold up the list.
+  Future<List<AppContact>> _accountContacts() async {
+    try {
+      return await ref
+          .read(phoneContactsProvider.future)
+          .timeout(const Duration(seconds: 4), onTimeout: () => const []);
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<ContactsSnapshot> _sync(ContactsPermission perm) async {
     final phone = ref.read(authUserProvider).value?.phoneNumber;
     final list = await ref.read(contactsRepositoryProvider).sync(myPhone: phone);
     final uid = ref.read(currentUidProvider);
-    if (uid != null) unawaited(_publishForCompanions(ref, uid, list));
-    return ContactsSnapshot(permission: perm, contacts: list, syncedAt: DateTime.now());
+    final account = uid == null ? const <AppContact>[] : await _accountContacts();
+    if (uid != null) unawaited(_publishForCompanions(ref, uid, list, earlier: account));
+    return ContactsSnapshot(permission: perm, contacts: list, syncedAt: DateTime.now(), accountContacts: account);
   }
 
   /// Phone book again plus a server match (pull to refresh, contact added).
@@ -299,7 +348,12 @@ class ContactsController extends AsyncNotifier<ContactsSnapshot> {
       // The match failed; sync() kept this phone's names with the last matches.
       final kept = repo.cached();
       state = kept.isNotEmpty || state.hasValue
-          ? AsyncData(ContactsSnapshot(permission: perm, contacts: kept, syncedAt: repo.syncedAt))
+          ? AsyncData(ContactsSnapshot(
+              permission: perm,
+              contacts: kept,
+              syncedAt: repo.syncedAt,
+              accountContacts: state.value?.accountContacts ?? const [],
+            ))
           : AsyncError(e, st);
     }
   }

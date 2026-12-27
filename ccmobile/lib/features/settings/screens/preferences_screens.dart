@@ -189,7 +189,8 @@ class StorageScreen extends ConsumerWidget {
             ),
             const Padding(
               padding: EdgeInsets.all(Gap.lg),
-              child: Text('Messages and media stay on our servers for 72 hours. Clearing here only frees space on this phone.'),
+              child: Text('Messages and media stay on our servers for 72 hours. Clearing here only frees space on this phone. '
+                  'To keep your chats longer, turn on Settings > Chat history.'),
             ),
           ],
         ),

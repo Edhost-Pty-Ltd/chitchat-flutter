@@ -27,12 +27,20 @@ import '../features/calls/providers/call_controller.dart';
 import '../features/calls/services/incoming_calls.dart';
 import '../features/calls/widgets/floating_call.dart';
 import '../features/calendar/data/calendar_chat.dart';
+import '../core/widgets/keyboard_swipe_dismiss.dart';
+import '../features/business/data/business_plan.dart';
+import '../features/chats/data/chat_archive.dart';
+import '../features/chats/data/chat_backup.dart';
 import '../features/chats/data/presence_service.dart';
 import '../features/contacts/data/contacts_repository.dart';
 import '../features/notifications/services/in_app_banner_watcher.dart';
 import '../features/status/data/status_media_cache.dart';
 import '../features/notifications/services/push_service.dart';
 import 'brand_config.dart';
+import '../core/platform/platform_info.dart';
+import '../features/chats/providers/chat_providers.dart' show inboxProvider;
+import '../features/chats/widgets/chat_tile.dart' show chatTitle;
+import '../features/profile/data/profile_repository.dart' show userProfileProvider;
 import '../features/sharing/incoming_share.dart';
 import '../features/sharing/incoming_share_sheet.dart';
 import '../features/chats/services/delivery_receipts.dart';
@@ -99,6 +107,9 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       unawaited(ref.read(callControllerProvider.notifier).onAppResumed());
       // Contacts added or renamed in the phone book while the app was away.
       ref.read(contactsProvider.notifier).reloadDevice();
+      // Chats kept on this phone: save what arrived while it was away.
+      unawaited(ref.read(chatArchiveProvider).syncAll(_startedFor!).catchError((_) {}));
+      _autoBackUp(_startedFor!);
       // "Last active" on the Linked Devices screen (RN updateDeviceLastActive).
       ref
           .read(linkedDevicesRepositoryProvider)
@@ -146,6 +157,10 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
           ref.read(contactsProvider);
           // Live locations I was sharing before the app closed carry on.
           ref.read(liveLocationSharerProvider).resume(uid).catchError((_) {});
+          // Chats kept on this phone: save what arrived while it was closed.
+          unawaited(ref.read(chatArchiveProvider).syncAll(uid).catchError((_) {}));
+          _autoBackUp(uid);
+          _donateRecentChats();
           stableDeviceId(ref.read(sharedPrefsProvider))
               .then((deviceId) {
                 ref
@@ -170,6 +185,39 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       // conversations don't appear in another account's share sheet.
       clearAndroidShortcuts();
     }
+  }
+
+  /// iPhone share sheet people row: the chats used most recently, with
+  /// their saved names, numbers and photos (WhatsApp shows these at once).
+  void _donateRecentChats() {
+    if (!PlatformInfo.isIOS) return;
+    unawaited(() async {
+      await Future<void>.delayed(const Duration(seconds: 4));
+      final inbox = await ref.read(inboxProvider.future);
+      final recent = [...inbox.where((e) => !e.archived && !e.hidden && !e.removed)]
+        ..sort((a, b) => (b.updatedAt ?? DateTime(0)).compareTo(a.updatedAt ?? DateTime(0)));
+      for (final e in recent.take(10).toList().reversed) {
+        if (!mounted) return;
+        final t = chatTitle(ref, e);
+        final other = e.otherUid;
+        await donateConversation(
+          conversationId: e.chatId,
+          name: t.title,
+          isGroup: e.isGroup,
+          uid: other,
+          phone: other == null ? null : ref.read(userProfileProvider(other)).value?.phoneNumber,
+          avatarPath: t.photoPath,
+        );
+      }
+    }().catchError((_) {}));
+  }
+
+  /// Business plans with cloud backup: back the chats up once a day.
+  void _autoBackUp(String uid) {
+    unawaited(() async {
+      final plan = await ref.read(myPlanProvider.future);
+      if (plan.info.cloudBackup) await ref.read(chatBackupProvider).autoBackUp(uid);
+    }().catchError((_) {}));
   }
 
   /// RN useCompanionLinkGuard: when the primary phone removes this device,
@@ -229,12 +277,15 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       // reopens the full call screen.
       // Messages while the app is open slide in as the app's own banner
       // (flutter_inapp_notifications, InAppBanner).
-      builder: (context, child) => AppLockGuard(
-        child: ActiveCallFrame(
-          child: IncomingShareListener(
-            child: InAppNotifications.init()(
-              context,
-              child ?? const SizedBox.shrink(),
+      builder: (context, child) => KeyboardSwipeDismiss(
+        // Swipe down anywhere closes the keyboard.
+        child: AppLockGuard(
+          child: ActiveCallFrame(
+            child: IncomingShareListener(
+              child: InAppNotifications.init()(
+                context,
+                child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         ),

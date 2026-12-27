@@ -15,6 +15,7 @@ import '../data/status_repository.dart';
 import '../domain/status_models.dart';
 import '../widgets/status_privacy_sheet.dart';
 import '../providers/status_upload.dart';
+import '../widgets/status_actions.dart';
 import '../widgets/status_thumb.dart';
 import 'status_archive_screen.dart';
 import 'status_picker_screen.dart';
@@ -48,8 +49,21 @@ class _MyStatusesScreenState extends ConsumerState<MyStatusesScreen> {
         .toList(); // newest first
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
 
+    final chosen = [for (final s in items) if (_selected.contains(s.id)) s];
     return Scaffold(
       backgroundColor: groupedBackground(context),
+      bottomNavigationBar: AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: _editing
+            ? _SelectionBar(
+                count: chosen.length,
+                onShare: () => StatusActions.shareAll(context, ref, chosen),
+                onForward: () => StatusActions.forwardAll(context, ref, chosen),
+                onDelete: () => _delete(chosen),
+              )
+            : const SizedBox(width: double.infinity),
+      ),
       body: SafeArea(
         child: Column(
           children: [
@@ -57,25 +71,46 @@ class _MyStatusesScreenState extends ConsumerState<MyStatusesScreen> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
               child: Row(
                 children: [
-                  RoundIconButton(
-                    icon: Icons.chevron_left_rounded,
-                    tooltip: 'Back',
-                    onPressed: () => context.pop(),
-                  ),
-                  const Expanded(
+                  _editing
+                      ? TextButton(
+                          onPressed: items.isEmpty
+                              ? null
+                              : () => setState(() {
+                                    final all = _selected.length == items.length;
+                                    _selected
+                                      ..clear()
+                                      ..addAll(all ? const <String>[] : items.map((s) => s.id));
+                                  }),
+                          child: Text(_selected.length == items.length && items.isNotEmpty ? 'Deselect all' : 'Select all'),
+                        )
+                      : RoundIconButton(
+                          icon: Icons.chevron_left_rounded,
+                          tooltip: 'Back',
+                          onPressed: () => context.pop(),
+                        ),
+                  Expanded(
                     child: Text(
-                      'My status',
+                      _editing
+                          ? (_selected.isEmpty ? 'Select statuses' : '${_selected.length} selected')
+                          : 'My status',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
-                  RoundIconButton(
-                    icon: Icons.lock_outline_rounded,
-                    tooltip: 'Status privacy',
-                    onPressed: () => showStatusPrivacySheet(context),
+                  TextButton(
+                    onPressed: items.isEmpty && !_editing
+                        ? null
+                        : () => setState(() {
+                              _editing = !_editing;
+                              _selected.clear();
+                            }),
+                    child: Text(
+                      _editing ? 'Done' : 'Edit',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ],
               ),
@@ -195,6 +230,21 @@ class _MyStatusesScreenState extends ConsumerState<MyStatusesScreen> {
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(builder: (_) => const StatusArchiveScreen()),
                               ),
+                            ),
+                            ListTile(
+                              leading: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(Icons.lock_outline_rounded, color: Theme.of(context).colorScheme.primary, size: 22),
+                              ),
+                              title: const Text('Status privacy'),
+                              subtitle: const Text('Who can see your updates'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => showStatusPrivacySheet(context),
                             ),
                           ],
                         ),
@@ -485,6 +535,55 @@ class _UploadingRow extends ConsumerWidget {
           ),
         ],
       ]),
+    );
+  }
+}
+
+/// Bottom bar while selecting: share, forward, delete.
+class _SelectionBar extends StatelessWidget {
+  const _SelectionBar({required this.count, required this.onShare, required this.onForward, required this.onDelete});
+  final int count;
+  final VoidCallback onShare;
+  final VoidCallback onForward;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final on = count > 0;
+    Widget action(IconData icon, String label, VoidCallback tap, {Color? color}) => Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: on ? tap : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 24, color: on ? (color ?? scheme.primary) : scheme.onSurface.withValues(alpha: 0.3)),
+                const SizedBox(height: 3),
+                Text(label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: on ? (color ?? scheme.onSurface) : scheme.onSurface.withValues(alpha: 0.3),
+                    )),
+              ]),
+            ),
+          ),
+        );
+    return Material(
+      color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF1C1C1E) : Colors.white,
+      elevation: 8,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: Row(children: [
+            action(Icons.ios_share_rounded, 'Share', onShare),
+            action(Icons.forward_rounded, 'Forward', onForward),
+            action(Icons.delete_outline_rounded, 'Delete', onDelete, color: const Color(0xFFE5253B)),
+          ]),
+        ),
+      ),
     );
   }
 }

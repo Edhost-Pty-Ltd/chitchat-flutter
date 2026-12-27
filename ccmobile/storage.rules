@@ -57,13 +57,20 @@ service firebase.storage {
     // Status media (and its thumbnail) in the owner's folder.
     match /statuses/{uid}/{statusId}/{file} {
       allow read: if signedIn();
-      allow create: if primary() && me() == uid && upload(100, '(image|video|audio)/.*');
+      // 1 GB, the same as MediaLimits.statusBytes in the app.
+      allow create: if primary() && me() == uid && upload(1024, '(image|video|audio)/.*');
       allow delete: if primary() && me() == uid;
     }
     // Business catalogue images.
     match /catalog/{uid}/{file} {
       allow read: if signedIn();
       allow write: if primary() && me() == uid && (request.resource == null || upload(10, 'image/.*'));
+    }
+    // Cloud backup of my chats (ChitChat Business plans; chat_backup.dart):
+    // only my own phone reads and writes it.
+    match /backups/{uid}/{allPaths=**} {
+      allow read, delete: if primary() && me() == uid;
+      allow write: if primary() && me() == uid && request.resource != null && request.resource.size <= mb(512);
     }
     match /{allPaths=**} {
       allow read, write: if false;

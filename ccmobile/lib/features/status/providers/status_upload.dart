@@ -301,7 +301,10 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: action == null ? 2 : 5),
+        // Gone after 3 s, also with a "View" / "Retry" button: a snack bar
+        // with an action otherwise stays until it is tapped.
+        duration: Duration(seconds: error ? 5 : 3),
+        persist: false,
         content: Row(children: [
           Icon(icon, color: error ? const Color(0xFFFF8A80) : const Color(0xFF7CE38B), size: 20),
           const SizedBox(width: 10),

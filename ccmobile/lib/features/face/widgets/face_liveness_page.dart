@@ -361,9 +361,9 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
     final ovalW = math.min(size.width * 0.74, maxWidth);
 
     // Calculate available height for oval (screen height minus chrome)
-    // Chrome includes: title bar (~56px), step dots (~30px), step title (~50px),
-    // prompt chip (~44px), helper text (~20px), spacing (~80px) = ~280px total
-    final chromeHeight = 280.0;
+    // Chrome includes: title bar (~56px), step dots (~30px), the instruction
+    // (~60px, up to two lines), helper text (~20px), spacing (~70px) = ~236px
+    final chromeHeight = 236.0;
     final availableHeight = math.max(0.0, size.height - chromeHeight);
 
     // Oval height: maintain aspect ratio (1.32) but respect available space
@@ -376,7 +376,6 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
     final ovalH = math.min(idealOvalH, maxOvalH);
 
     final steps = _engine.steps;
-    final current = _stepIndex < steps.length ? steps[_stepIndex] : null;
     final okGuidance =
         _guidance.isPositive || _guidance == FaceGuidance.performStep;
 
@@ -425,8 +424,9 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
               ),
               const SizedBox(height: 10),
 
-              // ── Step title — keyed by step index, not title text, to avoid
-              //    duplicate-key errors when two steps share a title string ──
+              // ── The one instruction, above the oval: the live hint (or an
+              //    error in red), else the step's title. Keyed by text and step
+              //    so it animates on every change. ──
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 250),
                 transitionBuilder: (c, a) => FadeTransition(
@@ -439,15 +439,20 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
                     child: c,
                   ),
                 ),
-                child: Text(
-                  current?.title ?? '',
-                  // Key on the index so the switcher always animates between steps.
-                  key: ValueKey(_stepIndex),
-                  style: const TextStyle(
-                    color: Colors.black,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
+                child: Padding(
+                  key: ValueKey('${_error ?? _prompt}_$_stepIndex'),
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Text(
+                    _error ?? _prompt,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _error != null ? Colors.red : Colors.black,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                 ),
               ),
@@ -563,36 +568,6 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
               ),
               const SizedBox(height: 12),
 
-              // ── Prompt chip — keyed by prompt text; _error and _prompt never
-              //    share the same string so there's no duplicate key risk ──
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: Container(
-                  key: ValueKey('${_error ?? _prompt}_$_stepIndex'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color:
-                        (_error != null
-                                ? Colors.red
-                                : (okGuidance ? widget.accent : Colors.black))
-                            .withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    _error ?? _prompt,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: _error != null ? Colors.red : Colors.black87,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
               const Text(
                 'Good light · phone at eye level · one face only',
                 style: TextStyle(color: Colors.black45, fontSize: 13),

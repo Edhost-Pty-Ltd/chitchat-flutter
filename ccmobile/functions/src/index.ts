@@ -32,7 +32,7 @@ export {
   previewInvite,
   joinByInvite,
 } from './chats/chats.service';
-export { onMessageCreated, onMessageUpdated } from './messages/messages.service';
+export { onMessageCreated, onMessageUpdated, onHiddenMessageCreated, ackDelivery } from './messages/messages.service';
 export { sendBroadcast } from './business/business.service';
 export {
   getTeamDashboard,
@@ -79,3 +79,5 @@ export { openCalendarChat, onCalendarChatMessage, calendarReminders } from './ca
 export { toggleTask } from './tasks/tasks.service';
 export { refreshPresenceAccess, onPrivacySettingsWritten, onPeerAdded, onBlockChanged } from './presence/presence.service';
 export { enforceSingleLogin } from './auth/single_login.service';
+export { setBusinessPlan } from './business/plans.service';
+export { sendAnonymousMessage } from './messages/anonymous.service';

@@ -81,6 +81,27 @@ class HomeShell extends ConsumerWidget {
           ],
         ),
       );
+      // Windows / Linux: no native menu bar, but the same keyboard shortcuts
+      // with Ctrl (WhatsApp for Windows).
+      if (PlatformInfo.isWindows || PlatformInfo.isLinux) {
+        int? at(HomeTab t) => tabs.contains(t) ? tabs.indexOf(t) : null;
+        void tab(HomeTab t) {
+          final i = at(t);
+          if (i != null) _go(i);
+        }
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyN, control: true): () => context.push(Routes.newChat),
+            const SingleActivator(LogicalKeyboardKey.keyN, control: true, shift: true): () => context.push(Routes.newGroup),
+            const SingleActivator(LogicalKeyboardKey.digit1, control: true): () => tab(HomeTab.chats),
+            const SingleActivator(LogicalKeyboardKey.digit2, control: true): () => tab(HomeTab.updates),
+            const SingleActivator(LogicalKeyboardKey.digit3, control: true): () => tab(HomeTab.calls),
+            const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+                PlatformInfo.isCompanion ? showCompanionAccount(context) : tab(HomeTab.you),
+          },
+          child: Focus(autofocus: true, child: body),
+        );
+      }
       if (!PlatformInfo.isMacOS) return body;
       return _MacMenuBar(
         appName: ref.watch(brandProvider).appName,
@@ -361,38 +382,6 @@ class _LiquidTabBarState extends State<LiquidTabBar>
                                 child: const SizedBox.expand(),
                               ),
                             ),
-                            Positioned(
-                              left: left.clamp(2.0, box.maxWidth - dropW - 2),
-                              top: (_height - dropH) / 2,
-                              width: dropW,
-                              height: dropH,
-                              child: LiquidGlass.grouped(
-                                shape: LiquidRoundedSuperellipse(
-                                  borderRadius: dropH / 2,
-                                ),
-                                appearance: LiquidGlassAppearance(
-                                  tint: scheme.primary.withValues(
-                                    alpha: brightness == Brightness.dark
-                                        ? 0.32
-                                        : 0.16,
-                                  ),
-                                ),
-                                // A solid pill under the selected tab (WhatsApp),
-                                // so it shows even where the glass is faint.
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(dropH / 2),
-                                    color: brightness == Brightness.dark
-                                        ? Colors.white.withValues(alpha: 0.14)
-                                        : Color.alphaBlend(
-                                            scheme.primary.withValues(alpha: 0.10),
-                                            const Color(0xFFE9EBEE),
-                                          ),
-                                  ),
-                                  child: const SizedBox.expand(),
-                                ),
-                              ),
-                            ),
                             Row(
                               children: [
                                 for (var i = 0; i < widget.tabs.length; i++)
@@ -410,6 +399,53 @@ class _LiquidTabBarState extends State<LiquidTabBar>
                                     ),
                                   ),
                               ],
+                            ),
+                            // The selected tab sits under a clear glass lens on
+                            // top of the icons: it bends and magnifies what is
+                            // under it (the icon, the chats behind the bar),
+                            // with a bright rim, like a drop of water.
+                            Positioned(
+                              left: left.clamp(2.0, box.maxWidth - dropW - 2),
+                              top: (_height - dropH) / 2,
+                              width: dropW,
+                              height: dropH,
+                              child: IgnorePointer(
+                                child: LiquidGlass.withOwnLayer(
+                                  settings: LiquidGlassSettings(
+                                    refractionHeight: dropH * 0.42,
+                                    refractionAmount: 78,
+                                    refractionFitsShape: true,
+                                    frost: 0,
+                                    dispersion: 0.35,
+                                    highlight: 0.95,
+                                    contourStrength: 0.55,
+                                    contourDirectionality: 0.85,
+                                    bevelShadowStrength: 0.05,
+                                  ),
+                                  shape: LiquidRoundedSuperellipse(borderRadius: dropH / 2),
+                                  appearance: LiquidGlassAppearance(
+                                    tint: scheme.primary.withValues(
+                                      alpha: brightness == Brightness.dark ? 0.10 : 0.06,
+                                    ),
+                                  ),
+                                  child: DecoratedBox(
+                                    // A faint sheen across the top of the lens.
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(dropH / 2),
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.white.withValues(alpha: brightness == Brightness.dark ? 0.10 : 0.22),
+                                          Colors.white.withValues(alpha: 0),
+                                        ],
+                                        stops: const [0, 0.55],
+                                      ),
+                                    ),
+                                    child: const SizedBox.expand(),
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
                         );

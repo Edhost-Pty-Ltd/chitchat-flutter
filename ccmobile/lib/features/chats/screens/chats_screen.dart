@@ -23,6 +23,7 @@ import '../providers/chat_providers.dart';
 import '../widgets/chat_peek.dart';
 import '../../profile/providers/display_name.dart';
 import '../widgets/chat_tile.dart';
+import '../widgets/keep_chats_prompt.dart';
 import '../widgets/label_editor.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -72,6 +73,13 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
     }
     _lastView = view;
     _lastIndex = {for (var i = 0; i < rows.length; i++) rows[i].chatId: i};
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // Messages go after 72 hours: offer to keep them (once per launch).
+    if (!widget.archived) maybeAskToKeepChats(context, ref);
   }
 
   @override

@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../core/firebase/firebase_providers.dart';
+import '../core/firebase/functions_api.dart' show functionsEmulatorOrigin;
 import '../core/platform/platform_info.dart';
 import '../core/routing/routes.dart';
 import '../core/storage/local_db.dart';
@@ -73,17 +74,18 @@ const _webFirebaseOptions = FirebaseOptions(
 
 /// macOS: the native Apple Firebase SDK only accepts an Apple app ID
 /// (`1:…:ios:…`), not the web one, and aborts the app otherwise. This is the
-/// messenger iOS app (ios/Runner/messenger/GoogleService-Info.plist); its
-/// bundle ID matches macos/Runner/Configs/AppInfo.xcconfig. Windows and
-/// Linux use the web options, which their SDK accepts.
+/// Mac app's own Firebase registration ("ChitChat Desktop (macOS)",
+/// macos/Runner/GoogleService-Info.plist); its bundle ID matches
+/// macos/Runner/Configs/AppInfo.xcconfig and the "ChitChat Desktop" App Store
+/// listing. Windows and Linux use the web options, which their SDK accepts.
 const _macosFirebaseOptions = FirebaseOptions(
   apiKey: 'AIzaSyCb4ZKFGyH6olIB_zq-lmUbwrJGmNJOKv0',
-  appId: '1:600971982253:ios:2be5d29366233d1d4e5d24',
+  appId: '1:600971982253:ios:c532b4f0ac0dca664e5d24',
   messagingSenderId: '600971982253',
   projectId: 'chitchatbusiness-880ce',
   storageBucket: 'chitchatbusiness-880ce.firebasestorage.app',
   databaseURL: 'https://chitchatbusiness-880ce-default-rtdb.europe-west1.firebasedatabase.app',
-  iosBundleId: 'com.edhost.chitchat.app',
+  iosBundleId: 'com.edhost.chitchat.desktop',
 );
 
 /// The app the web was last linked to (prefs), so a reload opens as that app
@@ -210,6 +212,8 @@ Future<FirebaseApp> _connectEmulators(BrandConfig brand) async {
     app: app,
     region: brand.functionsRegion,
   ).useFunctionsEmulator(host, 5001);
+  // Windows / Linux call functions over HTTPS (functions_api.dart).
+  functionsEmulatorOrigin = 'http://$host:5001';
   debugPrint('[bootstrap] Using Firebase emulators ($project) on $host');
   return app;
 }

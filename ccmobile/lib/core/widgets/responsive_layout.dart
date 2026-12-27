@@ -30,3 +30,18 @@ abstract final class ResponsiveLayout {
   static bool showsSplit(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= 900;
 }
+
+/// Keeps a page's content at a readable width on desktop and wide windows
+/// (centred, [maxWidth] wide); on phones it changes nothing.
+class ReadableWidth extends StatelessWidget {
+  const ReadableWidth({super.key, required this.child, this.maxWidth = 680, this.alignment = Alignment.topCenter});
+  final Widget child;
+  final double maxWidth;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: alignment,
+        child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: child),
+      );
+}

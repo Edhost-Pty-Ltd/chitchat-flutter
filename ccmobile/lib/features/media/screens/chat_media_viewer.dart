@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, VelocityTracker;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:ionicons/ionicons.dart';
@@ -12,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/platform/desktop_files.dart';
 import '../../../core/storage/media_service.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/media_thumbnail.dart';
@@ -44,6 +47,22 @@ abstract final class ChatMediaActions {
   }
 
   static Future<void> save(BuildContext context, WidgetRef ref, List<ChatMessage> items) async {
+    // Windows / Linux: no photo library plugin; save into Downloads/ChitChat.
+    if (DesktopFiles.savesToDownloads) {
+      final saved = await runWithProgress<int>(context, () async {
+        var n = 0;
+        for (final m in items) {
+          final path = m.media?.path;
+          if (path == null) continue;
+          final f = await ref.read(mediaServiceProvider).download(path, fileName: m.media?.fileName);
+          await DesktopFiles.saveToDownloads(f, name: m.media?.fileName);
+          n++;
+        }
+        return n;
+      }, label: items.length > 1 ? 'Saving ${items.length} items...' : 'Saving...');
+      if (saved != null && context.mounted) showSnack(context, saved == 1 ? 'Saved to Downloads › ChitChat' : 'Saved $saved items to Downloads › ChitChat');
+      return;
+    }
     final perm = await PhotoManager.requestPermissionExtend();
     if (!perm.hasAccess && perm != PermissionState.limited) {
       if (context.mounted) showSnack(context, 'Allow ChitChat to add photos in Settings to save them.', error: true);
@@ -290,6 +309,24 @@ abstract final class ChatMediaActions {
 
 /// Full-screen photos and videos of a chat (WhatsApp): swipe between them,
 /// name and date on top, thumbnails, and share · forward · status · delete.
+/// Opens [ChatMediaViewer] over the chat: the chat stays behind it (so a
+/// swipe down reveals it, as on WhatsApp) and the viewer fades and grows in.
+Route<void> chatMediaViewerRoute({required List<ChatMessage> items, required int initial, required String chatId}) =>
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 220),
+      reverseTransitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (_, _, _) => ChatMediaViewer(items: items, initial: initial, chatId: chatId),
+      transitionsBuilder: (_, a, _, child) {
+        final curved = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(scale: Tween(begin: 0.94, end: 1.0).animate(curved), child: child),
+        );
+      },
+    );
+
 class ChatMediaViewer extends ConsumerStatefulWidget {
   const ChatMediaViewer({super.key, required this.items, required this.initial, required this.chatId});
   final List<ChatMessage> items;
@@ -300,18 +337,111 @@ class ChatMediaViewer extends ConsumerStatefulWidget {
   ConsumerState<ChatMediaViewer> createState() => _ChatMediaViewerState();
 }
 
-class _ChatMediaViewerState extends ConsumerState<ChatMediaViewer> {
+class _ChatMediaViewerState extends ConsumerState<ChatMediaViewer> with SingleTickerProviderStateMixin {
   late final _pages = PageController(initialPage: widget.initial);
   late int _i = widget.initial;
   late List<ChatMessage> _items = widget.items;
   bool _chrome = true;
-
   ChatMessage get _m => _items[_i];
+
+  // ── Swipe down (or up) to close, like WhatsApp: the media follows the
+  //    finger, shrinks and rounds while the black fades; let go far or fast
+  //    enough and it closes by shrinking into a circle, else it springs back.
+  Offset _drag = Offset.zero;
+  bool _dragging = false;
+  Offset? _down;
+  int _pointers = 0;
+  final _tracker = VelocityTracker.withKind(PointerDeviceKind.touch);
+
+  /// The photo on screen is zoomed in: dragging pans it instead.
+  bool _zoomed = false;
+
+  /// 0 → 1 while it springs back (from [_releasedAt]) or closes.
+  late final AnimationController _settle = AnimationController(vsync: this);
+  Offset _releasedAt = Offset.zero;
+  bool _closing = false;
+
+  static const _closeDistance = 120.0;
+  static const _closeVelocity = 700.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _settle.addListener(() => setState(() {}));
+  }
 
   @override
   void dispose() {
+    _settle.dispose();
     _pages.dispose();
     super.dispose();
+  }
+
+  void _pointerDown(PointerDownEvent e) {
+    _pointers++;
+    _tracker.addPosition(e.timeStamp, e.position);
+    if (_pointers == 1 && !_settle.isAnimating && !_closing) _down = e.position;
+  }
+
+  void _pointerMove(PointerMoveEvent e) {
+    _tracker.addPosition(e.timeStamp, e.position);
+    final start = _down;
+    if (start == null || _pointers != 1 || _zoomed || _closing) return;
+    final d = e.position - start;
+    if (!_dragging) {
+      // Only a mostly vertical move starts it; sideways stays the page swipe.
+      if (d.distance < 12) return;
+      if (d.dy.abs() <= d.dx.abs() * 1.4) {
+        _down = null;
+        return;
+      }
+      _dragging = true;
+    }
+    setState(() => _drag = d);
+  }
+
+  void _pointerEnd(PointerEvent e) {
+    _pointers = (_pointers - 1).clamp(0, 10);
+    _down = null;
+    if (!_dragging) return;
+    _dragging = false;
+    final velocity = _tracker.getVelocity().pixelsPerSecond;
+    final far = _drag.dy.abs() > _closeDistance;
+    final fast = velocity.dy.abs() > _closeVelocity && velocity.dy.sign == _drag.dy.sign;
+    _releasedAt = _drag;
+    if (far || fast) {
+      _closing = true;
+      HapticFeedback.lightImpact();
+      _settle.duration = const Duration(milliseconds: 280);
+      _settle.forward(from: 0).then((_) {
+        if (mounted) Navigator.of(context).pop();
+      });
+    } else {
+      _settle.duration = const Duration(milliseconds: 240);
+      _settle.forward(from: 0).then((_) {
+        if (mounted) setState(() => _drag = Offset.zero);
+      });
+    }
+  }
+
+  /// Where the media is: under the finger, springing back, or closing.
+  ({Offset offset, double scale, double radius, double circle, double backdrop}) _pose(Size screen) {
+    double progressOf(Offset o) => (o.dy.abs() / (screen.height * 0.5)).clamp(0.0, 1.0);
+    if (_closing) {
+      final t = Curves.easeInCubic.transform(_settle.value);
+      final p = progressOf(_releasedAt);
+      return (
+        offset: Offset.lerp(_releasedAt, _releasedAt * 1.5, t)!,
+        scale: (1 - 0.35 * p) * (1 - 0.7 * t),
+        radius: 28 * p,
+        // The clip shrinks from the whole screen to nothing: a circle.
+        circle: 1 - t,
+        backdrop: (1 - p) * (1 - t),
+      );
+    }
+    final o = _settle.isAnimating ? Offset.lerp(_releasedAt, Offset.zero, Curves.easeOutBack.transform(_settle.value))! : _drag;
+    final p = progressOf(o);
+    return (offset: o, scale: 1 - 0.35 * p, radius: 28 * p, circle: 1, backdrop: 1 - p);
   }
 
   Future<void> _delete() async {
@@ -336,24 +466,56 @@ class _ChatMediaViewerState extends ConsumerState<ChatMediaViewer> {
           style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.12)),
           icon: Icon(icon, color: Colors.white),
         );
+    final pose = _pose(MediaQuery.sizeOf(context));
+    final moving = _dragging || _settle.isAnimating || _closing || _drag != Offset.zero;
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: Colors.transparent,
       body: Stack(children: [
-        GestureDetector(
-          onTap: () => setState(() => _chrome = !_chrome),
-          child: PageView.builder(
-            controller: _pages,
-            itemCount: _items.length,
-            onPageChanged: (i) => setState(() => _i = i),
-            itemBuilder: (_, i) {
-              final it = _items[i];
-              return it.type == MessageType.video
-                  ? _VideoPage(path: it.media!.path, active: i == _i)
-                  : _PhotoPage(path: it.media!.path);
-            },
+        // The black behind the media fades as it is dragged away.
+        Positioned.fill(child: ColoredBox(color: Colors.black.withValues(alpha: pose.backdrop.clamp(0.0, 1.0)))),
+        Listener(
+          onPointerDown: _pointerDown,
+          onPointerMove: _pointerMove,
+          onPointerUp: _pointerEnd,
+          onPointerCancel: _pointerEnd,
+          child: Transform.translate(
+            offset: pose.offset,
+            child: Transform.scale(
+              scale: pose.scale,
+              child: ClipPath(
+                clipper: _CircleClip(pose.circle),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(pose.radius),
+                  child: GestureDetector(
+                    onTap: () => setState(() => _chrome = !_chrome),
+                    child: PageView.builder(
+                      controller: _pages,
+                      // No page swipes while it is being dragged.
+                      physics: moving ? const NeverScrollableScrollPhysics() : null,
+                      itemCount: _items.length,
+                      onPageChanged: (i) => setState(() {
+                        _i = i;
+                        _zoomed = false;
+                      }),
+                      itemBuilder: (_, i) {
+                        final it = _items[i];
+                        return it.type == MessageType.video
+                            ? _VideoPage(path: it.media!.path, active: i == _i)
+                            : _PhotoPage(
+                                path: it.media!.path,
+                                onZoomChanged: (z) {
+                                  if (i == _i && z != _zoomed) setState(() => _zoomed = z);
+                                },
+                              );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
-        if (_chrome) ...[
+        if (_chrome && !moving) ...[
           // Top: back, sender and date.
           Positioned(
             top: 0,
@@ -455,8 +617,11 @@ class _ChatMediaViewerState extends ConsumerState<ChatMediaViewer> {
 }
 
 class _PhotoPage extends ConsumerWidget {
-  const _PhotoPage({required this.path});
+  const _PhotoPage({required this.path, this.onZoomChanged});
   final String path;
+
+  /// True while zoomed in (a drag then pans the photo instead of closing).
+  final ValueChanged<bool>? onZoomChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -467,7 +632,8 @@ class _PhotoPage extends ConsumerWidget {
       minScale: PhotoViewComputedScale.contained,
       maxScale: PhotoViewComputedScale.covered * 4,
       heroAttributes: PhotoViewHeroAttributes(tag: path),
-      backgroundDecoration: const BoxDecoration(color: Colors.black),
+      backgroundDecoration: const BoxDecoration(color: Colors.transparent),
+      scaleStateChangedCallback: (st) => onZoomChanged?.call(st != PhotoViewScaleState.initial),
     );
   }
 }
@@ -637,9 +803,7 @@ class AlbumViewerScreen extends ConsumerWidget {
           final m = items[i];
           return Builder(
             builder: (itemCtx) => GestureDetector(
-              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => ChatMediaViewer(items: items, initial: i, chatId: chatId),
-              )),
+              onTap: () => Navigator.of(context).push(chatMediaViewerRoute(items: items, initial: i, chatId: chatId)),
               onLongPress: () {
                 final box = itemCtx.findRenderObject() as RenderBox?;
                 final anchor = box == null ? Rect.zero : box.localToGlobal(Offset.zero) & box.size;
@@ -737,4 +901,21 @@ class _DownloadProgressState extends State<_DownloadProgress> {
       ]),
     );
   }
+}
+
+/// A circle around the centre that covers the screen at [fraction] 1 and
+/// shrinks to nothing at 0: the swipe-down close draws the media into a dot.
+class _CircleClip extends CustomClipper<Path> {
+  const _CircleClip(this.fraction);
+  final double fraction;
+
+  @override
+  Path getClip(Size size) {
+    if (fraction >= 1) return Path()..addRect(Offset.zero & size);
+    final r = size.longestSide * 0.75 * fraction.clamp(0.0, 1.0);
+    return Path()..addOval(Rect.fromCircle(center: size.center(Offset.zero), radius: r));
+  }
+
+  @override
+  bool shouldReclip(_CircleClip old) => old.fraction != fraction;
 }

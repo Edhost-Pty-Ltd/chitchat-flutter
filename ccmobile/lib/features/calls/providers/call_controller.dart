@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show Helper;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:permission_handler/permission_handler.dart';
@@ -696,16 +697,29 @@ class CallController extends Notifier<CallSession?> {
     final t0 = DateTime.now();
     void step(String what) => debugPrint('[call] answer $callId +${DateTime.now().difference(t0).inMilliseconds}ms: $what');
     step('start');
-    // Woken by CallKit, the sign-in may still be restoring.
-    final me = await _signedInUid();
+    // An answer that cannot go ahead must still reach the server, or the
+    // caller keeps hearing it ring. The reason goes to Crashlytics.
+    Future<void> giveUp(String why, [Object? error, StackTrace? st]) async {
+      step(why);
+      unawaited(reportError(error ?? StateError('answer failed: $why'), st, reason: 'answer failed: $why'));
+      await NativeCallUi.endCall(callId);
+      unawaited(_api.endCall(callId).catchError((_) {}));
+    }
+    // Woken by CallKit from a cold start, the sign-in may still be restoring.
+    final me = await _signedInUid(timeout: const Duration(seconds: 20));
     step(me == null ? 'not signed in' : 'signed in');
-    final CallDoc? doc;
+    CallDoc? doc;
     try {
       doc = await ref.read(callRepositoryProvider).getCall(callId);
-    } catch (e) {
-      step('could not read the call: $e');
-      await NativeCallUi.endCall(callId);
-      return;
+    } catch (e, st) {
+      // One retry: the first read right after a cold start can race the token.
+      try {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        doc = await ref.read(callRepositoryProvider).getCall(callId);
+      } catch (_) {
+        await giveUp('could not read the call (signed in: ${me != null})', e, st);
+        return;
+      }
     }
     // The original callee answers a ringing call; someone added to a group
     // call answers while the call is live (it may be answered already).
@@ -713,8 +727,14 @@ class CallController extends Notifier<CallSession?> {
         ((doc.calleeId == me && doc.status == CallDocStatus.ringing) ||
             (me != null && doc.ringingFor.contains(me) && doc.isLive));
     if (!canAnswer) {
-      step('not answerable (status ${doc?.status}, me ${me != null})');
-      if (state?.callId != callId) await NativeCallUi.endCall(callId);
+      final why = 'not answerable (status ${doc?.status}, signed in ${me != null}, callee ${doc?.calleeId == me})';
+      // Already ended or answered elsewhere: nothing to tell the server.
+      if (doc != null && !doc.isLive) {
+        step(why);
+        if (state?.callId != callId) await NativeCallUi.endCall(callId);
+        return;
+      }
+      if (state?.callId != callId) await giveUp(why);
       return;
     }
     final video = doc.type == CallType.video;
@@ -874,7 +894,7 @@ class CallController extends Notifier<CallSession?> {
         id: id,
         nameCaller: name,
         appName: ref.read(brandProvider).appName,
-        handle: handle,
+        handle: CallKitHandle.valueOf(handle),
         type: video ? 1 : 0,
         duration: 60000,
         // Show the caller's photo on the Android full-screen incoming-call UI.
@@ -896,7 +916,10 @@ class CallController extends Notifier<CallSession?> {
           textDecline: 'Decline',
         ),
         ios: IOSParams(
-          handleType: 'generic',
+          // The plain number or name in the Phone app's Recents, not the
+          // plugin's encoded blob (see CallKitHandle).
+          handleType: CallKitHandle.typeOf(handle),
+          normalHandle: 1,
           supportsVideo: true,
           maximumCallGroups: 2,
           maximumCallsPerCallGroup: 1,
@@ -1060,8 +1083,39 @@ class CallController extends Notifier<CallSession?> {
         s.frontCamera ? CameraPosition.back : CameraPosition.front,
       );
       state = s.copyWith(frontCamera: !s.frontCamera);
+      // The other camera starts at 1×.
+      cameraZoom.value = 1.0;
+      _zoomSent = 1.0;
       roomVersion.value++;
     }
+  }
+
+  // ── Camera zoom (pinch on the call screen) ──
+  /// My camera's zoom, 1× and up. It zooms the captured picture, so the
+  /// other people see it at once. The phone caps it at its camera's maximum.
+  final cameraZoom = ValueNotifier<double>(1.0);
+  static const maxCameraZoom = 10.0;
+  double _zoomSent = 1.0;
+  Timer? _zoomTimer;
+
+  /// Zoom my camera to [zoom] (sent at most every 60 ms while pinching).
+  void setCameraZoom(double zoom) {
+    if (!(PlatformInfo.isIOS || PlatformInfo.isAndroid)) return; // phones only
+    final z = zoom.clamp(1.0, maxCameraZoom);
+    cameraZoom.value = z;
+    if (_zoomTimer?.isActive ?? false) return;
+    _zoomTimer = Timer(const Duration(milliseconds: 60), () async {
+      final want = cameraZoom.value;
+      if ((want - _zoomSent).abs() < 0.01) return;
+      final track = _room?.localParticipant?.videoTrackPublications.firstOrNull?.track;
+      if (track is! LocalVideoTrack) return;
+      try {
+        await Helper.setZoom(track.mediaStreamTrack, want);
+        _zoomSent = want;
+      } catch (e) {
+        debugPrint('[call] zoom failed: $e');
+      }
+    });
   }
 
   /// Publish the device screen into the call. iOS needs the ReplayKit
@@ -1489,6 +1543,10 @@ class CallController extends Notifier<CallSession?> {
   Future<void> _teardown() {
     final existing = _teardownInFlight;
     if (existing != null) return existing;
+    // The next call starts at 1×.
+    _zoomTimer?.cancel();
+    cameraZoom.value = 1.0;
+    _zoomSent = 1.0;
     final future = _performTeardown();
     _teardownInFlight = future;
     unawaited(future.whenComplete(() {

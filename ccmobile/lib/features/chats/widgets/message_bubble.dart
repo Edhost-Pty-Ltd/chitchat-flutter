@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 
 import '../../../core/media/video_edit.dart';
+import '../../../core/platform/desktop_files.dart';
 import '../../../core/utils/link_preview.dart';
 
 import 'package:chat_bubbles/chat_bubbles.dart';
@@ -16,7 +18,6 @@ import 'package:just_audio/just_audio.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:material_ui/material_ui.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/brand_config.dart';
@@ -33,7 +34,7 @@ import '../../media/screens/chat_media_viewer.dart';
 import '../../calendar/data/meeting_repository.dart' show meetingProvider, meetingWebUrl;
 import '../../calendar/widgets/meeting_share.dart';
 import '../providers/chat_providers.dart'
-    show messagesProvider, PendingUpload, uploadQueueProvider;
+    show anonymousExpiryProvider, chatInfoProvider, messagesProvider, PendingUpload, uploadQueueProvider;
 import '../../media/widgets/storage_image.dart';
 import '../../../core/widgets/avatar.dart';
 import '../../contacts/data/contacts_repository.dart';
@@ -46,6 +47,7 @@ import '../providers/voice_playback.dart';
 import 'composer.dart' show composerProvider;
 import 'delivery_ticks.dart';
 import 'task_list.dart';
+import '../../business/widgets/order_widgets.dart' show OrderMessageCard;
 import '../../calendar/widgets/reminder_card.dart';
 import 'voice_note.dart' show VoicePlayback, WaveformPainter;
 import '../../../core/widgets/app_sheet.dart';
@@ -141,6 +143,14 @@ class SenderLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (uid == 'anonymous') {
+      final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+      return Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.theater_comedy_outlined, size: 15, color: muted),
+        const SizedBox(width: 5),
+        Text('Anonymous', style: TextStyle(color: muted, fontWeight: FontWeight.w700, fontSize: 13.5, fontStyle: FontStyle.italic)),
+      ]);
+    }
     final saved = ref.watch(savedNameProvider(uid));
     final profile = ref.watch(userProfileProvider(uid)).value;
     final colour = _senderColour(uid);
@@ -596,6 +606,8 @@ class MessageBubble extends ConsumerWidget {
     if (m.type == MessageType.text &&
         !m.forwarded &&
         !m.isAutoReply &&
+        !m.isHidden &&
+        !(isMine && m.senderId == 'anonymous') &&
         m.statusReply == null) {
       final sender = _named ? ref.watch(displayNameProvider(m.senderId)) : null;
       return _TextBubble(
@@ -1788,6 +1800,9 @@ class _RichBubble extends ConsumerWidget {
                       ),
                     ),
                   ),
+                if (m.isHidden) _HiddenTag(message: m, onDark: isMine && dark),
+                if (isMine && m.senderId == 'anonymous')
+                  _AnonymousMineTag(message: m, colour: meta),
                 if (m.statusReply != null)
                   _StatusQuote(status: m.statusReply!, onDark: isMine && dark),
                 _richBody(context, ref, m),
@@ -1876,14 +1891,12 @@ class _RichBubble extends ConsumerWidget {
                         .toList();
                 final items = all.any((x) => x.id == m.id) ? all : [m];
                 Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ChatMediaViewer(
-                      items: items,
-                      initial: items
-                          .indexWhere((x) => x.id == m.id)
-                          .clamp(0, items.length - 1),
-                      chatId: m.chatId,
-                    ),
+                  chatMediaViewerRoute(
+                    items: items,
+                    initial: items
+                        .indexWhere((x) => x.id == m.id)
+                        .clamp(0, items.length - 1),
+                    chatId: m.chatId,
                   ),
                 );
               },
@@ -1931,7 +1944,12 @@ class _RichBubble extends ConsumerWidget {
         );
 
       case MessageType.order:
-        return _OrderCard(order: m.order ?? const {}, fg: fg, meta: meta);
+        // Paid orders from a catalog (live status); older order requests.
+        final order = m.order ?? const <String, dynamic>{};
+        if (order['orderId'] is String) {
+          return OrderMessageCard(chatId: m.chatId, snapshot: order);
+        }
+        return _OrderCard(order: order, fg: fg, meta: meta);
 
       case MessageType.tasks:
         return TaskListCard(message: m);
@@ -2128,85 +2146,329 @@ class _CallRecord extends ConsumerWidget {
   }
 }
 
+/// "Sent anonymously · shown as yours for 9:41": after ten minutes this
+/// phone forgets the message is mine and shows it as everyone sees it.
+class _AnonymousMineTag extends ConsumerWidget {
+  const _AnonymousMineTag({required this.message, required this.colour});
+  final ChatMessage message;
+  final Color colour;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final at = ref.read(chatRepositoryProvider).myAnonymousSentAt(message.id);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.theater_comedy_rounded, size: 14, color: colour),
+        const SizedBox(width: 5),
+        Text('Sent anonymously', style: TextStyle(color: colour, fontSize: 12, fontWeight: FontWeight.w700)),
+        if (at != null)
+          CountdownText(
+            until: at.add(ChatRepository.anonymousMineFor),
+            prefix: ' · yours for ',
+            style: TextStyle(color: colour, fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]),
+            onDone: () => ref.read(anonymousExpiryProvider.notifier).bump(),
+          ),
+      ]),
+    );
+  }
+}
+
+/// "9:41" counting down to [until] (then [onDone], once).
+class CountdownText extends StatefulWidget {
+  const CountdownText({super.key, required this.until, this.prefix = '', this.style, this.onDone});
+  final DateTime until;
+  final String prefix;
+  final TextStyle? style;
+  final VoidCallback? onDone;
+  @override
+  State<CountdownText> createState() => _CountdownTextState();
+}
+
+class _CountdownTextState extends State<CountdownText> {
+  Timer? _t;
+  bool _fired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+      if (!_fired && !DateTime.now().isBefore(widget.until)) {
+        _fired = true;
+        _t?.cancel();
+        widget.onDone?.call();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = widget.until.difference(DateTime.now());
+    if (left.isNegative) return const SizedBox.shrink();
+    final m = left.inMinutes;
+    final sec = (left.inSeconds % 60).toString().padLeft(2, '0');
+    return Text('${widget.prefix}$m:$sec', style: widget.style);
+  }
+}
+
+/// On a hidden group message. The sender sees who it is hidden from; the
+/// people who got it only see that it is hidden (never from whom).
+class _HiddenTag extends ConsumerWidget {
+  const _HiddenTag({required this.message, required this.onDark});
+  final ChatMessage message;
+  final bool onDark;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    const violet = Color(0xFF7C3AED);
+    final fg = onDark ? Colors.white : violet;
+    final me = ref.watch(currentUidProvider);
+    final mine = message.senderId == me;
+    String label = message.replyTo != null ? 'Hidden reply' : 'Hidden message';
+    // Who it is hidden from shows on my phone for ten minutes only.
+    final until = message.createdAt?.add(ChatRepository.anonymousMineFor);
+    final recent = until != null && DateTime.now().isBefore(until);
+    if (mine && (recent || message.createdAt == null)) {
+      final members = ref.watch(chatInfoProvider(message.chatId)).value?.members ?? const <String>[];
+      final left = members.where((u) => !message.audience.contains(u)).toList();
+      if (left.isNotEmpty) {
+        final names = [for (final u in left.take(3)) ref.watch(displayNameProvider(u))];
+        final more = left.length > 3 ? ' +${left.length - 3}' : '';
+        label = 'Hidden from ${names.join(', ')}$more';
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: fg.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Ionicons.eyeOffOutline, size: 13, color: fg),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700)),
+          ),
+          if (mine && recent)
+            _RebuildAt(
+              until: until,
+              child: CountdownText(
+                until: until,
+                prefix: ' · ',
+                style: TextStyle(color: fg, fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Rebuilds its parent once at [until] (the hidden tag drops the names).
+class _RebuildAt extends StatefulWidget {
+  const _RebuildAt({required this.until, required this.child});
+  final DateTime until;
+  final Widget child;
+  @override
+  State<_RebuildAt> createState() => _RebuildAtState();
+}
+
+class _RebuildAtState extends State<_RebuildAt> {
+  Timer? _t;
+  @override
+  void initState() {
+    super.initState();
+    final left = widget.until.difference(DateTime.now());
+    _t = Timer(left.isNegative ? Duration.zero : left, () {
+      if (!mounted) return;
+      context.visitAncestorElements((e) {
+        if (e.widget is _HiddenTag) {
+          e.markNeedsBuild();
+          return false;
+        }
+        return true;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _StatusQuote extends ConsumerWidget {
   const _StatusQuote({required this.status, required this.onDark});
   final Map<String, dynamic> status;
   final bool onDark;
 
+  /// Decoded reply pictures, so scrolling does not decode them again.
+  static final _decoded = <String, Uint8List>{};
+
+  static Uint8List? _bytes(String? b64) {
+    if (b64 == null || b64.isEmpty) return null;
+    final hit = _decoded[b64];
+    if (hit != null) return hit;
+    try {
+      final bytes = base64Decode(b64);
+      if (_decoded.length > 80) _decoded.remove(_decoded.keys.first);
+      return _decoded[b64] = bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final fg = onDark ? Colors.white : Theme.of(context).colorScheme.onSurface;
+    final scheme = Theme.of(context).colorScheme;
+    final fg = onDark ? Colors.white : scheme.onSurface;
+    final accent = onDark ? Colors.white : scheme.primary;
     final ownerId = status['ownerId'] as String?;
     final statusId = status['statusId'] as String?;
     final type = status['type'] as String?;
     final mediaPath = status['mediaPath'] as String?;
-    final caption = status['caption'] as String?;
-    final text = status['text'] as String?;
+    final thumbPath = status['thumbPath'] as String?;
+    final caption = (status['caption'] as String?)?.trim();
+    final text = (status['text'] as String?)?.trim();
+    final bg = status['backgroundColor'];
+    final me = ref.watch(currentUidProvider);
+    final owner = ownerId == null
+        ? 'Status'
+        : ownerId == me
+            ? 'My status'
+            : '${ref.watch(displayNameProvider(ownerId))} · Status';
 
-    // Determine what to show as preview text
-    String previewText;
-    if (caption != null && caption.isNotEmpty) {
-      previewText = caption;
-    } else if (text != null && text.isNotEmpty) {
-      previewText = text;
-    } else {
-      previewText = switch (type) {
-        'image' => '📷 Photo',
-        'video' => '🎥 Video',
-        'voice' => '🎤 Voice status',
-        _ => 'Status',
-      };
+    final isVideo = type == 'video';
+    final label = (caption != null && caption.isNotEmpty)
+        ? caption
+        : (type == 'text' && text != null && text.isNotEmpty)
+            ? text
+            : switch (type) {
+                'image' => 'Photo',
+                'video' => 'Video',
+                'voice' => 'Voice status',
+                _ => 'Status',
+              };
+    final kindIcon = switch (type) {
+      'image' => Ionicons.camera,
+      'video' => Ionicons.videocam,
+      'voice' => Ionicons.mic,
+      _ => Ionicons.aperture,
+    };
+
+    // The picture: the copy kept on the reply first (it outlives the
+    // status), then the status's own files while they still exist.
+    final bytes = _bytes(status['thumb'] as String?);
+    Widget? picture;
+    if (bytes != null) {
+      picture = Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true);
+    } else if (type == 'image' && mediaPath != null) {
+      picture = StorageImage(thumbPath ?? mediaPath, fit: BoxFit.cover);
+    } else if (isVideo && thumbPath != null) {
+      picture = StorageImage(thumbPath, fit: BoxFit.cover);
+    } else if (type == 'text') {
+      picture = ColoredBox(
+        color: Color(bg is int ? bg : 0xFF128C7E),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Text(
+              text ?? '',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 7, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      );
+    } else if (isVideo || type == 'voice') {
+      picture = ColoredBox(
+        color: Color(bg is int ? bg : 0xFF1F2C34),
+        child: Icon(kindIcon, color: Colors.white70, size: 20),
+      );
     }
 
     return GestureDetector(
       onTap: ownerId != null && statusId != null
-          ? () => context.push(
-              Routes.statusViewer(ownerId, startStatusId: statusId),
-            )
+          ? () => context.push(Routes.statusViewer(ownerId, startStatusId: statusId))
           : null,
       child: Container(
         margin: const EdgeInsets.only(bottom: 6),
-        padding: const EdgeInsets.all(8),
+        constraints: const BoxConstraints(minWidth: 180),
         decoration: BoxDecoration(
-          color: fg.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(8),
+          color: fg.withValues(alpha: onDark ? 0.14 : 0.07),
+          borderRadius: BorderRadius.circular(10),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Every status reply starts with the status icon (Updates tab).
-            Icon(Ionicons.aperture, size: 16, color: fg),
-            Gap.w8,
-            // Show thumbnail for image/video statuses
-            if (mediaPath != null && (type == 'image' || type == 'video'))
-              Container(
-                margin: const EdgeInsets.only(right: 8),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: StorageImage(mediaPath, fit: BoxFit.cover),
+        clipBehavior: Clip.antiAlias,
+        child: IntrinsicHeight(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 4, color: accent),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        owner,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 3),
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(kindIcon, size: 13, color: fg.withValues(alpha: 0.65)),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: fg.withValues(alpha: 0.8), fontSize: 13),
+                          ),
+                        ),
+                      ]),
+                    ],
                   ),
                 ),
               ),
-            Flexible(
-              child: Text(
-                'Status · $previewText',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: fg, fontSize: 13),
-              ),
-            ),
-            if (ownerId != null && statusId != null) ...[
-              Gap.w4,
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 14,
-                color: fg.withValues(alpha: 0.5),
-              ),
+              if (picture != null)
+                SizedBox(
+                  width: 52,
+                  child: Stack(fit: StackFit.expand, children: [
+                    picture,
+                    if (isVideo)
+                      const Center(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: Colors.black45, shape: BoxShape.circle),
+                          child: Padding(
+                            padding: EdgeInsets.all(3),
+                            child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 16),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -2232,9 +2494,9 @@ class _FileTileState extends ConsumerState<_FileTile> {
       final file = await ref
           .read(mediaServiceProvider)
           .download(widget.media.path, fileName: widget.media.fileName);
-      final result = await OpenFilex.open(file.path);
-      if (result.type != ResultType.done && mounted) {
-        showSnack(context, 'No app on this phone can open this file');
+      final opened = await DesktopFiles.open(file.path);
+      if (!opened && mounted) {
+        showSnack(context, 'No app on this device can open this file');
       }
     } catch (e) {
       if (mounted) showError(context, e);

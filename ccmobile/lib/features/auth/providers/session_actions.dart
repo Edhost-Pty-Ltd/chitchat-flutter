@@ -32,6 +32,11 @@ class SessionActions {
     if (uid != null) {
       local.clearOwner(uid);
       local.kvRemove('claims:$uid');
+      // Chats kept on this phone (ChatArchive) go too, with the setting:
+      // signing in again starts without them.
+      local.kvRemove('keepChats:$uid');
+      local.kvRemove('keepSyncedAt:$uid');
+      local.kvClear('keepSince:$uid:');
     }
     local.kvClear('url:');
   }

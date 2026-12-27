@@ -26,8 +26,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1280, 720);
-  if (!window.Create(L"chitchat", origin, size)) {
+  // Same size as lib/app/bootstrap.dart _setUpDesktopWindow (window_manager
+  // then centres it), so the window does not jump on start.
+  Win32Window::Size size(1180, 780);
+  if (!window.Create(L"ChitChat", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

@@ -1,13 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:open_filex/open_filex.dart';
 
 import '../../../core/storage/media_service.dart';
+import '../../../core/platform/desktop_files.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/state_views.dart';
-import '../../media/screens/media_viewer_screen.dart';
+import '../../media/screens/chat_media_viewer.dart' show chatMediaViewerRoute;
 import '../../media/widgets/storage_image.dart';
 import '../data/chat_repository.dart';
 import '../domain/chat_models.dart';
@@ -51,9 +51,8 @@ class ChatMediaScreen extends ConsumerWidget {
                         final isVideo = m.type == MessageType.video;
                         final preview = isVideo ? m.media!.thumbPath : m.media!.path;
                         return GestureDetector(
-                          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                            builder: (_) => MediaViewerScreen(path: m.media!.path, isVideo: isVideo, caption: m.text),
-                          )),
+                          // The same viewer as the chat: swipe between them, swipe down to close.
+                          onTap: () => Navigator.of(context).push(chatMediaViewerRoute(items: visual, initial: i, chatId: chatId)),
                           child: Stack(fit: StackFit.expand, children: [
                             if (preview != null)
                               StorageImage(preview)
@@ -106,8 +105,8 @@ class _DocTile extends ConsumerWidget {
           label: 'Downloading...',
         );
         if (file == null) return;
-        final result = await OpenFilex.open(file.path);
-        if (result.type != ResultType.done && context.mounted) showSnack(context, 'No app on this phone can open this file');
+        final opened = await DesktopFiles.open(file.path);
+        if (!opened && context.mounted) showSnack(context, 'No app on this device can open this file');
       },
     );
   }

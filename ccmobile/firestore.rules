@@ -66,8 +66,9 @@ service cloud.firestore {
 
       match /private/{doc} {
         allow read: if isMe(uid);
-        // private/face is written by confirmFaceVerification only.
-        allow write: if isMe(uid) && !isCompanion() && doc != 'face';
+        // private/face is written by confirmFaceVerification only, and
+        // private/plan by setBusinessPlan (plans.service.ts).
+        allow write: if isMe(uid) && !isCompanion() && doc != 'face' && doc != 'plan';
       }
 
       match /devices/{deviceId} {
@@ -92,8 +93,9 @@ service cloud.firestore {
         allow read: if isMe(uid);
         allow create, delete: if false;
         allow update: if isMe(uid)
-          && onlyChanged(['pinned', 'archived', 'mutedUntil', 'hidden', 'clearedAt', 'unreadCount', 'labelIds', 'lastReadAt', 'privateReadAt'])
+          && onlyChanged(['pinned', 'archived', 'mutedUntil', 'hidden', 'clearedAt', 'unreadCount', 'labelIds', 'lastReadAt', 'privateReadAt', 'mentioned'])
           && (!('unreadCount' in changed()) || request.resource.data.unreadCount == 0)
+          && (!('mentioned' in changed()) || request.resource.data.mentioned == false)
           && (!('privateReadAt' in changed()) || request.resource.data.privateReadAt == request.time)
           && (!('clearedAt' in changed()) || request.resource.data.clearedAt == request.time);
       }
@@ -170,6 +172,99 @@ service cloud.firestore {
       allow write: if false; // createDirectChat / createGroup / updateGroup ...
 
       match /pastMembers/{uid} { allow read: if isMember(chatId); allow write: if false; }
+
+      // Hidden group messages (chat_repository.dart sendHidden): text only the
+      // audience receives. Members outside it cannot read, list or learn of
+      // them; replies to one keep its audience. Functions do the previews
+      // and pushes for the audience only (onHiddenMessageCreated).
+      match /hidden/{messageId} {
+        function hm() { return request.resource.data; }
+        function inAudience() { return isMember(chatId) && me() in resource.data.audience; }
+        function ownKey(field) {
+          return request.resource.data.get(field, {}).diff(resource.data.get(field, {})).affectedKeys().hasOnly([me()]);
+        }
+        function stamped(field) {
+          return !(field in changed())
+            || (ownKey(field) && !(me() in resource.data.get(field, {})) && request.resource.data[field][me()] == request.time);
+        }
+        allow read: if inAudience();
+        allow delete: if false;
+        allow create: if isMember(chatId) && registered()
+          && chatDoc(chatId).type == 'group'
+          && hm().keys().hasOnly(['senderId', 'type', 'text', 'media', 'albumId', 'replyTo', 'audience', 'mentions', 'createdAt', 'deliveredTo', 'readBy', 'reactions'])
+          && (hm().get('mentions', null) == null || (hm().mentions is list && hm().mentions.size() <= 50 && hm().mentions.hasOnly(hm().audience)))
+          && hm().senderId == me() && hm().type in ['text', 'image', 'video', 'voice', 'file']
+          // Text needs words; photos, videos, documents and voice notes a file
+          // in this chat's folders (the caption may be empty).
+          && (hm().type == 'text'
+              ? (str(hm().text, 8192) && hm().text.size() > 0)
+              : (optStr(hm().get('text', null), 8192) && hm().media is map && hm().media.path is string
+                 && hm().media.path.matches('^chats/' + chatId + '/(media|voice)/.+')))
+          && optStr(hm().get('albumId', null), 64)
+          && hm().audience is list && me() in hm().audience
+          && hm().audience.size() >= 2 && hm().audience.size() <= 1024
+          && hm().audience.hasOnly(chatDoc(chatId).members)
+          && hm().createdAt == request.time
+          && hm().deliveredTo == {} && hm().readBy == {} && hm().reactions == {}
+          && (chatDoc(chatId).get('settings', {}).get('onlyAdminsCanSend', false) == false || me() in chatDoc(chatId).admins)
+          // A reply to a hidden message goes to exactly its audience.
+          && (hm().get('replyTo', null) == null || !exists(/databases/$(database)/documents/chats/$(chatId)/hidden/$(hm().replyTo.messageId))
+              || get(/databases/$(database)/documents/chats/$(chatId)/hidden/$(hm().replyTo.messageId)).data.audience.toSet() == hm().audience.toSet());
+        allow update: if inAudience() && (
+          (onlyChanged(['deliveredTo', 'readBy']) && resource.data.senderId != me() && stamped('deliveredTo') && stamped('readBy'))
+          || (onlyChanged(['reactions']) && ownKey('reactions')
+            && (!(me() in request.resource.data.reactions) || str(request.resource.data.reactions[me()], 16)))
+          || (onlyChanged(['deletedFor'])
+            && request.resource.data.deletedFor.toSet().difference(resource.data.get('deletedFor', []).toSet()) == [me()].toSet())
+          || (resource.data.senderId == me() && resource.data.get('deletedForEveryone', false) == false
+            && onlyChanged(['text', 'edited', 'editedAt'])
+            && str(request.resource.data.text, 8192) && request.resource.data.text.size() > 0
+            && request.resource.data.edited == true && request.resource.data.editedAt == request.time)
+          || (resource.data.senderId == me()
+            && onlyChanged(['deletedForEveryone', 'deletedAt', 'text', 'media', 'location', 'contact', 'poll', 'catalogItem', 'order', 'replyTo', 'reminder'])
+            && request.resource.data.deletedForEveryone == true && request.resource.data.deletedAt == request.time
+            && request.resource.data.get('text', null) == null)
+        );
+      }
+
+      // Orders from a business catalog (features/business/data/shop_orders.dart).
+      // The customer places it, paid, with the business in this chat; after
+      // that only the status moves: the business sets any step, the customer
+      // may only cancel while it is still pending.
+      match /orders/{orderId} {
+        function order() { return request.resource.data; }
+        function statuses() { return ['pending', 'confirmed', 'processing', 'shipped', 'outForDelivery', 'delivered', 'cancelled']; }
+        allow read: if isMember(chatId);
+        allow delete: if false;
+        allow create: if isMember(chatId)
+          && order().keys().hasOnly(['customerId', 'customerName', 'sellerId', 'sellerName', 'items', 'subtotal', 'deliveryFee',
+'total', 'currency', 'status', 'payment', 'deliveryAddress', 'deliveryLocation', 'deliveryNotes',
+                                     'createdAt', 'updatedAt', 'statusAt'])
+          && order().customerId == me()
+          && order().sellerId is string && order().sellerId != me()
+          && order().sellerId in chatDoc(chatId).members
+          && str(order().customerName, 100) && str(order().sellerName, 100)
+          && order().items is list && order().items.size() > 0 && order().items.size() <= 50
+          && order().subtotal is number && order().deliveryFee is number && order().total is number
+          && order().total >= 0
+          && order().status == 'pending'
+          && order().payment is map
+          && optStr(order().get('deliveryAddress', null), 500)
+          && optStr(order().get('deliveryNotes', null), 500)
+          && (order().get('deliveryLocation', null) == null
+              || (order().deliveryLocation.keys().hasOnly(['lat', 'lng'])
+                  && order().deliveryLocation.lat is number && order().deliveryLocation.lng is number))
+          && order().createdAt == request.time && order().updatedAt == request.time
+          && order().statusAt is map && order().statusAt.keys().hasOnly(['pending']);
+        allow update: if isMember(chatId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'statusAt'])
+          && order().status in statuses()
+          && order().updatedAt == request.time
+          && (
+            me() == resource.data.sellerId
+            || (me() == resource.data.customerId && resource.data.status == 'pending' && order().status == 'cancelled')
+          );
+      }
 
       // Live location (a location message with location.live): where the
       // sharer is now. Only the sharer writes it, while it lasts (up to 8 h).

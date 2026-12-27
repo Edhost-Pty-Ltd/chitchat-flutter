@@ -109,9 +109,17 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
     state = state.copyWith(loadingId: m.id);
     try {
       await _configureSession();
-      final url = await ref.read(mediaServiceProvider).url(path);
-      if (generation != _generation) return;
-      final source = await _sourceFor(path, url);
+      // Downloaded before: play the file (it still plays after the server
+      // has deleted the note, for chats kept on this phone).
+      final kept = await keptVoiceNote(path);
+      final AudioSource source;
+      if (kept != null) {
+        source = AudioSource.uri(Uri.file(kept.path), tag: path);
+      } else {
+        final url = await ref.read(mediaServiceProvider).url(path);
+        if (generation != _generation) return;
+        source = await _sourceFor(path, url);
+      }
       if (generation != _generation) return;
       await _player.setAudioSources([source], initialPosition: from);
       if (generation != _generation) return;
@@ -257,10 +265,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
       return AudioSource.uri(Uri.parse(url), tag: tag ?? storagePath);
     }
     try {
-      final dir = await _cacheDir();
-      // Stable file name: last path segment without the query string.
-      final name = storagePath.split('/').last.split('?').first;
-      final file = File('${dir.path}/${storagePath.hashCode.abs()}_$name');
+      final file = await _voiceFile(storagePath);
       if (!await file.exists()) {
         final client = HttpClient();
         final req = await client.getUrl(Uri.parse(url));
@@ -280,6 +285,46 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
       debugPrint('[voice] cache write failed: $e');
     }
     return AudioSource.uri(Uri.parse(url), tag: tag ?? storagePath);
+  }
+
+  /// The voice-note file for [storagePath] (it may not exist yet).
+  static Future<File> _voiceFile(String storagePath) async {
+    final dir = await _cacheDir();
+    // Stable file name: last path segment without the query string.
+    final name = storagePath.split('/').last.split('?').first;
+    return File('${dir.path}/${storagePath.hashCode.abs()}_$name');
+  }
+
+  /// Where the voice note for [storagePath] is kept (restoring a backup).
+  static Future<File> voiceNoteFile(String storagePath) => _voiceFile(storagePath);
+
+  /// The downloaded voice note, if it is on this phone.
+  static Future<File?> keptVoiceNote(String storagePath) async {
+    if (kIsWeb || PlatformInfo.isWeb) return null;
+    try {
+      final f = await _voiceFile(storagePath);
+      return await f.exists() ? f : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Download a voice note into the cache now (chats kept on this phone).
+  static Future<void> keepVoiceNote(String storagePath, String url) async {
+    if (kIsWeb || PlatformInfo.isWeb) return;
+    final file = await _voiceFile(storagePath);
+    if (await file.exists()) return;
+    final client = HttpClient();
+    try {
+      final res = await (await client.getUrl(Uri.parse(url))).close();
+      if (res.statusCode != 200) return;
+      await file.parent.create(recursive: true);
+      final tmp = File('${file.path}.part');
+      await res.pipe(tmp.openWrite());
+      await tmp.rename(file.path);
+    } finally {
+      client.close();
+    }
   }
 
   static Future<Directory> _cacheDir() async {

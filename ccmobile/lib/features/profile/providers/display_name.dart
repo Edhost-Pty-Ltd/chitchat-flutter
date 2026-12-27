@@ -10,6 +10,8 @@ import '../data/profile_repository.dart';
 /// phone number. The name they registered with is used only when their number
 /// is not known (it never replaces the number of an unsaved person).
 final displayNameProvider = Provider.family<String, String>((ref, uid) {
+  // Anonymous group messages (no name, photo or number).
+  if (uid == 'anonymous') return 'Anonymous';
   // Me: what I saved my own number as, else my profile name.
   if (uid.isNotEmpty && uid == ref.watch(currentUidProvider)) {
     ref.watch(contactsProvider); // refreshed with the phone book

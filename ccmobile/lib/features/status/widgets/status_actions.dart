@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/platform/desktop_files.dart';
 import '../../../core/storage/media_service.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../chats/data/chat_repository.dart';
@@ -26,6 +28,19 @@ abstract final class StatusActions {
   /// Into the phone's gallery (Photos on iPhone), photos and videos.
   static Future<void> save(BuildContext context, WidgetRef ref, StatusItem s) async {
     if (s.isText || s.isVoice || s.mediaPath == null) return;
+    // Windows / Linux: no photo library plugin; save into Downloads/ChitChat.
+    if (DesktopFiles.savesToDownloads) {
+      final saved = await runWithProgress<bool>(context, () async {
+        final f = await _file(ref, s);
+        if (f == null) return false;
+        await DesktopFiles.saveToDownloads(f, name: 'ChitChat_status_${s.id}');
+        return true;
+      }, label: 'Saving...');
+      if (!context.mounted) return;
+      if (saved == true) showSnack(context, 'Saved to Downloads › ChitChat');
+      if (saved == false) showSnack(context, 'This status could not be saved.', error: true);
+      return;
+    }
     final perm = await PhotoManager.requestPermissionExtend(
       requestOption: const PermissionRequestOption(iosAccessLevel: IosAccessLevel.addOnly),
     );
@@ -54,7 +69,12 @@ abstract final class StatusActions {
   }
 
   /// To up to five chats, as a normal message (photo, video, voice or text).
-  static Future<void> forward(BuildContext context, WidgetRef ref, StatusItem s) async {
+  static Future<void> forward(BuildContext context, WidgetRef ref, StatusItem s) =>
+      forwardAll(context, ref, [s]);
+
+  /// Several statuses to the same chats (picked once), oldest first.
+  static Future<void> forwardAll(BuildContext context, WidgetRef ref, List<StatusItem> items) async {
+    if (items.isEmpty) return;
     final targets = await Navigator.of(context, rootNavigator: true).push<List<String>>(
       MaterialPageRoute(builder: (_) => const ForwardScreen()),
     );
@@ -62,23 +82,55 @@ abstract final class StatusActions {
     final uid = ref.read(currentUidProvider);
     if (uid == null) return;
     final sent = await runWithProgress<int>(context, () async {
-      if (s.isText) {
-        final text = (s.text ?? '').trim();
-        if (text.isEmpty) return 0;
-        await Future.wait(targets.map((c) => ref.read(chatRepositoryProvider).sendText(c, uid, text)));
-        return targets.length;
+      var any = false;
+      for (final s in items) {
+        if (s.isText) {
+          final text = (s.text ?? '').trim();
+          if (text.isEmpty) continue;
+          await Future.wait(targets.map((c) => ref.read(chatRepositoryProvider).sendText(c, uid, text)));
+          any = true;
+          continue;
+        }
+        final f = await _file(ref, s);
+        if (f == null) continue;
+        final queue = ref.read(uploadQueueProvider.notifier);
+        final type = s.isVideo ? MessageType.video : s.isVoice ? MessageType.voice : MessageType.image;
+        for (final c in targets) {
+          unawaited(queue.enqueue(chatId: c, file: f, type: type, caption: s.caption, durationMs: s.durationMs));
+        }
+        any = true;
       }
-      final f = await _file(ref, s);
-      if (f == null) return 0;
-      final queue = ref.read(uploadQueueProvider.notifier);
-      final type = s.isVideo ? MessageType.video : s.isVoice ? MessageType.voice : MessageType.image;
-      for (final c in targets) {
-        unawaited(queue.enqueue(chatId: c, file: f, type: type, caption: s.caption, durationMs: s.durationMs));
-      }
-      return targets.length;
+      return any ? targets.length : 0;
     }, label: 'Forwarding...');
     if (sent != null && sent > 0 && context.mounted) {
       showSnack(context, 'Forwarded to $sent ${sent == 1 ? 'chat' : 'chats'}');
     }
+  }
+
+  /// To other apps through the system share sheet (photos, videos, voice
+  /// notes as files; text statuses as text).
+  static Future<void> shareAll(BuildContext context, WidgetRef ref, List<StatusItem> items) async {
+    if (items.isEmpty) return;
+    final box = context.findRenderObject() as RenderBox?;
+    final files = await runWithProgress<List<File>>(context, () async {
+      final out = <File>[];
+      for (final s in items) {
+        if (s.mediaPath == null) continue;
+        final f = await _file(ref, s);
+        if (f != null) out.add(f);
+      }
+      return out;
+    }, label: 'Preparing...');
+    if (files == null || !context.mounted) return;
+    final texts = [for (final s in items) if (s.isText && (s.text ?? '').trim().isNotEmpty) s.text!.trim()];
+    if (files.isEmpty && texts.isEmpty) {
+      showSnack(context, 'Nothing to share', error: true);
+      return;
+    }
+    await SharePlus.instance.share(ShareParams(
+      files: [for (final f in files) XFile(f.path)],
+      text: texts.isEmpty ? null : texts.join('\n\n'),
+      sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+    ));
   }
 }

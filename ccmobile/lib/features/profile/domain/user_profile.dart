@@ -152,7 +152,7 @@ abstract class UserProfile with _$UserProfile {
         lastName: readString(m['lastName']),
         about: readString(m['about']),
         photoPath: readString(m['photoPath']),
-        accountType: readString(m['accountType']) ?? 'personal',
+        accountType: _kindOf(m),
         business: m['business'] is Map ? BusinessInfo.fromMap(readMap(m['business'])) : null,
         privacy: PublicPrivacy.fromMap(readMap(m['privacyPublic'])),
         identityVerified: readBool(m['identityVerified'], true),
@@ -160,6 +160,14 @@ abstract class UserProfile with _$UserProfile {
       );
 
   bool get isBusiness => accountType == 'business';
+
+  /// A business account signed in to ChitChat Messenger is a personal one
+  /// until it signs in to Business again (activeApp is the app in use now).
+  static String _kindOf(Map<String, dynamic> m) {
+    final kind = readString(m['accountType']) ?? 'personal';
+    if (kind == 'business' && readString(m['activeApp']) == 'messenger') return 'personal';
+    return kind;
+  }
 
   /// Never show a uid as a name; fall back to the phone number (RN notificationName).
   String get bestName => displayName.trim().isNotEmpty ? displayName.trim() : (phoneNumber ?? 'Unknown');

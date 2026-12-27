@@ -8,6 +8,7 @@ import '../../app/brand_config.dart';
 import '../../core/firebase/firebase_providers.dart';
 import '../../core/routing/routes.dart';
 import '../../features/auth/providers/session_actions.dart';
+import '../../features/notifications/services/push_service.dart';
 
 /// One account, one app: a phone number is signed in to ChitChat Messenger
 /// or ChitChat Business, never both at once.
@@ -41,6 +42,10 @@ class ForceLogoutService {
 
     _userSub = db.collection('users').doc(uid).snapshots().listen(
       (snap) {
+        // Only the server's copy counts. The offline cache can still hold
+        // the document from before this sign-in (activeApp = the other app)
+        // and would sign out the session that just took over.
+        if (snap.metadata.isFromCache) return;
         final active = snap.data()?['activeApp'];
         if (active is String && active.isNotEmpty && active != myApp) {
           _forceLogout(
@@ -62,8 +67,25 @@ class ForceLogoutService {
         .snapshots()
         .listen(
           (snap) {
+            if (snap.metadata.isFromCache) return;
             final data = snap.data();
             if (data == null || data['forceLogout'] != true) return;
+            // A flag from before this sign-in is left over from the last
+            // time this app was signed out here (the app was closed, so it
+            // could not clear its row). This sign-in is the newest; clear it.
+            if (_staleFlag(data)) {
+              unawaited(snap.reference.update({
+                'forceLogout': FieldValue.delete(),
+                'logoutReason': FieldValue.delete(),
+                'loggedInOn': FieldValue.delete(),
+                'loggedOutAt': FieldValue.delete(),
+              }).then((_) {
+                // The row could not be written while it was flagged; save
+                // this sign-in's push tokens now.
+                return _ref.read(pushServiceProvider).registerDevice(uid);
+              }).catchError((Object e) => debugPrint('[forceLogout] clear failed: $e')));
+              return;
+            }
             final where = data['loggedInOn'] as String? ?? 'another phone';
             _forceLogout(
               'Signed in on another phone',
@@ -73,6 +95,14 @@ class ForceLogoutService {
           onError: (Object e) =>
               debugPrint('[forceLogout] device listener stopped: $e'),
         );
+  }
+
+  /// Whether the device's forceLogout was set before this sign-in.
+  bool _staleFlag(Map<String, dynamic> data) {
+    final at = data['loggedOutAt'];
+    final signedIn = _ref.read(firebaseAuthProvider).currentUser?.metadata.lastSignInTime;
+    if (at is! Timestamp || signedIn == null) return false;
+    return at.toDate().isBefore(signedIn.subtract(const Duration(seconds: 2)));
   }
 
   void stopListening() {

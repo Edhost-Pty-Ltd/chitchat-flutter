@@ -181,7 +181,10 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
       },
       child: Scaffold(
         backgroundColor: _callBg,
-        body: ValueListenableBuilder<int>(
+        // Pinch anywhere to zoom my camera (the others see it live).
+        body: _PinchZoom(
+          enabled: session.cameraEnabled && session.phase != CallPhase.ended && DesktopCallScope.maybeOf(context) == null,
+          child: ValueListenableBuilder<int>(
           valueListenable: controller.roomVersion,
           builder: (context, _, _) {
             final room = controller.currentRoom();
@@ -353,13 +356,110 @@ class _CallScreenState extends ConsumerState<CallScreen> with SingleTickerProvid
               ]),
             );
           },
-        ),
+        )),
       ),
     );
-
     // Desktop and wide browsers: the router shows this inside a floating,
     // movable call window (widgets/desktop_call_panel.dart).
     return screen;
+  }
+}
+
+// ── Pinch to zoom my camera ───────────────────────────────────────────────────
+
+/// Two fingers zoom my camera (front or back) up to the phone's maximum; the
+/// zoom is applied to the captured picture, so everyone on the call sees it.
+/// A pointer listener, so taps, swipes and the draggable tile still work.
+/// Shows "2.4×" while zoomed; tap it to go back to 1×.
+class _PinchZoom extends ConsumerStatefulWidget {
+  const _PinchZoom({required this.enabled, required this.child});
+  final bool enabled;
+  final Widget child;
+
+  @override
+  ConsumerState<_PinchZoom> createState() => _PinchZoomState();
+}
+
+class _PinchZoomState extends ConsumerState<_PinchZoom> {
+  final _points = <int, Offset>{};
+  double? _startDistance;
+  double _startZoom = 1;
+
+  double _distance() {
+    final p = _points.values.take(2).toList();
+    return (p[0] - p[1]).distance;
+  }
+
+  void _update() {
+    final c = ref.read(callControllerProvider.notifier);
+    if (!widget.enabled || _points.length < 2) {
+      _startDistance = null;
+      return;
+    }
+    final d = _distance();
+    if (_startDistance == null) {
+      _startDistance = d;
+      _startZoom = c.cameraZoom.value;
+      return;
+    }
+    if (_startDistance! < 20) return;
+    c.setCameraZoom(_startZoom * d / _startDistance!);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ref.read(callControllerProvider.notifier);
+    return Stack(fit: StackFit.expand, children: [
+      Listener(
+        onPointerDown: (e) {
+          _points[e.pointer] = e.position;
+          _update();
+        },
+        onPointerMove: (e) {
+          if (!_points.containsKey(e.pointer)) return;
+          _points[e.pointer] = e.position;
+          _update();
+        },
+        onPointerUp: (e) {
+          _points.remove(e.pointer);
+          _startDistance = null;
+        },
+        onPointerCancel: (e) {
+          _points.remove(e.pointer);
+          _startDistance = null;
+        },
+        child: widget.child,
+      ),
+      if (widget.enabled)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 190,
+          child: ValueListenableBuilder<double>(
+            valueListenable: c.cameraZoom,
+            builder: (context, z, _) => AnimatedOpacity(
+              opacity: z > 1.01 ? 1 : 0,
+              duration: const Duration(milliseconds: 180),
+              child: Center(
+                child: IgnorePointer(
+                  ignoring: z <= 1.01,
+                  child: GestureDetector(
+                    onTap: () => c.setCameraZoom(1),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(16)),
+                      child: Text(
+                        '${z.toStringAsFixed(z >= 10 ? 0 : 1)}×',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 

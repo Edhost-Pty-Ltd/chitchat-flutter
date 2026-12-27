@@ -28,6 +28,7 @@ Stream<List<T>> cachedQuery<T>({
   int Function(Map<String, dynamic> data)? sortKey,
   int? cacheLimit,
   bool includeMetadataChanges = false,
+  void Function(List<QueryDocumentSnapshot<Map<String, dynamic>>> docs)? onServer,
 }) {
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? sub;
   Timer? debounce;
@@ -54,6 +55,7 @@ Stream<List<T>> cachedQuery<T>({
           if (fromCache && q.docs.isEmpty && hasCache) return;
           out.add([for (final d in q.docs) decode(d.id, d.data(), pending: d.metadata.hasPendingWrites)]);
           if (fromCache) return;
+          onServer?.call(q.docs);
           hasCache = true;
           final rows = [
             for (final d in q.docs.take(cacheLimit ?? q.docs.length))

@@ -1,18 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/firebase/firebase_providers.dart';
-import '../../../core/routing/routes.dart';
 
-import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/state_views.dart';
-import '../../chats/data/chat_repository.dart';
 import '../../media/widgets/storage_image.dart';
 import '../../profile/domain/user_profile.dart';
 import '../../profile/providers/display_name.dart';
+import '../../../core/utils/formatters.dart';
 import '../data/business_repository.dart';
+import '../domain/shop_order.dart';
+import 'shop_checkout_screen.dart';
 import '../../../core/widgets/app_sheet.dart';
 
 // ─── Cart state ──────────────────────────────────────────────────────────────
@@ -69,9 +67,13 @@ class BusinessCatalogScreen extends ConsumerStatefulWidget {
     super.key,
     required this.ownerUid,
     this.ownerProfile,
+    this.chatId,
   });
   final String ownerUid;
   final UserProfile? ownerProfile;
+
+  /// The chat with this business, when opened from it (orders go there).
+  final String? chatId;
 
   @override
   ConsumerState<BusinessCatalogScreen> createState() =>
@@ -276,7 +278,7 @@ class _BusinessCatalogScreenState extends ConsumerState<BusinessCatalogScreen> {
                       ),
                       alignment: Alignment.center,
                       child: Text(
-                        'View order request ($cartTotal)',
+                        'View cart ($cartTotal)',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
@@ -298,8 +300,36 @@ class _BusinessCatalogScreenState extends ConsumerState<BusinessCatalogScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) =>
-          _CartSheet(ownerUid: widget.ownerUid, ownerName: ownerName),
+      builder: (_) => _CartSheet(
+        ownerUid: widget.ownerUid,
+        ownerName: ownerName,
+        onCheckout: _checkout,
+      ),
+    );
+  }
+
+  /// From the cart to checkout and payment (shop_checkout_screen.dart).
+  void _checkout(List<CartEntry> cart) {
+    final cartNotifier = ref.read(_cartProvider.notifier);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ShopCheckoutScreen(
+          sellerId: widget.ownerUid,
+          chatId: widget.chatId,
+          items: [
+            for (final e in cart)
+              ShopOrderItem(
+                itemId: e.item.id,
+                name: e.item.name,
+                priceText: e.item.price,
+                unitPrice: parsePrice(e.item.price) ?? 0,
+                qty: e.qty,
+                imagePath: e.item.imagePath,
+              ),
+          ],
+          onPaid: cartNotifier.clear,
+        ),
+      ),
     );
   }
 
@@ -673,9 +703,10 @@ class _ItemDetailSheet extends ConsumerWidget {
 // ─── Cart sheet ───────────────────────────────────────────────────────────────
 
 class _CartSheet extends ConsumerWidget {
-  const _CartSheet({required this.ownerUid, required this.ownerName});
+  const _CartSheet({required this.ownerUid, required this.ownerName, required this.onCheckout});
   final String ownerUid;
   final String ownerName;
+  final void Function(List<CartEntry> cart) onCheckout;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -717,7 +748,7 @@ class _CartSheet extends ConsumerWidget {
                   Expanded(
                     child: Center(
                       child: Text(
-                        'Your order request',
+                        'Your cart',
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -840,16 +871,20 @@ class _CartSheet extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Business will provide total price',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+                    Row(children: [
+                      const Text(
+                        'Total',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                       ),
-                    ),
+                      const Spacer(),
+                      Text(
+                        formatCurrency(cart.fold<double>(0, (s, e) => s + (parsePrice(e.item.price) ?? 0) * e.qty)),
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: theme.colorScheme.primary),
+                      ),
+                    ]),
                     const SizedBox(height: 4),
                     Text(
-                      'By continuing, you agree to share your cart, profile name and phone number with the business so it can confirm your order and total price, including any tax, fees and discounts.',
+                      'Prices include VAT. Your name, number and order go to ${ownerName.isEmpty ? 'the business' : ownerName} so they can prepare and deliver it.',
                       style: TextStyle(
                         fontSize: 12,
                         color: theme.colorScheme.onSurfaceVariant,
@@ -863,15 +898,19 @@ class _CartSheet extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: FilledButton(
-                onPressed: () => _sendOrder(context, ref, cart),
+                onPressed: () {
+                  Navigator.pop(context); // the cart sheet
+                  onCheckout(cart);
+                },
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(50),
                   shape: StadiumBorder(),
                 ),
-                child: const Text(
-                  'Send order request',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                ),
+                child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(Ionicons.lockClosed, size: 17),
+                  SizedBox(width: 8),
+                  Text('Checkout', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                ]),
               ),
             ),
           ],
@@ -880,42 +919,4 @@ class _CartSheet extends ConsumerWidget {
     );
   }
 
-  Future<void> _sendOrder(
-    BuildContext context,
-    WidgetRef ref,
-    List<CartEntry> cart,
-  ) async {
-    final me = ref.read(currentUidProvider)!;
-    final repo = ref.read(chatRepositoryProvider);
-    final router = GoRouter.of(context);
-
-    final order = {
-      'items': [
-        for (final e in cart)
-          {
-            'id': e.item.id,
-            'name': e.item.name,
-            'price': e.item.price,
-            'qty': e.qty,
-            'imagePath': e.item.imagePath,
-          },
-      ],
-      'total': 'Pending',
-    };
-
-    final chatId = await runWithProgress(context, () async {
-      final id = await repo.openDirectChat(ownerUid);
-      await repo.sendOrder(id, me, order);
-      return id;
-    }, label: 'Sending order...');
-
-    if (chatId != null) {
-      ref.read(_cartProvider.notifier).clear();
-      if (context.mounted) {
-        Navigator.pop(context); // close cart sheet
-        Navigator.pop(context); // close catalog screen
-        router.push(Routes.chat(chatId));
-      }
-    }
-  }
 }

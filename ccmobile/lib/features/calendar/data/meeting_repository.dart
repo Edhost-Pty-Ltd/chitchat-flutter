@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/firebase/functions_api.dart';
+import '../../../core/platform/platform_info.dart';
 import '../../../core/storage/local_prefs.dart';
 import '../../../core/utils/firestore_parsing.dart';
 import '../../business/domain/business_hours.dart' show ensureTimeZones;
@@ -287,6 +288,9 @@ class MeetingRepository {
   /// 2 minutes and at the start, so the phone's own alarms would come twice:
   /// any scheduled earlier are cancelled.
   Future<void> syncMeetingReminders(List<Meeting> meetings) async {
+    // Desktop never schedules them (ChitChat Calendar messages instead), and
+    // the Windows plugin throws until it is initialised.
+    if (PlatformInfo.isDesktop) return;
     for (final m in meetings) {
       for (final minutes in {...m.reminders, ...kMeetingReminders}) {
         await _notifications.cancel(
@@ -325,7 +329,7 @@ class MeetingRepository {
   }
 
   Future<void> deleteReminder(String id) async {
-    await _notifications.cancel(id: _notificationId('reminder:$id'));
+    if (!PlatformInfo.isDesktop) await _notifications.cancel(id: _notificationId('reminder:$id'));
     await _saveReminders(reminders().where((r) => r.id != id).toList());
   }
 }

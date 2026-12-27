@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import '../../../core/widgets/avatar.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/ios_chrome.dart';
 import '../../auth/providers/session.dart';
+import '../../business/data/business_plan.dart';
 import '../../auth/providers/session_actions.dart';
 import '../../../core/widgets/app_sheet.dart';
 
@@ -45,6 +47,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final companion = ref.watch(isCompanionProvider);
 
     final business = [
+      if (brand.isBusiness && !companion)
+        const _Item(
+          Icons.workspace_premium_outlined,
+          'Subscription',
+          Routes.subscription,
+          keywords: 'plans premium cloud backup agents billing growth team',
+        ),
       if (brand.isBusiness && !companion)
         const _Item(
           Icons.storefront_outlined,
@@ -117,6 +126,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         Routes.notifications,
         keywords: 'sound',
       ),
+      if (!kIsWeb)
+        const _Item(
+          Icons.history_rounded,
+          'Chat history',
+          Routes.chatHistory,
+          keywords: 'keep save messages backup 72 hours',
+        ),
       const _Item(
         Icons.swap_vert_rounded,
         'Storage and data',
@@ -255,6 +271,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
               ),
+            // ChitChat Business: the plan, front and centre.
+            if (brand.isBusiness && !companion && _query.isEmpty)
+              const SliverToBoxAdapter(child: _PlanBanner()),
             SliverToBoxAdapter(child: rows(business)),
             SliverToBoxAdapter(child: rows(tools)),
             SliverToBoxAdapter(child: rows(account)),
@@ -395,6 +414,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Settings (Business app only): the current plan and the way to upgrade.
+class _PlanBanner extends ConsumerWidget {
+  const _PlanBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final plan = ref.watch(myPlanProvider).value ?? MyPlan.starter;
+    final paid = plan.tier != PlanTier.starter;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Material(
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => context.push(Routes.subscription),
+          child: Ink(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFF0EA5E9)]),
+            ),
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), shape: BoxShape.circle),
+                child: const Icon(Icons.workspace_premium_rounded, color: Color(0xFFFDE68A)),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${plan.info.name} plan', style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 2),
+                  Text(
+                    paid
+                        ? 'Cloud backup ${plan.info.backupGb} GB · up to ${plan.info.agents} agents'
+                        : 'Upgrade for cloud backup of your chats and more agents',
+                    style: const TextStyle(color: Colors.white70, fontSize: 13.5),
+                  ),
+                ]),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                child: Text(paid ? 'Manage' : 'Upgrade',
+                    style: const TextStyle(color: Color(0xFF4F46E5), fontWeight: FontWeight.w800, fontSize: 13)),
+              ),
+            ]),
           ),
         ),
       ),

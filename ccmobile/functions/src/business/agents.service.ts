@@ -35,6 +35,7 @@ import { AGENT_FACE_ENROLLMENT_SECRET, OTP_ALLOWED_REGIONS, REGION } from '../co
 import { consumeRateLimit } from '../security/security.service';
 import { normalizePhone, parse, requirePrimaryDevice, requireUid } from '../utils/validators';
 import { log, maskPhone } from '../utils/logger';
+import { PLANS, planOf } from './plans.service';
 
 export type MemberRole = 'owner' | 'admin' | 'agent';
 export type MemberStatus = 'provisioned' | 'active' | 'disabled' | 'removed';
@@ -384,6 +385,19 @@ export const addBusinessAgent = onCall(
             existing.get('businessId') === input.businessId
               ? 'This phone number is already registered to an agent on your team'
               : 'This person already belongs to another business team',
+          );
+        }
+        // The owner's plan sets how many agents the team may have.
+        const ownerId = business.get('ownerId') as string;
+        const plan = await planOf(ownerId);
+        const live = await tx.get(members(input.businessId).where('status', 'in', LIVE_STATUSES));
+        const agents = live.docs.filter((d) => d.id !== ownerId && d.id !== agentId && d.get('role') !== 'owner').length;
+        if (agents >= PLANS[plan].agents) {
+          const limit = PLANS[plan].agents;
+          throw new HttpsError(
+            'resource-exhausted',
+            `Your plan includes ${limit === 1 ? '1 agent' : `${limit} agents`}. Upgrade in Settings > Plans to add more.`,
+            { code: 'PLAN_AGENT_LIMIT', plan, limit },
           );
         }
         const wasEnrolled = memberSnap.get('faceEnrollmentStatus') === 'enrolled';

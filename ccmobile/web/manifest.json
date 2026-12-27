@@ -1,12 +1,12 @@
 {
-    "name": "chitchat",
-    "short_name": "chitchat",
+    "name": "ChitChat",
+    "short_name": "ChitChat",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#01010A",
+    "theme_color": "#0A2463",
+    "description": "ChitChat on the web: your chats, calls and contacts, linked to your phone.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

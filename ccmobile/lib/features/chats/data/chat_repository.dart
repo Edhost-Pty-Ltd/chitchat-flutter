@@ -16,6 +16,7 @@ import '../../../core/storage/local_db.dart';
 import '../../../core/storage/media_service.dart';
 import '../../../core/utils/content_filter.dart';
 import '../domain/chat_models.dart';
+import 'chat_archive.dart';
 import '../../../core/storage/chat_media_cache.dart';
 
 /// Everything a chat screen does with Firestore. Messages are written by the
@@ -30,7 +31,9 @@ class ChatRepository {
     this._filter, {
     LocalDb? local,
     this._owner,
+    this._archive,
   }) : _local = local ?? LocalDb.disabled();
+  final ChatArchive? _archive;
   final FirebaseFirestore _db;
   final LocalDb _local;
   final String? _owner;
@@ -41,6 +44,100 @@ class ChatRepository {
 
   CollectionReference<Map<String, dynamic>> _messages(String chatId) =>
       _db.collection('chats').doc(chatId).collection('messages');
+
+  /// Hidden group messages: only their audience can read them (rules).
+  CollectionReference<Map<String, dynamic>> _hidden(String chatId) =>
+      _db.collection('chats').doc(chatId).collection('hidden');
+
+  /// Ids of hidden messages seen so far, so the actions on a message id
+  /// (react, edit, delete, receipts) go to the right collection.
+  static final _hiddenIds = <String>{};
+
+  DocumentReference<Map<String, dynamic>> _msg(String chatId, String id) =>
+      _hiddenIds.contains(id) ? _hidden(chatId).doc(id) : _messages(chatId).doc(id);
+
+  /// The hidden messages of a group that I am in the audience of, newest first.
+  Stream<List<ChatMessage>> watchHidden(String chatId, String uid, {required int limit}) => _hidden(chatId)
+      .where('audience', arrayContains: uid)
+      .orderBy('createdAt', descending: true)
+      .limit(limit)
+      .snapshots(includeMetadataChanges: true)
+      .map((q) {
+        final list = [for (final d in q.docs) ChatMessage.fromDoc(chatId, d)];
+        _hiddenIds.addAll(list.map((m) => m.id));
+        return list;
+      });
+
+  /// Sender id of anonymous group messages (the real one stays on the server).
+  static const anonymousId = 'anonymous';
+  static final _myAnonymous = <String, DateTime>{};
+
+  /// One of my own anonymous messages, for its first [anonymousMineFor]
+  /// (remembered on this phone only, so it shows on my side of the chat).
+  bool isMyAnonymous(String messageId) => myAnonymousSentAt(messageId) != null;
+
+  /// Post in a group without my name, photo or number.
+  Future<void> sendAnonymous(String chatId, String text, {ChatMessage? replyTo}) async {
+    try {
+      final id = await _api.sendAnonymousMessage(chatId, _clean(text.trim()), replyTo: _reply(replyTo));
+      _rememberAnonymous(id);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  /// How long this phone shows an anonymous message as mine. After that it
+  /// looks like everyone else's ("Anonymous"), so a stolen or borrowed phone
+  /// does not give away who wrote it.
+  static const anonymousMineFor = Duration(minutes: 10);
+
+  void _rememberAnonymous(String id) {
+    _myAnonymous[id] = DateTime.now();
+    final owner = _owner;
+    if (owner != null) _local.kvSet('anonMine:$owner:$id', '${DateTime.now().millisecondsSinceEpoch}');
+  }
+
+  /// When I sent my anonymous message [messageId], while it still counts as
+  /// mine on this phone (null after [anonymousMineFor], or not mine).
+  DateTime? myAnonymousSentAt(String messageId) {
+    var at = _myAnonymous[messageId];
+    final owner = _owner;
+    if (at == null && owner != null) {
+      final ms = int.tryParse(_local.kvGet('anonMine:$owner:$messageId')?.value ?? '');
+      if (ms != null) at = _myAnonymous[messageId] = DateTime.fromMillisecondsSinceEpoch(ms);
+    }
+    if (at == null) return null;
+    if (DateTime.now().difference(at) >= anonymousMineFor) {
+      _myAnonymous.remove(messageId);
+      if (owner != null) _local.kvRemove('anonMine:$owner:$messageId');
+      return null;
+    }
+    return at;
+  }
+
+  /// A text only [audience] (the sender included) receives. A reply to a
+  /// hidden message goes to the same people ([replyTo]'s audience).
+  Future<void> sendHidden(
+    String chatId,
+    String senderId,
+    String text, {
+    required List<String> audience,
+    ChatMessage? replyTo,
+    List<String>? mentions,
+  }) {
+    final id = _hidden(chatId).doc().id;
+    _hiddenIds.add(id);
+    final people = {...audience, senderId}.toList();
+    return _hidden(chatId).doc(id).set({
+      ..._base(senderId, MessageType.text),
+      'text': _clean(text.trim()),
+      'replyTo': ?_reply(replyTo),
+      'audience': people,
+      // Only people who get it can be mentioned in it.
+      if (mentions != null && mentions.where(people.contains).isNotEmpty)
+        'mentions': mentions.where(people.contains).toList(),
+    });
+  }
   DocumentReference<Map<String, dynamic>> _inbox(String uid, String chatId) =>
       _db.collection('users').doc(uid).collection('inbox').doc(chatId);
 
@@ -107,11 +204,19 @@ class ChatRepository {
         .orderBy('createdAt', descending: true)
         .limit(limit);
     final owner = _owner;
+    // Chats kept on this phone: every server answer is saved too.
+    final archive = _archive;
+    void keep(List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
+      if (owner != null && archive != null) archive.record(owner, chatId, docs);
+    }
     if (owner == null || limit > cachedMessages) {
       return query
           .snapshots(includeMetadataChanges: true)
           .map(
-            (q) => q.docs.map((d) => ChatMessage.fromDoc(chatId, d)).toList(),
+            (q) {
+              if (!q.metadata.isFromCache) keep(q.docs);
+              return q.docs.map((d) => ChatMessage.fromDoc(chatId, d)).toList();
+            },
           );
     }
     return cachedQuery(
@@ -124,6 +229,7 @@ class ChatRepository {
       sortKey: (m) => _ms(m['createdAt']),
       cacheLimit: cachedMessages,
       includeMetadataChanges: true,
+      onServer: keep,
     );
   }
 
@@ -208,6 +314,8 @@ class ChatRepository {
     String? messageId,
     bool viewOnce = false,
     String? albumId,
+    List<String>? audience,
+    bool anonymous = false,
   }) async {
     final folder = switch (type) {
       MessageType.voice => 'chats/$chatId/voice',
@@ -233,6 +341,39 @@ class ChatRepository {
     // My own video stays on this phone: I never download it.
     if (type == MessageType.video) {
       unawaited(ChatMediaCache.instance.seed(uploaded.path, toUpload));
+    }
+    final mediaMap = MediaInfo(
+      path: uploaded.path,
+      thumbPath: thumbPath,
+      fileName: fileName,
+      size: uploaded.size,
+      mimeType: uploaded.mimeType,
+      durationMs: durationMs,
+      waveform: waveform ?? const [],
+    ).toMap();
+    final text = caption == null || caption.trim().isEmpty ? null : _clean(caption.trim());
+    // Group send modes: without my name, or only for some members.
+    if (anonymous) {
+      try {
+        final id = await _api.sendAnonymousMessage(chatId, text ?? '', replyTo: _reply(replyTo), type: type.name, media: mediaMap);
+        _rememberAnonymous(id);
+      } catch (e) {
+        fail(e);
+      }
+      return;
+    }
+    if (audience != null) {
+      final id = _hidden(chatId).doc().id;
+      _hiddenIds.add(id);
+      await _hidden(chatId).doc(id).set({
+        ..._base(senderId, type),
+        'text': text,
+        'media': mediaMap,
+        'replyTo': ?_reply(replyTo),
+        'albumId': ?albumId,
+        'audience': {...audience, senderId}.toList(),
+      });
+      return;
     }
     final id = messageId ?? newMessageId(chatId);
     await _messages(chatId).doc(id).set({
@@ -505,14 +646,15 @@ class ChatRepository {
 
   // ── Message actions ──
   Future<void> edit(String chatId, String messageId, String text) =>
-      _messages(chatId).doc(messageId).update({
+      _msg(chatId, messageId).update({
         'text': _clean(text.trim()),
         'edited': true,
         'editedAt': FieldValue.serverTimestamp(),
       });
 
   Future<void> deleteForEveryone(ChatMessage m) async {
-    await _messages(m.chatId).doc(m.id).update({
+    if (m.isHidden) _hiddenIds.add(m.id);
+    await _msg(m.chatId, m.id).update({
       'deletedForEveryone': true,
       'deletedAt': FieldValue.serverTimestamp(),
       'text': null,
@@ -528,7 +670,7 @@ class ChatRepository {
   }
 
   Future<void> deleteForMe(String chatId, String messageId, String uid) =>
-      _messages(chatId).doc(messageId).update({
+      _msg(chatId, messageId).update({
         'deletedFor': FieldValue.arrayUnion([uid]),
       });
 
@@ -560,8 +702,7 @@ class ChatRepository {
     String uid,
     String? emoji,
   ) =>
-      _messages(chatId)
-          .doc(messageId)
+      _msg(chatId, messageId)
           .update({'reactions.$uid': emoji ?? FieldValue.delete()});
 
   Future<void> vote(
@@ -614,14 +755,14 @@ class ChatRepository {
     }
     if (updates.isEmpty) return;
     final batch = _db.batch();
-    updates.forEach((id, u) => batch.update(_messages(chatId).doc(id), u));
+    updates.forEach((id, u) => batch.update(_msg(chatId, id), u));
     try {
       await batch.commit();
     } catch (_) {
       // One receipt already on the server (another device of mine, a stale
       // cache) fails the whole batch in the rules: send them one by one.
       await Future.wait([
-        for (final e in updates.entries) _messages(chatId).doc(e.key).update(e.value).catchError((_) {}),
+        for (final e in updates.entries) _msg(chatId, e.key).update(e.value).catchError((_) {}),
       ]);
     }
   }
@@ -645,6 +786,7 @@ class ChatRepository {
         m.senderId != uid && !m.isSystem && m.createdAt != null && (privateReadAt == null || m.createdAt!.isAfter(privateReadAt)));
     final row = <String, Object>{
       if (unread > 0) 'unreadCount': 0,
+      if (unread > 0) 'mentioned': false,
       if (!read && unseenFromOthers) 'privateReadAt': FieldValue.serverTimestamp(),
     };
     if (row.isNotEmpty) await _inbox(uid, chatId).update(row);
@@ -669,7 +811,7 @@ class ChatRepository {
 
   // ── Per-user chat state (inbox row) ──
   Future<void> markChatRead(String uid, String chatId) =>
-      _inbox(uid, chatId).update({'unreadCount': 0});
+      _inbox(uid, chatId).update({'unreadCount': 0, 'mentioned': false});
   Future<void> setPinned(String uid, String chatId, bool pinned) =>
       _inbox(uid, chatId).update({'pinned': pinned});
   Future<void> setArchived(String uid, String chatId, bool archived) =>
@@ -724,5 +866,6 @@ final chatRepositoryProvider = Provider<ChatRepository>(
     ref.watch(brandProvider).features.contentFilter,
     local: ref.watch(localDbProvider),
     owner: ref.watch(currentUidProvider),
+    archive: ref.watch(chatArchiveProvider),
   ),
 );

@@ -34,7 +34,8 @@
                 <string>INSendMessageIntent</string>
             </array>
             <!-- Accept anything shareable: images (including the in-memory image a
-                 screenshot shares from Markup), videos, text, links (TikTok, Safari
+                 screenshot shares from Markup: com.apple.uikit.image, which the
+                 share sheet does not always treat as public.image), videos, text, links (TikTok, Safari
                  and most apps share a URL plus text), audio and files.
                  public.data / public.content / public.item cover types apps register
                  that are not listed above. Not TRUEPREDICATE (App Store rejects it). -->
@@ -47,6 +48,10 @@
                     $attachment,
                     (
                         ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.apple.uikit.image"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.png"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.jpeg"
+                        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.heic"
                         || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image"
                         || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.text"
                         || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.movie"

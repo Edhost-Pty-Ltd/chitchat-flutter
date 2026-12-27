@@ -99,6 +99,9 @@ abstract class InboxEntry with _$InboxEntry {
     /// while it is still the last message. See message_status.dart.
     String? lastStatusId,
     String? lastStatus,
+    /// Someone @mentioned me in this group since I last read it (functions
+    /// onMessageCreated; cleared when I read the chat).
+    @Default(false) bool mentioned,
   }) = _InboxEntry;
 
   factory InboxEntry.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) => InboxEntry.fromMap(doc.id, doc.data() ?? const {});
@@ -113,6 +116,7 @@ abstract class InboxEntry with _$InboxEntry {
       lastMessage: LastMessage.fromMap(m['lastMessage']),
       lastReaction: LastReaction.fromMap(m['lastReaction']),
       unreadCount: readInt(m['unreadCount']),
+      mentioned: readBool(m['mentioned']),
       pinned: readBool(m['pinned']),
       archived: readBool(m['archived']),
       hidden: readBool(m['hidden']),
@@ -323,7 +327,13 @@ abstract class ChatMessage with _$ChatMessage {
     Map<String, dynamic>? taskRef,
     /// Not yet acknowledged by the server (offline / in flight).
     @Default(false) bool pending,
+    /// A hidden group message (chats/{chatId}/hidden): only these members
+    /// receive it, the sender included. Empty for normal messages.
+    @Default(<String>[]) List<String> audience,
   }) = _ChatMessage;
+
+  /// Only some members of the group can see it (see [audience]).
+  bool get isHidden => audience.isNotEmpty;
 
   factory ChatMessage.fromDoc(String chatId, DocumentSnapshot<Map<String, dynamic>> doc) =>
       ChatMessage.fromMap(chatId, doc.id, doc.data() ?? const {}, pending: doc.metadata.hasPendingWrites);
@@ -352,6 +362,7 @@ abstract class ChatMessage with _$ChatMessage {
       edited: readBool(m['edited']),
       deletedForEveryone: readBool(m['deletedForEveryone']),
       deletedFor: readStringList(m['deletedFor']),
+      audience: readStringList(m['audience']),
       deliveredTo: readTimeMap(m['deliveredTo']),
       readBy: readTimeMap(m['readBy']),
       reactions: {for (final e in readMap(m['reactions']).entries) if (e.value is String) e.key: e.value as String},
@@ -377,7 +388,8 @@ abstract class ChatMessage with _$ChatMessage {
   MessageDeliveryState deliveryState(List<String> otherMembers) => rawStatus(
         pending: pending,
         acceptedByServer: createdAt != null,
-        others: otherMembers,
+        // A hidden message only goes to its audience.
+        others: isHidden ? audience.where((u) => u != senderId).toList() : otherMembers,
         deliveredTo: deliveredTo,
         readBy: readBy,
       );

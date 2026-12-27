@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_handler/share_handler.dart';
 
 import '../../core/platform/platform_info.dart';
+import '../../core/storage/app_image_cache.dart';
 
 // ─── Incoming share state ──────────────────────────────────────────────────────
 // When another app shares to ChitChat (Android share sheet or iOS Share
@@ -262,23 +264,55 @@ Future<void> donateSendMessage({
   } catch (_) {}
 }
 
-// IntentDonationChannel: native Swift avatar donation for richer previews.
+// IntentDonationChannel (AppDelegate.swift): an INSendMessageIntent per
+// conversation, so iOS puts the person (or group) in the share sheet's
+// people row, like WhatsApp: their saved name, photo and phone number.
 const _kDonateChannel = 'com.edhost.chitchat/intent_donate';
 
+/// Donate one conversation. [avatarPath] is a Storage path: the photo is
+/// read from the image cache when it is there (no download).
+Future<void> donateConversation({
+  required String conversationId,
+  required String name,
+  bool isGroup = false,
+  String? phone,
+  String? uid,
+  String? avatarPath,
+}) async {
+  if (!Platform.isIOS || name.trim().isEmpty) return;
+  Uint8List? avatar;
+  if (avatarPath != null && avatarPath.isNotEmpty) {
+    try {
+      final f = await appImageCache.getFileFromCache(avatarPath);
+      if (f != null) avatar = await f.file.readAsBytes();
+    } catch (_) {}
+  }
+  try {
+    await const MethodChannel(_kDonateChannel).invokeMethod<void>('donate', {
+      'conversationId': conversationId,
+      'name': name.trim(),
+      'isGroup': isGroup,
+      'phone': phone ?? '',
+      'uid': uid ?? '',
+      'avatar': ?avatar,
+    });
+  } catch (_) {}
+}
+
+/// Older call sites: one person, by uid.
 Future<void> donateWithAvatar({
   required String recipientUid,
   required String recipientName,
   required String conversationId,
   String? avatarUrl,
-}) async {
-  if (!Platform.isIOS) return;
-  try {
-    final channel = MethodChannel(_kDonateChannel);
-    await channel.invokeMethod<void>('donate', {
-      'uid': recipientUid,
-      'name': recipientName,
-      'avatarUrl': avatarUrl ?? '',
-      'conversationId': conversationId,
-    });
-  } catch (_) {}
-}
+  String? phone,
+  bool isGroup = false,
+}) =>
+    donateConversation(
+      conversationId: conversationId,
+      name: recipientName,
+      isGroup: isGroup,
+      phone: phone,
+      uid: recipientUid,
+      avatarPath: avatarUrl,
+    );

@@ -41,11 +41,16 @@ export const enforceSingleLogin = onDocumentWritten(
     // A new sign-in only: the row is created at sign-in (and deleted at
     // sign-out). Apps re-save their row on every launch; those updates must
     // not log the other phone out.
-    if (!event.data?.after.exists || event.data.before.exists) {
+    // A row that was flagged and is now cleared is also a new sign-in: the
+    // app signed in again on this device and cleared its leftover flag.
+    const before = event.data?.before.exists ? (event.data.before.data() as DeviceData) : null;
+    const after = event.data?.after.exists ? (event.data.after.data() as DeviceData) : null;
+    const signedInAgain = before?.forceLogout === true && after != null && after.forceLogout !== true;
+    if (!after || (before && !signedInAgain)) {
       return;
     }
 
-    const newDeviceData = event.data.after.data() as DeviceData;
+    const newDeviceData = after;
     const phoneNumber = newDeviceData.phoneNumber;
 
     // Skip if no phone number (companion devices, etc.)

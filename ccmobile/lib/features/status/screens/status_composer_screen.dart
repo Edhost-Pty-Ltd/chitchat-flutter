@@ -33,16 +33,18 @@ import '../../../core/widgets/app_sheet.dart';
 /// Close exactly as the screen's X button does. This intentionally avoids
 /// removing ModalRoutes by object: nested GoRouter navigators can report a
 /// route as active but not current, making Send appear to do nothing.
-bool closeEditor(BuildContext context) {
+/// [result]: what the opener gets back; `true` means it was sent (the
+/// share flow then opens that chat).
+bool closeEditor(BuildContext context, [Object? result]) {
   FocusManager.instance.primaryFocus?.unfocus();
   final nav = Navigator.of(context);
   if (nav.canPop()) {
-    nav.pop();
+    nav.pop(result);
     return true;
   }
   final root = Navigator.of(context, rootNavigator: true);
   if (root != nav && root.canPop()) {
-    root.pop();
+    root.pop(result);
     return true;
   }
   return false;
@@ -560,7 +562,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
       final target = widget.chat;
       if (target != null) {
         final queue = ref.read(uploadQueueProvider.notifier);
-        if (!closeEditor(context)) throw StateError('The editor could not close.');
+        if (!closeEditor(context, true)) throw StateError('The editor could not close.');
         unawaited(_sendToChat(queue, target, batch));
         return;
       }
@@ -630,6 +632,23 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
 
   /// "@" tool: tag contacts. Each becomes a movable "@Name" label, and they
   /// can see the status even if they are outside the usual audience.
+  /// Round white send button ([size] points).
+  Widget _sendButton(double size) => Material(
+        color: Colors.white,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: _posting ? null : _post,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: _posting
+                ? Padding(padding: EdgeInsets.all(size * 0.28), child: const CircularProgressIndicator(strokeWidth: 2.2, color: Colors.black))
+                : Icon(Icons.send_rounded, color: Colors.black, size: size * 0.48),
+          ),
+        ),
+      );
+
   Future<void> _mention() async {
     setState(() => _drawing = false);
     final current = _mentions.map((m) => m.uid).toList();
@@ -891,7 +910,9 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                   _EditorButton(icon: Icons.crop_rotate_rounded, tooltip: 'Crop and rotate', active: _cropped, onTap: _crop),
                 _EditorButton(icon: Icons.emoji_emotions_outlined, tooltip: 'Stickers', onTap: _addSticker),
                 _EditorButton(icon: Icons.text_fields_rounded, tooltip: 'Add text', onTap: _addText),
-                _EditorButton(icon: Icons.alternate_email_rounded, tooltip: 'Mention', active: _mentions.isNotEmpty, onTap: _mention),
+                // Tagging people is for statuses, not media sent in a chat.
+                if (widget.chat == null)
+                  _EditorButton(icon: Icons.alternate_email_rounded, tooltip: 'Mention', active: _mentions.isNotEmpty, onTap: _mention),
                 _EditorButton(
                   icon: Icons.edit_outlined,
                   tooltip: _drawing ? 'Done drawing' : 'Draw',
@@ -1010,7 +1031,8 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
             child: Container(
               decoration: BoxDecoration(color: const Color(0xFF1C1C1E), borderRadius: BorderRadius.circular(26), border: Border.all(color: Colors.white12)),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              // In a chat the send button sits inside, at the right end.
+              padding: EdgeInsets.fromLTRB(14, 4, widget.chat != null ? 5 : 14, 4),
               child: Row(children: [
                 // Gallery: add more photos/videos to post together.
                 IconButton(
@@ -1037,10 +1059,14 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(vertical: 14),
+                      contentPadding: EdgeInsets.symmetric(vertical: 10),
                     ),
                   ),
                 ),
+                if (widget.chat != null) ...[
+                  const SizedBox(width: 6),
+                  _sendButton(36),
+                ],
               ]),
             ),
           ),
@@ -1050,6 +1076,8 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
               child: Row(children: [
+                // Who it goes to on the left; send always at the far right.
+                Expanded(child: Row(children: [
                 if (widget.chat != null)
                   Flexible(
                     child: Container(
@@ -1083,22 +1111,13 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                   onLongPress: _editCloseFriends,
                 ),
                 ],
-                const Spacer(),
-                Material(
-                  color: Colors.white,
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: _posting ? null : _post,
-                    child: SizedBox(
-                      width: 50,
-                      height: 50,
-                      child: _posting
-                          ? const Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.black))
-                          : const Icon(Icons.send_rounded, color: Colors.black, size: 24),
-                    ),
-                  ),
-                ),
+                ])),
+                // Status: send here, at the end of the audience row. In a chat
+                // it is at the end of the caption bar instead.
+                if (widget.chat == null) ...[
+                  const SizedBox(width: 10),
+                  _sendButton(42),
+                ],
               ]),
             ),
           ),

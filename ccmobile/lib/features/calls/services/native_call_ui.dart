@@ -7,6 +7,24 @@ import '../../../core/platform/platform_info.dart';
 /// through flutter_callkit_incoming. Browsers have none: every call here does
 /// nothing on the web, where the app rings in-app instead
 /// (widgets/web_incoming_call.dart).
+/// How a call's other person is recorded in the iPhone's Phone app (Recents).
+///
+/// flutter_callkit_incoming normally replaces the handle with an "encrypted"
+/// blob of the caller's name, number, call id and room, made with a key that
+/// is published in the plugin's source. iOS shows that blob as a "Social
+/// profile" in Recents. ChitChat never reads it back, so the plain value goes
+/// to iOS instead (`normalHandle: 1`), marked as a phone number when it is
+/// one, which lets iOS show the matching contact's name and photo.
+abstract final class CallKitHandle {
+  static final _e164 = RegExp(r'^\+[1-9]\d{6,14}$');
+
+  /// `number` for an E.164 phone number, else `generic` (a name).
+  static String typeOf(String handle) => _e164.hasMatch(handle.replaceAll(' ', '')) ? 'number' : 'generic';
+
+  /// The value iOS stores: the number without spaces, or the name as is.
+  static String valueOf(String handle) => typeOf(handle) == 'number' ? handle.replaceAll(' ', '') : handle;
+}
+
 abstract final class NativeCallUi {
   static Future<void> showIncoming(CallKitParams params) async {
     if (!PlatformInfo.ringsInApp) await FlutterCallkitIncoming.showCallkitIncoming(params);

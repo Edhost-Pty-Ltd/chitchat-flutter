@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart' show FileInfo;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,8 +40,41 @@ class StorageImage extends ConsumerWidget {
           placeholder: (_, _) => placeholder,
           errorWidget: (_, _, _) => placeholder,
         ),
+      // No link (the file was removed from the server, e.g. a message
+      // older than 72 hours in a chat kept on this phone): the copy
+      // downloaded earlier, if there is one.
+      _ when url.hasError => _KeptImage(
+          path: path,
+          fit: fit,
+          width: width,
+          height: height,
+          placeholder: placeholder,
+        ),
       _ => placeholder,
     };
     return borderRadius == null ? child : ClipRRect(borderRadius: borderRadius!, child: child);
   }
+}
+
+/// A photo from the image cache by its storage path, without a link.
+class _KeptImage extends StatelessWidget {
+  const _KeptImage({required this.path, required this.fit, required this.placeholder, this.width, this.height});
+  final String path;
+  final BoxFit fit;
+  final double? width;
+  final double? height;
+  final Widget placeholder;
+
+  static final _files = <String, Future<FileInfo?>>{};
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<FileInfo?>(
+        future: _files[path] ??= appImageCache.getFileFromCache(path).catchError((_) => null),
+        builder: (_, snap) {
+          final f = snap.data?.file;
+          if (f == null) return placeholder;
+          return Image.file(f, width: width, height: height, fit: fit, gaplessPlayback: true,
+              errorBuilder: (_, _, _) => placeholder);
+        },
+      );
 }

@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>ChitChat</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -20,25 +22,31 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
-	<key>NSHumanReadableCopyright</key>
-	<string>$(PRODUCT_COPYRIGHT)</string>
-	<key>NSMainNibFile</key>
-	<string>MainMenu</string>
-	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>ChitChat uses the microphone for calls.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>ChitChat uses the camera for video calls.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.social-networking</string>
-	<key>CFBundleDisplayName</key>
-	<string>ChitChat</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>ChitChat uses the camera for video calls.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>ChitChat uses your contacts to show which of them are on ChitChat. Phone numbers are sent only to find matches.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSLocationUsageDescription</key>
 	<string>ChitChat uses your location when you share it in a chat or pick a meeting place.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>ChitChat uses your location when you share it in a chat or pick a meeting place.</string>
+	<key>NSMainNibFile</key>
+	<string>MainMenu</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ChitChat uses the microphone for calls.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>ChitChat saves photos and videos you choose to keep.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ChitChat needs access to your photos to share images and videos in chats.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
 </dict>
 </plist>

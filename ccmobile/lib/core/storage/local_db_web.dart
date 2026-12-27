@@ -14,6 +14,11 @@ class LocalDb {
   void remove(String owner, String coll, String id) {}
   void replaceAll(String owner, String coll, List<({String id, Map<String, dynamic> data, int sort})> rows) {}
   void clearOwner(String owner) {}
+  List<CachedDoc> listBefore(String owner, String coll, int before, {int limit = 50}) => const [];
+  void putAll(String owner, String coll, List<({String id, Map<String, dynamic> data, int sort})> rows) {}
+  int countPrefix(String owner, String prefix) => 0;
+  List<({String coll, String id, Map<String, dynamic> data, int sort})> listPrefix(String owner, String prefix) => const [];
+  void clearPrefix(String owner, String prefix) {}
   ({String value, int savedAt})? kvGet(String key) => null;
   void kvSet(String key, String value) {}
   void kvRemove(String key) {}

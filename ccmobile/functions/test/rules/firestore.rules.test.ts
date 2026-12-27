@@ -243,3 +243,115 @@ describe('session gate (login face check, linked devices)', () => {
     await assertFails(getDoc(doc(as('bob').firestore(), 'users/alice/linkedDevices/x')));
   });
 });
+
+describe('catalog orders', () => {
+  const newOrder = (extra: Record<string, unknown> = {}) => ({
+    customerId: 'alice', customerName: 'Alice', sellerId: 'bob', sellerName: 'Bob',
+    items: [{ itemId: 'i1', name: 'Cake', priceText: 'R50', unitPrice: 50, qty: 2 }],
+    subtotal: 100, deliveryFee: 0, total: 100, currency: 'ZAR', status: 'pending',
+    payment: { method: 'card', reference: 'CC-TEST', last4: '4242', demo: true },
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(), statusAt: { pending: serverTimestamp() },
+    ...extra,
+  });
+  it('the customer places an order with the business in the chat', async () => {
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/c1/orders/o1'), newOrder()));
+    await assertSucceeds(getDoc(doc(as('bob').firestore(), 'chats/c1/orders/o1')));
+  });
+  it('cannot order for someone else, from themselves, already moved on, or from outside the chat', async () => {
+    const alice = as('alice').firestore();
+    await assertFails(setDoc(doc(alice, 'chats/c1/orders/o2'), newOrder({ customerId: 'bob', sellerId: 'alice' })));
+    await assertFails(setDoc(doc(alice, 'chats/c1/orders/o3'), newOrder({ sellerId: 'alice' })));
+    await assertFails(setDoc(doc(alice, 'chats/c1/orders/o4'), newOrder({ status: 'delivered' })));
+    await assertFails(setDoc(doc(alice, 'chats/c1/orders/o5'), newOrder({ sellerId: 'eve' })));
+    await assertFails(setDoc(doc(as('eve').firestore(), 'chats/c1/orders/o6'), newOrder({ customerId: 'eve' })));
+    await assertFails(getDoc(doc(as('eve').firestore(), 'chats/c1/orders/o1')));
+  });
+  it('only the business moves the status; the customer may cancel while pending', async () => {
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/c1/orders/o1'), newOrder()));
+    const move = (status: string) => ({ status, updatedAt: serverTimestamp(), [`statusAt.${status}`]: serverTimestamp() });
+    await assertFails(updateDoc(doc(as('alice').firestore(), 'chats/c1/orders/o1'), move('delivered')));
+    await assertFails(updateDoc(doc(as('bob').firestore(), 'chats/c1/orders/o1'), { ...move('confirmed'), total: 1 }));
+    await assertSucceeds(updateDoc(doc(as('bob').firestore(), 'chats/c1/orders/o1'), move('confirmed')));
+    // Confirmed: too late for the customer to cancel.
+    await assertFails(updateDoc(doc(as('alice').firestore(), 'chats/c1/orders/o1'), move('cancelled')));
+    await assertSucceeds(updateDoc(doc(as('bob').firestore(), 'chats/c1/orders/o1'), move('shipped')));
+  });
+  it('the customer can cancel a pending order', async () => {
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/c1/orders/o1'), newOrder()));
+    await assertSucceeds(updateDoc(doc(as('alice').firestore(), 'chats/c1/orders/o1'),
+      { status: 'cancelled', updatedAt: serverTimestamp(), 'statusAt.cancelled': serverTimestamp() }));
+  });
+});
+
+describe('hidden group messages', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users/carol'), { uid: 'carol', displayName: 'carol', accountType: 'personal' });
+      await setDoc(doc(db, 'chats/g2'), { type: 'group', members: ['alice', 'bob', 'carol'], admins: ['alice'] });
+    });
+  });
+  const hidden = (senderId: string, audience: string[], extra: Record<string, unknown> = {}) => ({
+    senderId, type: 'text', text: 'surprise!', audience, createdAt: serverTimestamp(), deliveredTo: {}, readBy: {}, reactions: {}, ...extra,
+  });
+  it('the audience reads it; the member left out cannot read or list it', async () => {
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/g2/hidden/h1'), hidden('alice', ['alice', 'bob'])));
+    await assertSucceeds(getDoc(doc(as('bob').firestore(), 'chats/g2/hidden/h1')));
+    await assertSucceeds(getDocs(query(collection(as('bob').firestore(), 'chats/g2/hidden'), where('audience', 'array-contains', 'bob'))));
+    await assertFails(getDoc(doc(as('carol').firestore(), 'chats/g2/hidden/h1')));
+    await assertFails(getDocs(collection(as('carol').firestore(), 'chats/g2/hidden')));
+    await assertFails(getDocs(query(collection(as('carol').firestore(), 'chats/g2/hidden'), where('audience', 'array-contains', 'bob'))));
+  });
+  it('only to members, including the sender, in groups', async () => {
+    const alice = as('alice').firestore();
+    await assertFails(setDoc(doc(alice, 'chats/g2/hidden/h2'), hidden('alice', ['bob', 'carol'])));
+    await assertFails(setDoc(doc(alice, 'chats/g2/hidden/h3'), hidden('alice', ['alice', 'eve'])));
+    await assertFails(setDoc(doc(alice, 'chats/g2/hidden/h4'), hidden('bob', ['alice', 'bob'])));
+    await assertFails(setDoc(doc(alice, 'chats/c1/hidden/h5'), hidden('alice', ['alice', 'bob'])));
+  });
+  it('a reply keeps the audience of the message it answers', async () => {
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/g2/hidden/h1'), hidden('alice', ['alice', 'bob'])));
+    const reply = { messageId: 'h1', senderId: 'alice', type: 'text', text: 'surprise!' };
+    await assertFails(setDoc(doc(as('bob').firestore(), 'chats/g2/hidden/r1'), hidden('bob', ['alice', 'bob', 'carol'], { replyTo: reply })));
+    await assertSucceeds(setDoc(doc(as('bob').firestore(), 'chats/g2/hidden/r2'), hidden('bob', ['bob', 'alice'], { replyTo: reply })));
+  });
+  it('receipts and reactions from the audience; nobody else', async () => {
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/g2/hidden/h1'), hidden('alice', ['alice', 'bob'])));
+    await assertSucceeds(updateDoc(doc(as('bob').firestore(), 'chats/g2/hidden/h1'), { 'readBy.bob': serverTimestamp(), 'deliveredTo.bob': serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(as('bob').firestore(), 'chats/g2/hidden/h1'), { 'reactions.bob': '🎉' }));
+    await assertFails(updateDoc(doc(as('carol').firestore(), 'chats/g2/hidden/h1'), { 'reactions.carol': '👀' }));
+    await assertFails(updateDoc(doc(as('bob').firestore(), 'chats/g2/hidden/h1'), { audience: ['alice', 'bob', 'carol'] }));
+  });
+});
+
+describe('hidden messages in admin-only groups', () => {
+  it('follows "only admins can send"', async () => {
+    const msg = (senderId: string) => ({ senderId, type: 'text', text: 'x', audience: ['alice', 'bob'], createdAt: serverTimestamp(), deliveredTo: {}, readBy: {}, reactions: {} });
+    await assertFails(setDoc(doc(as('bob').firestore(), 'chats/g1/hidden/a1'), msg('bob')));
+    await assertSucceeds(setDoc(doc(as('alice').firestore(), 'chats/g1/hidden/a2'), msg('alice')));
+  });
+});
+
+describe('business plan', () => {
+  it('only the server sets my plan; I can read it', async () => {
+    const alice = as('alice').firestore();
+    await assertFails(setDoc(doc(alice, 'users/alice/private/plan'), { plan: 'team', status: 'active' }));
+    await assertSucceeds(setDoc(doc(alice, 'users/alice/private/backup'), { at: serverTimestamp(), bytes: 1, messages: 1, media: 0 }));
+    await assertSucceeds(getDoc(doc(alice, 'users/alice/private/plan')));
+  });
+});
+
+describe('hidden photos and voice notes', () => {
+  it('a file from this chat, to the audience only', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'chats/g3'), { type: 'group', members: ['alice', 'bob', 'eve'], admins: ['alice'] });
+    });
+    const base = { senderId: 'alice', audience: ['alice', 'bob'], createdAt: serverTimestamp(), deliveredTo: {}, readBy: {}, reactions: {} };
+    const alice = as('alice').firestore();
+    await assertSucceeds(setDoc(doc(alice, 'chats/g3/hidden/p1'), { ...base, type: 'image', text: null, media: { path: 'chats/g3/media/a.jpg' } }));
+    await assertSucceeds(setDoc(doc(alice, 'chats/g3/hidden/v1'), { ...base, type: 'voice', media: { path: 'chats/g3/voice/a.m4a', durationMs: 3000 } }));
+    await assertFails(setDoc(doc(alice, 'chats/g3/hidden/p2'), { ...base, type: 'image', media: { path: 'chats/other/media/a.jpg' } }));
+    await assertFails(setDoc(doc(alice, 'chats/g3/hidden/p3'), { ...base, type: 'image' }));
+    await assertFails(getDoc(doc(as('eve').firestore(), 'chats/g3/hidden/p1')));
+  });
+});

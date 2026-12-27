@@ -1,3 +1,4 @@
+import '../profile/data/profile_repository.dart';
 import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:typed_data';
@@ -7,6 +8,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mime/mime.dart';
 import 'package:share_handler/share_handler.dart';
 
 import '../../app/brand_config.dart';
@@ -19,6 +21,7 @@ import '../chats/data/chat_repository.dart';
 import '../chats/domain/chat_models.dart';
 import '../chats/providers/chat_providers.dart';
 import '../chats/widgets/chat_tile.dart';
+import '../chats/screens/document_preview_screen.dart';
 import '../status/screens/status_composer_screen.dart';
 import 'incoming_share.dart';
 import '../../core/widgets/app_sheet.dart';
@@ -56,6 +59,16 @@ class _IncomingShareSheetState extends ConsumerState<IncomingShareSheet> {
   Future<void> _autoSendIfShortcutTarget() async {
     if (!mounted) return;
     final target = ref.read(shortcutTargetProvider);
+    // iPhone: a person or group picked in the share sheet's people row comes
+    // as the donated conversation (the chat id): straight to that chat.
+    final picked = widget.media.conversationIdentifier;
+    if (target == null && picked != null && picked.isNotEmpty) {
+      final inbox = ref.read(inboxProvider).value ?? await ref.read(inboxProvider.future) ?? const <InboxEntry>[];
+      if (!mounted || !inbox.any((e) => e.chatId == picked)) return;
+      _selectedChatIds.add(picked);
+      if (mounted) await _openPreview(context);
+      return;
+    }
     if (target == null) return;
     // Consume it so a subsequent share doesn't reuse the same target.
     ref.read(shortcutTargetProvider.notifier).clear();
@@ -94,13 +107,15 @@ class _IncomingShareSheetState extends ConsumerState<IncomingShareSheet> {
           : const InboxEntry(chatId: '', type: ChatType.direct),
     );
     final uid = entry.otherUid ?? '';
-    final name = chatTitle(ref, entry).title;
+    final t = chatTitle(ref, entry);
     unawaited(
       donateWithAvatar(
         recipientUid: uid,
-        recipientName: name,
+        recipientName: t.title,
         conversationId: chatId,
-        avatarUrl: entry.photoPath,
+        avatarUrl: t.photoPath,
+        isGroup: entry.isGroup,
+        phone: uid.isEmpty ? null : ref.read(userProfileProvider(uid)).value?.phoneNumber,
       ),
     );
   }
@@ -108,62 +123,96 @@ class _IncomingShareSheetState extends ConsumerState<IncomingShareSheet> {
   Future<void> _openPreview(BuildContext context) async {
     if (_selectedChatIds.isEmpty) return;
 
-    final attachments = widget.media.attachments ?? const <SharedAttachment>[];
+    final attachments = [
+      for (final a in widget.media.attachments ?? const <SharedAttachment?>[])
+        if (a != null && a.path.isNotEmpty && File(a.path).existsSync()) a,
+    ];
     if (attachments.isEmpty) {
       // Text only - send directly
       await _sendDirectly(context);
       return;
     }
 
-    // Has media - navigate to StatusMediaComposer for preview/caption/editing
-    final first = attachments.first;
-    if (first?.path == null || first!.path.isEmpty) return;
-
-    final file = File(first.path);
-    if (!file.existsSync()) return;
-
-    final isVideo = first.type == SharedAttachmentType.video;
-
-    if (context.mounted) {
-      // Close share sheet first
-      Navigator.of(context).pop();
-
-      // Get the first selected chat info for the target
-      final inbox = ref.read(inboxProvider).value ?? const [];
-      final firstChatId = _selectedChatIds.first;
-      final entry = inbox.firstWhere(
-        (e) => e.chatId == firstChatId,
-        orElse: () => inbox.first,
-      );
-      final t = chatTitle(ref, entry);
-
-      // Build chat target from first selected chat
-      final target = ChatMediaTarget(chatId: firstChatId, title: t.title);
-
-      // Navigate to StatusMediaComposer with the shared media
-      final result = await Navigator.of(context, rootNavigator: true)
-          .push<bool>(
-            MaterialPageRoute<bool>(
-              fullscreenDialog: true,
-              builder: (_) => StatusMediaComposer(
-                file: file,
-                isVideo: isVideo,
-                chat: target,
-              ),
-            ),
-          );
-
-      // After composer closes (media sent), navigate to the chat
-      // Only navigate if the media was actually sent (result == true)
-      if (context.mounted && result == true) {
-        final router = GoRouter.of(context);
-        // Navigate to the specific chat to see the sent message
-        router.go(Routes.chat(firstChatId));
-      }
-
-      // Clear incoming share after successful navigation
-      ref.read(incomingShareProvider.notifier).clear();
+    // Photos and videos go to the editor; documents (PDFs and other files)
+    // to the document preview. Both are seen before anything is sent.
+    bool isMedia(SharedAttachment a) {
+      final mime = lookupMimeType(a.path) ?? '';
+      return a.type == SharedAttachmentType.image ||
+          a.type == SharedAttachmentType.video ||
+          mime.startsWith('image/') ||
+          mime.startsWith('video/');
     }
+
+    bool isVideo(SharedAttachment a) =>
+        a.type == SharedAttachmentType.video || (lookupMimeType(a.path) ?? '').startsWith('video/');
+    final media = attachments.where(isMedia).toList();
+    final documents = attachments.where((a) => !isMedia(a)).toList();
+
+    final inbox = ref.read(inboxProvider).value ?? const [];
+    final chatIds = _selectedChatIds.toList();
+    final firstChatId = chatIds.first;
+    final entry = inbox.firstWhere(
+      (e) => e.chatId == firstChatId,
+      orElse: () => InboxEntry(chatId: firstChatId, type: ChatType.direct),
+    );
+    final firstTitle = chatTitle(ref, entry).title;
+    final recipient = chatIds.length == 1 ? firstTitle : '${chatIds.length} chats';
+
+    // Taken before the sheet closes: its context is gone after that.
+    final nav = Navigator.of(context, rootNavigator: true);
+    final router = GoRouter.of(context);
+    final queue = ref.read(uploadQueueProvider.notifier);
+    Navigator.of(context).pop(); // close the share sheet
+
+    var sent = false;
+    if (media.isNotEmpty) {
+      final result = await nav.push<bool>(
+        MaterialPageRoute<bool>(
+          fullscreenDialog: true,
+          builder: (_) => StatusMediaComposer.many(
+            chat: ChatMediaTarget(chatId: firstChatId, title: firstTitle),
+            items: [for (final a in media) (file: File(a.path), isVideo: isVideo(a), length: null)],
+          ),
+        ),
+      );
+      sent = result == true;
+    }
+    if (documents.isNotEmpty && (media.isEmpty || sent)) {
+      final caption = await nav.push<String>(
+        MaterialPageRoute<String>(
+          fullscreenDialog: true,
+          builder: (_) => DocumentPreviewScreen(
+            documents: [
+              for (final d in documents) DocumentToSend(file: File(d.path), name: d.path.split(Platform.pathSeparator).last),
+            ],
+            recipient: recipient,
+          ),
+        ),
+      );
+      if (caption != null) {
+        for (final chatId in chatIds) {
+          for (var i = 0; i < documents.length; i++) {
+            final path = documents[i].path;
+            unawaited(
+              queue.enqueue(
+                chatId: chatId,
+                file: File(path),
+                type: MessageType.file,
+                fileName: path.split(Platform.pathSeparator).last,
+                // The caption goes with the first document.
+                caption: i == 0 && caption.isNotEmpty ? caption : null,
+              ),
+            );
+          }
+          _donateAfterSend(chatId, inbox);
+        }
+        sent = true;
+      }
+    }
+
+    ref.read(incomingShareProvider.notifier).clear();
+    // Sent: open the chat it went to (not the chat list).
+    if (sent) router.go(Routes.chat(firstChatId));
   }
 
   Future<void> _sendDirectly(BuildContext context) async {
@@ -185,13 +234,12 @@ class _IncomingShareSheetState extends ConsumerState<IncomingShareSheet> {
         _donateAfterSend(chatId, inbox);
       }
 
-      // Close sheet
+      // Close the sheet, then open the chat it went to (not the chat list).
       if (context.mounted) {
-        Navigator.of(context).pop();
-
-        // Navigate to first chat
         final router = GoRouter.of(context);
-        router.go(Routes.chat(_selectedChatIds.first));
+        final chatId = _selectedChatIds.first;
+        Navigator.of(context).pop();
+        router.go(Routes.chat(chatId));
       }
 
       // Clear incoming share

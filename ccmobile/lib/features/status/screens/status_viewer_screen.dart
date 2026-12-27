@@ -24,6 +24,7 @@ import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
 import '../../devices/companion_guard.dart';
 import '../data/status_media_cache.dart';
+import '../data/status_reply_thumb.dart';
 import '../widgets/status_video_thumb.dart';
 import '../data/status_repository.dart';
 import '../providers/status_upload.dart';
@@ -70,6 +71,11 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
   final _reply = TextEditingController();
   final _replyFocus = FocusNode();
   bool _paused = false;
+  /// Paused with the centre button: stays paused until that button is tapped
+  /// again (closing a menu or lifting a long press does not resume it).
+  bool _userPaused = false;
+  /// Where the video was when it paused, so resuming continues from there.
+  Duration? _pausedAt;
 
   // Reply composer / keyboard state.
   bool _replyActive = false;
@@ -199,6 +205,12 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
   /// Start showing [s]: reset the bar, load video, record the view.
   Future<void> _show(StatusItem s) async {
     _shownId = s.id;
+    _pausedAt = null;
+    // The centre pause belongs to the status it was pressed on.
+    if (_userPaused) {
+      setState(() => _userPaused = false);
+      _paused = _replyActive || _replyFocus.hasFocus;
+    }
     _protect(!_isMine && !s.allowReshare);
     _progress
       ..stop()
@@ -329,6 +341,8 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
   void _seekEnd(double ratio) {
     _seekUpdate(ratio);
     _seeking = false;
+    // Scrubbed on purpose: resume from the new spot.
+    _pausedAt = null;
     if (!_paused && _progress.value < 1) {
       _video?.play();
       _progress.forward();
@@ -361,16 +375,39 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
   }
 
   void _setPaused(bool paused) {
+    // The centre button's pause wins until it is tapped again.
+    paused = paused || _userPaused;
+    final was = _paused;
     _paused = paused;
+    final v = _video;
     if (paused) {
+      if (!was && v != null && v.value.isInitialized) _pausedAt = v.value.position;
       _progress.stop();
-      _video?.pause();
+      v?.pause();
       _voice?.pause();
     } else if (_progress.duration != null && _progress.value < 1) {
+      // Continue where it stopped: if the player came back at the start
+      // (it can reset while another screen or menu is on top), seek back.
+      final at = _pausedAt;
+      _pausedAt = null;
+      if (v != null && v.value.isInitialized && at != null &&
+          v.value.position + const Duration(milliseconds: 600) < at) {
+        final total = v.value.duration.inMilliseconds;
+        if (total > 0) _progress.value = (at.inMilliseconds / total).clamp(0.0, 1.0);
+        unawaited(v.seekTo(at).then((_) {
+          if (!_paused && identical(v, _video)) v.play();
+        }));
+      } else {
+        v?.play();
+      }
       _progress.forward();
-      _video?.play();
       _voice?.play();
     }
+  }
+
+  void _toggleUserPause() {
+    setState(() => _userPaused = !_userPaused);
+    _setPaused(_userPaused || _replyActive || _replyFocus.hasFocus);
   }
 
   void _next() {
@@ -533,6 +570,18 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                   emoji: _burstEmoji!,
                 ),
 
+              // Centre play/pause (videos): stop on a frame to read the caption.
+              if (s.isVideo &&
+                  _video != null &&
+                  _video!.value.isInitialized &&
+                  !isReplying)
+                Center(
+                  child: _CentrePause(
+                    paused: _userPaused,
+                    onTap: _toggleUserPause,
+                  ),
+                ),
+
               // 6. Mentions
               if (s.mentionNames.isNotEmpty && !isReplying)
                 Positioned(
@@ -629,18 +678,40 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                                 ],
                               ),
                             ),
-                            Text(
-                              widget.archived != null
-                                  ? 'Archived · ${chatListStamp(s.createdAt)}'
-                                  : chatListStamp(s.createdAt),
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12.5,
-                                shadows: [
-                                  Shadow(color: Colors.black38, blurRadius: 4),
-                                ],
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              Flexible(
+                                child: Text(
+                                  widget.archived != null
+                                      ? 'Archived · ${chatListStamp(s.createdAt)}'
+                                      : chatListStamp(s.createdAt),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12.5,
+                                    shadows: [
+                                      Shadow(color: Colors.black38, blurRadius: 4),
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
+                              // A reshare of someone's status: repeat icon + "Reshared".
+                              if (s.resharedFrom != null) ...const [
+                                Text('  ·  ', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+                                Icon(Icons.repeat_rounded, size: 14, color: Colors.white70,
+                                    shadows: [Shadow(color: Colors.black38, blurRadius: 4)]),
+                                SizedBox(width: 3),
+                                Text(
+                                  'Reshared',
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    shadows: [Shadow(color: Colors.black38, blurRadius: 4)],
+                                  ),
+                                ),
+                              ],
+                            ]),
                           ],
                         ),
                       ),
@@ -719,9 +790,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                         _ViewsButton(
                           item: s,
                           onTap: () => _showViews(s),
-                          onReshare: s.allowReshare
-                              ? () => _handleReshare(context, ref, s)
-                              : null,
+                          // My own status: always mine to post again. The
+                          // "allow reshare" setting is about other people.
+                          onReshare: () => _handleReshare(context, ref, s),
                         )
                       else
                         _ReplyBar(
@@ -1127,6 +1198,42 @@ class _Content extends StatelessWidget {
   }
 }
 
+/// Round play/pause button in the middle of a video status. Faint while
+/// playing, solid while paused.
+class _CentrePause extends StatelessWidget {
+  const _CentrePause({required this.paused, required this.onTap});
+  final bool paused;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: paused ? 'Play' : 'Pause',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 180),
+            opacity: paused ? 1 : 0.55,
+            child: Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.38),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 1.2),
+              ),
+              child: Icon(
+                paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                color: Colors.white,
+                size: 38,
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 class _Menu extends ConsumerWidget {
   const _Menu({
     required this.item,
@@ -1226,7 +1333,7 @@ class _Menu extends ConsumerWidget {
           // Photos and videos (the gallery takes no audio).
           if ((mine || item.allowReshare) && (item.type == StatusType.image || item.isVideo) && item.mediaPath != null)
             const GlassMenuItem('save', 'Save', icon: Ionicons.downloadOutline),
-          if (!mine && item.allowReshare)
+          if (mine || item.allowReshare)
             const GlassMenuItem('forward', 'Forward', icon: Ionicons.arrowRedoOutline),
           if (!mine)
             GlassMenuItem(
@@ -1463,6 +1570,48 @@ class _ReplyBar extends ConsumerStatefulWidget {
 class _ReplyBarState extends ConsumerState<_ReplyBar> {
   int _activeTab = 0; // 0 = Emoji, 1 = Stickers
 
+  /// The status's picture for the reply (see statusReplyThumb), made while
+  /// the status is on screen so sending a reply does not wait for it.
+  Future<String?>? _thumb;
+  String? _thumbFor;
+  String? _thumbValue;
+
+  Future<String?> _thumbOf(StatusItem s) {
+    if (_thumbFor != s.id || _thumb == null) {
+      _thumbFor = s.id;
+      _thumbValue = null;
+      final f = statusReplyThumb(
+        s,
+        cache: ref.read(statusMediaCacheProvider),
+        media: ref.read(mediaServiceProvider),
+      );
+      _thumb = f;
+      f.then((v) {
+        if (mounted && _thumbFor == s.id && v != null) setState(() => _thumbValue = v);
+      });
+    }
+    return _thumb!;
+  }
+
+  /// The reply snapshot, waiting briefly for the picture if it is not ready.
+  Future<Map<String, dynamic>> _reply() async {
+    final s = widget.item;
+    final thumb = await _thumbOf(s).timeout(const Duration(seconds: 3), onTimeout: () => null);
+    return statusReplyWith(s, thumb);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _thumbOf(widget.item);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ReplyBar old) {
+    super.didUpdateWidget(old);
+    if (old.item.id != widget.item.id) _thumbOf(widget.item);
+  }
+
   Future<void> _sendEmoji(String emoji) async {
     final me = ref.read(meProvider);
     widget.onBurst(emoji);
@@ -1480,7 +1629,7 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
         chatId,
         ref.read(currentUidProvider)!,
         emoji,
-        widget.item.toReply(),
+        await _reply(),
       );
       
       widget.onCloseReply();
@@ -1499,7 +1648,7 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
         chatId,
         ref.read(currentUidProvider)!,
         sticker,
-        widget.item.toReply(),
+        await _reply(),
       );
       widget.onCloseReply();
       if (mounted) showSnack(context, 'Sticker sent');
@@ -1645,7 +1794,10 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
                 color: Colors.transparent,
                 child: Composer(
                   chatId: widget.chatId!,
-                  statusReply: widget.item.toReply(),
+                  statusReply: statusReplyWith(
+                    widget.item,
+                    _thumbFor == widget.item.id ? _thumbValue : null,
+                  ),
                   onSent: () {
                     widget.onCloseReply();
                     if (mounted) {

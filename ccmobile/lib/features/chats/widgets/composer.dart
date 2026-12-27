@@ -1,3 +1,4 @@
+import '../screens/document_preview_screen.dart';
 import '../../../core/widgets/app_sheet.dart';
 import 'dart:async';
 import 'dart:io';
@@ -34,6 +35,7 @@ import '../../../core/widgets/dialogs.dart';
 import '../../business/data/business_repository.dart';
 import '../../media/screens/camera_screen.dart';
 import '../../media/widgets/storage_image.dart';
+import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/chat_repository.dart';
 import '../data/presence_service.dart';
@@ -48,7 +50,7 @@ import 'task_list.dart'
 import '../screens/location_picker_screen.dart';
 import '../data/live_location.dart';
 import '../../sharing/incoming_share.dart'
-    show donateSendMessage, donateWithAvatar;
+    show donateConversation;
 import '../../status/screens/status_composer_screen.dart'
     show ChatMediaTarget, StatusPick;
 import '../../status/screens/status_picker_screen.dart'
@@ -286,12 +288,81 @@ class _ComposerState extends ConsumerState<Composer>
     return KeyEventResult.handled;
   }
 
+  /// Groups: who sees the next message (null = everyone). It stays set for
+  /// the messages after it until changed back, so a surprise is not sent
+  /// to everyone by accident.
+  /// Group send mode (hidden / anonymous): chatSendModeProvider, so media
+  /// queued from other screens goes the same way.
+  List<String>? get _audience => ref.read(chatSendModeProvider(widget.chatId)).audience;
+
+  /// Groups: post without my name, photo or number (stays on until turned off).
+  bool get _anonymous => ref.read(chatSendModeProvider(widget.chatId)).anonymous;
+
+  /// @mentions picked in this message: uid -> the name written after "@".
+  final Map<String, String> _picked = {};
+
+  /// The word being typed after "@" (groups), or null.
+  String? _mentionQuery() {
+    final sel = _text.selection;
+    if (!sel.isValid || !sel.isCollapsed || sel.baseOffset > _text.text.length) return null;
+    final before = _text.text.substring(0, sel.baseOffset);
+    return RegExp(r'(?:^|\s)@([^\s@]{0,30})$').firstMatch(before)?.group(1);
+  }
+
+  /// Replace "@que" before the cursor with "@Name ".
+  void _insertMention(String uid, String name) {
+    final sel = _text.selection;
+    final before = _text.text.substring(0, sel.baseOffset);
+    final after = _text.text.substring(sel.baseOffset);
+    final at = before.lastIndexOf('@');
+    if (at < 0) return;
+    final text = '${before.substring(0, at)}@$name $after';
+    _picked[uid] = name;
+    _text.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: at + name.length + 2));
+  }
+
+  /// The people still @mentioned in [text].
+  List<String> _mentionsIn(String text) => [
+        for (final e in _picked.entries)
+          if (text.contains('@${e.value}')) e.key,
+      ];
+
+  /// The people a message from here goes to, or null for everyone: a reply
+  /// to a hidden message goes to that message's audience.
+  List<String>? _hiddenAudience(ComposerTarget target) {
+    if (widget.statusReply != null || target.editing != null) return null;
+    final parent = target.replyTo;
+    if (parent != null && parent.isHidden) return parent.audience;
+    final info = ref.read(chatInfoProvider(widget.chatId)).value;
+    if (info == null || !info.isGroup) return null;
+    return _audience;
+  }
+
+  Future<void> _pickAudience() async {
+    final info = ref.read(chatInfoProvider(widget.chatId)).value;
+    final me = ref.read(currentUidProvider);
+    if (info == null || me == null) return;
+    final others = info.members.where((u) => u != me).toList();
+    final chosen = await showAppSheet<List<String>?>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _AudienceSheet(members: others, selected: _audience),
+    );
+    if (!mounted || chosen == null) return;
+    // Everyone ticked: a normal message.
+    ref.read(chatSendModeProvider(widget.chatId).notifier).setAudience(chosen.length >= others.length ? null : chosen);
+  }
+
   Future<void> _send() async {
     final text = _text.text.trim();
     if (text.isEmpty) return;
     final uid = ref.read(currentUidProvider)!;
     final target = ref.read(composerProvider(widget.chatId));
     final repo = ref.read(chatRepositoryProvider);
+    final hidden = _hiddenAudience(target);
+    final mentions = _mentionsIn(text);
+    _picked.clear();
     _text.clear();
     _draftTimer?.cancel();
     if (_drafts) ref.read(draftsProvider.notifier).clear(widget.chatId);
@@ -312,11 +383,30 @@ class _ComposerState extends ConsumerState<Composer>
                   if (mounted) showError(context, e);
                 }),
           );
+        } else if (_anonymous && hidden == null && ref.read(chatInfoProvider(widget.chatId)).value?.isGroup == true) {
+          // No name, photo or number (anonymous.service.ts); needs a connection.
+          unawaited(
+            repo.sendAnonymous(widget.chatId, text, replyTo: target.replyTo).catchError((Object e) {
+              if (mounted) {
+                _text.text = text;
+                showError(context, e);
+              }
+            }),
+          );
+        } else if (hidden != null) {
+          // Only the chosen members (and replies to a hidden message).
+          unawaited(
+            repo
+                .sendHidden(widget.chatId, uid, text, audience: hidden, replyTo: target.replyTo, mentions: mentions)
+                .catchError((Object e) {
+                  if (mounted) showError(context, e);
+                }),
+          );
         } else {
           // Regular message or reply to another message
           unawaited(
             repo
-                .sendText(widget.chatId, uid, text, replyTo: target.replyTo)
+                .sendText(widget.chatId, uid, text, replyTo: target.replyTo, mentions: mentions)
                 .catchError((Object e) {
                   if (mounted) showError(context, e);
                 }),
@@ -331,30 +421,40 @@ class _ComposerState extends ConsumerState<Composer>
     }
   }
 
+  /// iOS share sheet people row (WhatsApp-style): this chat, with the
+  /// saved name, phone number and photo (incoming_share.dart).
   void _donateContact() {
-    final entry = ref.read(inboxEntryProvider(widget.chatId)).value;
-    final otherUid = entry?.otherUid;
-    if (otherUid == null || (entry?.isGroup ?? true)) return;
-    final name = ref.read(displayNameProvider(otherUid));
-    if (name.isEmpty) return;
-    final photoPath = entry?.photoPath;
-
-    print('[Composer] Donating contact: $name, photoPath: $photoPath');
-
-    // share_handler: register as a shortcut (the contacts row in share sheet).
-    donateSendMessage(
+    final info = ref.read(chatInfoProvider(widget.chatId)).value;
+    final me = ref.read(currentUidProvider);
+    if (info == null || me == null) return;
+    if (info.isGroup) {
+      unawaited(donateConversation(
+        conversationId: widget.chatId,
+        name: info.groupName ?? 'Group',
+        isGroup: true,
+        avatarPath: info.groupPhotoPath,
+      ));
+      return;
+    }
+    final other = info.otherMember(me);
+    if (other == null) return;
+    final profile = ref.read(userProfileProvider(other)).value;
+    unawaited(donateConversation(
       conversationId: widget.chatId,
-      recipientName: name,
-      recipientUid: otherUid,
-      avatarPath: photoPath,
-    );
-    // Native: donate with avatar photo for richer share sheet previews.
-    donateWithAvatar(
-      recipientUid: otherUid,
-      recipientName: name,
-      conversationId: widget.chatId,
-      avatarUrl: photoPath,
-    );
+      name: ref.read(displayNameProvider(other)),
+      phone: profile?.phoneNumber,
+      uid: other,
+      avatarPath: profile?.photoPath,
+    ));
+  }
+  /// The chat's name for "To …" on the preview screens.
+  String _chatTitle() {
+    final info = ref.read(chatInfoProvider(widget.chatId)).value;
+    final me = ref.read(currentUidProvider);
+    final other = info == null || info.isGroup ? null : info.otherMember(me ?? '');
+    if (info == null) return 'Chat';
+    if (info.isGroup) return info.groupName ?? 'Group';
+    return other == null ? 'Chat' : ref.read(displayNameProvider(other));
   }
 
   // ── Attachments ──
@@ -367,7 +467,7 @@ class _ComposerState extends ConsumerState<Composer>
     // Desktop (WhatsApp for Mac): no camera plugin on the computer, and the
     // labels it uses.
     final desk = PlatformInfo.isDesktop;
-    return [
+    final tiles = [
       if (!desk)
         SheetTile(
           value: 'camera',
@@ -449,6 +549,11 @@ class _ComposerState extends ConsumerState<Composer>
           colour: teal,
         ),
     ];
+    // Hidden or anonymous: only what can go privately (photos, videos,
+    // documents; voice notes from the mic). The rest would reach everyone.
+    final target = ref.read(composerProvider(widget.chatId));
+    final private = _anonymous || _hiddenAudience(target) != null;
+    return private ? tiles.where((t) => const {'camera', 'gallery', 'file'}.contains(t.value)).toList() : tiles;
   }
 
   /// "+": open/close the inline grid. [direct] runs one action straight away.
@@ -499,7 +604,23 @@ class _ComposerState extends ConsumerState<Composer>
             );
           }
         case 'gallery':
-          if (kIsWeb) {
+          // Windows / Linux: no photo library plugin, so the system file
+          // picker; like the web, the picks are sent straight away.
+          if (PlatformInfo.lacksApplePlugins) {
+            final picked = await FilePicker.pickFiles(type: FileType.media);
+            for (final f in picked.where((f) => f.path != null).take(10)) {
+              final isVideo = (lookupMimeType(f.path!) ?? '').startsWith('video/');
+              unawaited(
+                queue.enqueue(
+                  chatId: widget.chatId,
+                  file: File(f.path!),
+                  type: isVideo ? MessageType.video : MessageType.image,
+                  replyTo: reply,
+                  statusReply: statusReply,
+                ),
+              );
+            }
+          } else if (kIsWeb) {
             final picked = await ImagePicker().pickMultipleMedia(limit: 10);
             for (final x in picked) {
               final isVideo = (lookupMimeType(x.path) ?? '').startsWith(
@@ -517,18 +638,7 @@ class _ComposerState extends ConsumerState<Composer>
             }
           } else {
             // Same grid, numbered picks and preview/editor as status (WhatsApp).
-            final info = ref.read(chatInfoProvider(widget.chatId)).value;
-            final me = ref.read(currentUidProvider);
-            final other = info == null || info.isGroup
-                ? null
-                : info.otherMember(me ?? '');
-            final title = info == null
-                ? 'Chat'
-                : info.isGroup
-                ? (info.groupName ?? 'Group')
-                : (other == null
-                      ? 'Chat'
-                      : ref.read(displayNameProvider(other)));
+            final title = _chatTitle();
             await openChatMediaPicker(
               context,
               ChatMediaTarget(
@@ -554,17 +664,26 @@ class _ComposerState extends ConsumerState<Composer>
         case 'file':
           final files = await FilePicker.pickFiles();
           final f = files.isEmpty ? null : files.first;
-          if (f?.path != null) {
+          if (f?.path != null && mounted) {
+            // Seen before it is sent, like photos: PDFs page by page.
+            final caption = await showDocumentPreview(
+              context,
+              documents: [DocumentToSend(file: File(f!.path!), name: f.name)],
+              recipient: _chatTitle(),
+            );
+            if (caption == null) break;
             unawaited(
               queue.enqueue(
                 chatId: widget.chatId,
-                file: File(f!.path!),
+                file: File(f.path!),
                 type: MessageType.file,
                 fileName: f.name,
+                caption: caption.isEmpty ? null : caption,
                 replyTo: reply,
                 statusReply: statusReply,
               ),
             );
+            ref.read(composerProvider(widget.chatId).notifier).clear();
           }
         case 'location':
           // Desktop: a centred modal; phones: a full-screen page.
@@ -1284,7 +1403,11 @@ class _ComposerState extends ConsumerState<Composer>
     final target = ref.watch(composerProvider(widget.chatId));
     final brand = ref.watch(brandProvider);
     final hasText = _text.text.trim().isNotEmpty;
-
+    final isGroup = ref.watch(chatInfoProvider(widget.chatId).select((c) => c.value?.isGroup ?? false));
+    ref.watch(chatSendModeProvider(widget.chatId));
+    final hidden = _hiddenAudience(target);
+    final hiddenMode = hidden != null;
+    final replyHidden = target.replyTo?.isHidden ?? false;
     ref.listen(composerProvider(widget.chatId), (prev, next) {
       if (next.editing != null && prev?.editing?.id != next.editing!.id) {
         _text.text = next.editing!.text ?? '';
@@ -1336,6 +1459,29 @@ class _ComposerState extends ConsumerState<Composer>
                   widget.onSent();
                 },
               ),
+            // Groups: "@" lists the members to mention.
+            if (isGroup && !_recording && widget.statusReply == null && _mentionQuery() != null)
+              _MentionPicker(
+                chatId: widget.chatId,
+                query: _mentionQuery()!,
+                only: hidden,
+                onPick: _insertMention,
+              ),
+            // Groups: who sees this message (above the keyboard while typing).
+            if (isGroup &&
+                !_recording &&
+                widget.statusReply == null &&
+                target.editing == null &&
+                (hasText || hiddenMode || _anonymous))
+              _AudienceTile(
+                count: hidden?.where((u) => u != ref.read(currentUidProvider)).length,
+                replyingToHidden: replyHidden,
+                anonymous: _anonymous && !hiddenMode,
+                onTap: replyHidden ? null : _pickAudience,
+                onClear: hiddenMode && !replyHidden ? () => ref.read(chatSendModeProvider(widget.chatId).notifier).reset() : null,
+                // Anonymous posts go to everyone (not with a hidden audience).
+                onAnonymous: hiddenMode ? null : () => ref.read(chatSendModeProvider(widget.chatId).notifier).setAnonymous(!_anonymous),
+              ),
             if (_recording && _locked)
               _LockedRecorder(
                 recorded: () => _recordedTotal,
@@ -1355,7 +1501,7 @@ class _ComposerState extends ConsumerState<Composer>
               )
             else
               Padding(
-                padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+                padding: const EdgeInsets.fromLTRB(4, 5, 6, 5),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -1375,15 +1521,16 @@ class _ComposerState extends ConsumerState<Composer>
                         IconButton(
                           key: _plusKey,
                           tooltip: _attachOpen ? 'Keyboard' : 'Attach',
+                          visualDensity: VisualDensity.compact,
                           icon: Icon(
                             _attachOpen ? Ionicons.keypadOutline : Ionicons.add,
-                            size: 28,
+                            size: 25,
                           ),
                           onPressed: _attach,
                         ),
                       Expanded(
                         child: Container(
-                          constraints: const BoxConstraints(minHeight: 40),
+                          constraints: const BoxConstraints(minHeight: 38),
                           decoration: BoxDecoration(
                             color: theme.brightness == Brightness.dark
                                 ? const Color(0xFF1F2633)
@@ -1397,7 +1544,7 @@ class _ComposerState extends ConsumerState<Composer>
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              const SizedBox(width: 14),
+                              const SizedBox(width: 12),
                               Expanded(
                                 child: TextField(
                                   controller: _text,
@@ -1411,7 +1558,7 @@ class _ComposerState extends ConsumerState<Composer>
                                     _emoji = false;
                                     _attachOpen = false;
                                   }),
-                                  style: const TextStyle(fontSize: 16.5),
+                                  style: const TextStyle(fontSize: 16),
                                   decoration: InputDecoration(
                                     hintText: target.editing != null
                                         ? 'Edit message'
@@ -1422,7 +1569,7 @@ class _ComposerState extends ConsumerState<Composer>
                                     enabledBorder: InputBorder.none,
                                     focusedBorder: InputBorder.none,
                                     contentPadding: const EdgeInsets.symmetric(
-                                      vertical: 10,
+                                      vertical: 9,
                                     ),
                                   ),
                                 ),
@@ -1457,10 +1604,12 @@ class _ComposerState extends ConsumerState<Composer>
                           ),
                         ),
                       ),
-                      if (!hasText && target.editing == null)
+                      // No camera plugin on desktop (the attach menu has no Camera either).
+                      if (!hasText && target.editing == null && !PlatformInfo.isDesktop)
                         IconButton(
                           tooltip: 'Camera',
-                          icon: const Icon(Ionicons.cameraOutline, size: 26),
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Ionicons.cameraOutline, size: 23),
                           onPressed: _openCamera,
                         ),
                     ],
@@ -1473,16 +1622,18 @@ class _ComposerState extends ConsumerState<Composer>
                               tooltip: 'Send voice message',
                               onTap: () => _stopRecording(send: true),
                               colour: brand.primary,
-                              size: 44,
+                              size: 40,
                             )
                           : hasText || target.editing != null
                           ? _RoundButton(
                               icon: target.editing != null
                                   ? Ionicons.checkmark
                                   : Ionicons.send,
-                              tooltip: 'Send',
-                              onTap: _send,
-                              colour: brand.primary,
+                              tooltip: hiddenMode ? 'Send to the chosen people' : 'Send',
+                              onTap: hasText || target.editing != null ? _send : null,
+                              colour: hiddenMode
+                                  ? const Color(0xFF7C3AED)
+                                  : (_anonymous && isGroup ? const Color(0xFF374151) : brand.primary),
                             )
                           : Stack(
                               clipBehavior: Clip.none,
@@ -1528,7 +1679,7 @@ class _ComposerState extends ConsumerState<Composer>
                                                   Brightness.dark
                                           ? Colors.white
                                           : Colors.black,
-                                      size: 40,
+                                      size: 38,
                                     ),
                                   ),
                                 ),
@@ -2102,7 +2253,7 @@ class _RoundButton extends StatelessWidget {
     required this.colour,
     required this.tooltip,
     this.iconColour = Colors.white,
-    this.size = 48,
+    this.size = 40,
     this.showTooltip = true,
   });
   final IconData icon;
@@ -2496,5 +2647,246 @@ class _PhoneContactPickerState extends ConsumerState<_PhoneContactPicker> {
       ),
       const SizedBox(height: 8),
     ]);
+  }
+}
+
+
+/// Above the keyboard in a group: "Everyone in the group" or "Only N people
+/// Above the keyboard in a group: what the next message does, and two
+/// clearly different switches: "Choose people" (hidden from the others) and
+/// "Anonymous" (no name or photo). A reply to a hidden message says so.
+class _AudienceTile extends StatelessWidget {
+  const _AudienceTile({
+    required this.count,
+    required this.replyingToHidden,
+    this.anonymous = false,
+    this.onTap,
+    this.onClear,
+    this.onAnonymous,
+  });
+  final int? count;
+  final bool replyingToHidden;
+  final bool anonymous;
+  final VoidCallback? onTap;
+  final VoidCallback? onClear;
+  final VoidCallback? onAnonymous;
+
+  static const violet = Color(0xFF7C3AED);
+  static const ink = Color(0xFF111827);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final hidden = count != null;
+    final (Color tint, IconData icon, String text) = replyingToHidden
+        ? (violet, Ionicons.eyeOffOutline, 'Replying to a hidden message: only the people it was sent to see it')
+        : hidden
+            ? (violet, Ionicons.eyeOffOutline, 'Only ${count == 1 ? '1 person' : '$count people'} will see this')
+            : anonymous
+                ? (dark ? Colors.white : ink, Icons.theater_comedy_rounded, 'Anonymous: nobody sees your name, photo or number')
+                : (theme.colorScheme.onSurfaceVariant, Ionicons.peopleOutline, 'Everyone in the group will see this');
+    final bg = hidden || replyingToHidden
+        ? violet.withValues(alpha: dark ? 0.2 : 0.08)
+        : anonymous
+            ? (dark ? Colors.white10 : const Color(0xFFE5E7EB))
+            : Colors.transparent;
+
+    Widget pill({required IconData icon, required String label, required bool on, required Color colour, VoidCallback? tap}) =>
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Material(
+            color: on ? colour : Colors.transparent,
+            shape: StadiumBorder(side: BorderSide(color: on ? colour : theme.dividerColor, width: 1)),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: tap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(icon, size: 15, color: on ? Colors.white : colour),
+                  const SizedBox(width: 4),
+                  Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: on ? Colors.white : colour)),
+                ]),
+              ),
+            ),
+          ),
+        );
+
+    return Container(
+      color: bg,
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+      child: Row(children: [
+        Icon(icon, size: 17, color: tint),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, fontWeight: hidden || anonymous ? FontWeight.w700 : FontWeight.w500, color: tint)),
+        ),
+        if (!replyingToHidden) ...[
+          if (onClear != null)
+            pill(icon: Ionicons.closeCircle, label: 'Everyone', on: false, colour: violet, tap: onClear)
+          else if (onTap != null && !anonymous)
+            pill(icon: Ionicons.eyeOffOutline, label: 'Choose people', on: false, colour: violet, tap: onTap),
+          if (onAnonymous != null)
+            pill(
+              icon: Icons.theater_comedy_rounded,
+              label: anonymous ? 'Anonymous on' : 'Anonymous',
+              on: anonymous,
+              colour: dark && !anonymous ? Colors.white70 : ink,
+              tap: onAnonymous,
+            ),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Who should see the next message: the group's members with ticks.
+class _AudienceSheet extends ConsumerStatefulWidget {
+  const _AudienceSheet({required this.members, required this.selected});
+  final List<String> members;
+  final List<String>? selected;
+  @override
+  ConsumerState<_AudienceSheet> createState() => _AudienceSheetState();
+}
+
+class _AudienceSheetState extends ConsumerState<_AudienceSheet> {
+  late final Set<String> _on = {...(widget.selected ?? widget.members)};
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    const violet = Color(0xFF7C3AED);
+    final all = _on.length == widget.members.length;
+    final mq = MediaQuery.of(context);
+    return Container(
+      constraints: BoxConstraints(maxHeight: mq.size.height * 0.8),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF0F141D) : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const SizedBox(height: 10),
+          Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: theme.colorScheme.outlineVariant, borderRadius: BorderRadius.circular(2)))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+            child: Row(children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: violet.withValues(alpha: 0.12), shape: BoxShape.circle),
+                child: const Icon(Ionicons.eyeOffOutline, color: violet, size: 20),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(child: Text('Who should see this?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            child: Text(
+              "People you leave out won't get this message or any replies to it, and won't know it exists.",
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant, height: 1.35),
+            ),
+          ),
+          CheckboxListTile(
+            value: all,
+            onChanged: (v) => setState(() {
+              _on
+                ..clear()
+                ..addAll(v == true ? widget.members : const <String>[]);
+            }),
+            title: const Text('Everyone', style: TextStyle(fontWeight: FontWeight.w700)),
+            controlAffinity: ListTileControlAffinity.trailing,
+            activeColor: violet,
+          ),
+          const Divider(height: 1),
+          Flexible(
+            child: ListView(shrinkWrap: true, children: [
+              for (final uid in widget.members)
+                CheckboxListTile(
+                  value: _on.contains(uid),
+                  onChanged: (v) => setState(() => v == true ? _on.add(uid) : _on.remove(uid)),
+                  secondary: Avatar(
+                    name: ref.watch(displayNameProvider(uid)),
+                    photoPath: ref.watch(userProfileProvider(uid)).value?.photoPath,
+                    size: 38,
+                  ),
+                  title: Text(ref.watch(displayNameProvider(uid)), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  controlAffinity: ListTileControlAffinity.trailing,
+                  activeColor: violet,
+                ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            child: FilledButton(
+              onPressed: _on.isEmpty ? null : () => Navigator.pop(context, _on.toList()),
+              style: FilledButton.styleFrom(
+                backgroundColor: all ? null : violet,
+                minimumSize: const Size.fromHeight(50),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              child: Text(
+                all ? 'Everyone' : 'Only ${_on.length == 1 ? '1 person' : '${_on.length} people'}',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+
+/// Members of the group matching what is typed after "@": the names saved
+/// in my contacts first, the others by number. A hidden message only lists
+/// the people who get it.
+class _MentionPicker extends ConsumerWidget {
+  const _MentionPicker({required this.chatId, required this.query, required this.onPick, this.only});
+  final String chatId;
+  final String query;
+  final List<String>? only;
+  final void Function(String uid, String name) onPick;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final me = ref.watch(currentUidProvider);
+    final members = ref.watch(chatInfoProvider(chatId)).value?.members ?? const <String>[];
+    final q = query.toLowerCase();
+    final rows = <({String uid, String name, bool saved})>[
+      for (final uid in members)
+        if (uid != me && (only == null || only!.contains(uid)))
+          (uid: uid, name: ref.watch(displayNameProvider(uid)), saved: (ref.watch(savedNameProvider(uid)) ?? '').isNotEmpty),
+    ].where((r) => r.name.isNotEmpty && (q.isEmpty || r.name.toLowerCase().contains(q))).toList()
+      ..sort((a, b) => a.saved == b.saved ? a.name.toLowerCase().compareTo(b.name.toLowerCase()) : (a.saved ? -1 : 1));
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 220),
+      decoration: BoxDecoration(
+        color: theme.brightness == Brightness.dark ? const Color(0xFF161D2A) : Colors.white,
+        border: Border(top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5), width: 0.6)),
+      ),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        children: [
+          for (final r in rows)
+            ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              leading: Avatar(name: r.name, photoPath: ref.watch(userProfileProvider(r.uid)).value?.photoPath, size: 34),
+              title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: r.saved ? null : const Text('Not in your contacts', style: TextStyle(fontSize: 12)),
+              onTap: () => onPick(r.uid, r.name),
+            ),
+        ],
+      ),
+    );
   }
 }

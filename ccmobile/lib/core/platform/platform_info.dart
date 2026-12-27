@@ -9,6 +9,13 @@ abstract final class PlatformInfo {
   static bool get isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static bool get isMacOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+  static bool get isWindows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  static bool get isLinux => !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+
+  /// Windows and Linux: plugins that only ship Android/iOS/macOS code
+  /// (photo_manager, open_filex, flutter_image_compress, Crashlytics,
+  /// cloud_functions) are missing; the app uses a fallback.
+  static bool get lacksApplePlugins => isWindows || isLinux;
 
   /// No native call screen or pushes here (the CallKit plugin only supports
   /// Android and iOS; desktop and web): incoming calls ring inside the open app instead.

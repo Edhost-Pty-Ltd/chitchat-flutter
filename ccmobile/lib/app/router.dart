@@ -35,6 +35,7 @@ import '../features/profile/screens/user_profile_screen.dart';
 import '../features/settings/screens/account_screen.dart';
 import '../features/settings/screens/preferences_screens.dart';
 import '../features/settings/screens/privacy_screen.dart';
+import '../features/settings/screens/chat_history_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
 import '../features/security/screens/pin_settings_screen.dart';
 import '../features/business/screens/subscription_screen.dart';
@@ -192,6 +193,7 @@ GoRouter buildAppRouter(Ref ref) {
             modal('notifications', (_) => const NotificationsScreen()),
             modal('appearance', (_) => const AppearanceScreen()),
             modal('storage', (_) => const StorageScreen()),
+            modal('chat-history', (_) => const ChatHistoryScreen()),
             modal('about', (_) => const AboutScreen()),
             modal('linked-devices', (_) => const LinkedDevicesScreen()),
             modal('security', (_) => const PinSettingsScreen()),

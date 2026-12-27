@@ -60,6 +60,27 @@ describe('custom OTP sign-in', () => {
   }, 60_000);
 });
 
+describe('one number, one app', () => {
+  it('signing in to Messenger makes a business account personal, and Business makes it business again', async () => {
+    const c = client();
+    const signIn = async (app: 'messenger' | 'business') => {
+      await new Promise((r) => setTimeout(r, 31_000)); // per-number resend limit
+      const { challengeId } = await c.call<{ challengeId: string }>('requestOtp', { phone: '+27820000002', app });
+      return c.call<{ uid: string }>('verifyOtp', { challengeId, code: '123456' });
+    };
+    expect((await signIn('messenger')).uid).toBe(bob.uid);
+    let me = await getDoc(doc(alice.db, 'users', bob.uid));
+    expect(me.get('accountType')).toBe('personal');
+    expect(me.get('activeApp')).toBe('messenger');
+    // The business details stay for the next Business sign-in.
+    expect(me.get('business')).toBeTruthy();
+    await signIn('business');
+    me = await getDoc(doc(alice.db, 'users', bob.uid));
+    expect(me.get('accountType')).toBe('business');
+    expect(me.get('activeApp')).toBe('business');
+  }, 120_000);
+});
+
 describe('change number', () => {
   it('moves the account to the new number and signs this device back in', async () => {
     const dave = await signedInUser('+27820000004', 'Dave');
@@ -552,5 +573,80 @@ describe('linked (companion) devices', () => {
     expect(await link(alice, 'messenger', true)).toMatchObject({ companion: true, app: 'messenger' });
     // An older phone that does not send its app: taken from its own sign-in.
     expect((await link(bob, 'business', false)).app).toBe('business');
+  }, 60_000);
+});
+
+describe('hidden group messages', () => {
+  it('previews and unread counts go to the audience only', async () => {
+    const { chatId } = await alice.call<{ chatId: string }>('createGroup', { name: 'Surprise', members: [bob.uid] });
+    const { inviteCode } = await alice.call<{ inviteCode: string }>('getInviteCode', { chatId });
+    await carol.call('joinByInvite', { code: inviteCode });
+    await waitFor(async () => ((await getDoc(doc(alice.db, `chats/${chatId}`))).get('members') as string[]).includes(carol.uid));
+    const ref = doc(collection(alice.db, `chats/${chatId}/hidden`));
+    await setDoc(ref, {
+      senderId: alice.uid, type: 'text', text: 'Cake on Friday, shh', audience: [alice.uid, bob.uid],
+      createdAt: serverTimestamp(), deliveredTo: {}, readBy: {}, reactions: {},
+    });
+    const bobInbox = await waitFor(async () => {
+      const s = await getDoc(doc(bob.db, `users/${bob.uid}/inbox/${chatId}`));
+      return s.get('lastMessage.id') === ref.id ? s : null;
+    });
+    expect(bobInbox.get('lastMessage.text')).toBe('Cake on Friday, shh');
+    expect(bobInbox.get('unreadCount')).toBeGreaterThanOrEqual(1);
+    // Give the function time, then: nothing about it reached Carol or the chat.
+    await new Promise((r) => setTimeout(r, 1500));
+    const carolInbox = await getDoc(doc(carol.db, `users/${carol.uid}/inbox/${chatId}`));
+    expect(carolInbox.get('lastMessage.id')).not.toBe(ref.id);
+    expect((await getDoc(doc(carol.db, `chats/${chatId}`))).get('lastMessage.id')).not.toBe(ref.id);
+    await expect(getDoc(doc(carol.db, `chats/${chatId}/hidden/${ref.id}`))).rejects.toBeTruthy();
+  }, 60_000);
+});
+
+describe('business plans', () => {
+  it('business sessions choose a plan; Messenger sessions cannot', async () => {
+    await expect(alice.call('setBusinessPlan', { plan: 'growth' })).rejects.toMatchObject({ code: 'functions/failed-precondition' });
+    await bob.call('setBusinessPlan', { plan: 'growth', period: 'annual' });
+    const plan = await getDoc(doc(bob.db, `users/${bob.uid}/private/plan`));
+    expect(plan.get('plan')).toBe('growth');
+    expect(plan.get('status')).toBe('active');
+    expect(plan.get('demo')).toBe(true);
+    await bob.call('setBusinessPlan', { plan: 'starter' });
+    expect((await getDoc(doc(bob.db, `users/${bob.uid}/private/plan`))).get('plan')).toBe('starter');
+  });
+});
+
+describe('anonymous messages and mentions', () => {
+  it('posts without the sender, who is left out of the unread count; mentions flag the inbox', async () => {
+    const { chatId } = await alice.call<{ chatId: string }>('createGroup', { name: 'Ideas', members: [bob.uid] });
+    const { inviteCode } = await alice.call<{ inviteCode: string }>('getInviteCode', { chatId });
+    await carol.call('joinByInvite', { code: inviteCode });
+    await waitFor(async () => ((await getDoc(doc(alice.db, `chats/${chatId}`))).get('members') as string[]).includes(carol.uid));
+    const { messageId } = await bob.call<{ messageId: string }>('sendAnonymousMessage', { chatId, text: 'Can we finish at 4?' });
+    const msg = await getDoc(doc(alice.db, `chats/${chatId}/messages/${messageId}`));
+    expect(msg.get('senderId')).toBe('anonymous');
+    expect(msg.get('text')).toBe('Can we finish at 4?');
+    await waitFor(async () => (await getDoc(doc(alice.db, `users/${alice.uid}/inbox/${chatId}`))).get('lastMessage.id') === messageId);
+    const bobRow = await getDoc(doc(bob.db, `users/${bob.uid}/inbox/${chatId}`));
+    expect(bobRow.get('unreadCount') ?? 0).toBe(0);
+    await expect(getDoc(doc(alice.db, `chats/${chatId}/anonSenders/${messageId}`))).rejects.toBeTruthy();
+    // Only group members, only groups.
+    await expect(dave.call('sendAnonymousMessage', { chatId, text: 'x' })).rejects.toMatchObject({ code: 'functions/permission-denied' });
+    // A photo: the file must be in this chat's folder.
+    const photo = await bob.call<{ messageId: string }>('sendAnonymousMessage', { chatId, type: 'image', text: '', media: { path: `chats/${chatId}/media/p.jpg`, size: 10 } });
+    const p = await getDoc(doc(alice.db, `chats/${chatId}/messages/${photo.messageId}`));
+    expect(p.get('type')).toBe('image');
+    expect(p.get('media.path')).toBe(`chats/${chatId}/media/p.jpg`);
+    await expect(bob.call('sendAnonymousMessage', { chatId, type: 'image', media: { path: 'avatars/x/p.jpg' } })).rejects.toMatchObject({ code: 'functions/invalid-argument' });
+
+    // @mention: Carol's row says she was mentioned; reading clears it.
+    const ref = doc(collection(alice.db, `chats/${chatId}/messages`));
+    await setDoc(ref, { senderId: alice.uid, type: 'text', text: '@Carol cake?', mentions: [carol.uid], createdAt: serverTimestamp(), deliveredTo: {}, readBy: {}, reactions: {} });
+    const carolRow = await waitFor(async () => {
+      const s = await getDoc(doc(carol.db, `users/${carol.uid}/inbox/${chatId}`));
+      return s.get('lastMessage.id') === ref.id ? s : null;
+    });
+    expect(carolRow.get('mentioned')).toBe(true);
+    expect((await getDoc(doc(bob.db, `users/${bob.uid}/inbox/${chatId}`))).get('mentioned') ?? false).toBe(false);
+    await updateDoc(doc(carol.db, `users/${carol.uid}/inbox/${chatId}`), { unreadCount: 0, mentioned: false });
   }, 60_000);
 });
