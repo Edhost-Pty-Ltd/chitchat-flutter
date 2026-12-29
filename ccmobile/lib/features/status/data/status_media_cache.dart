@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../core/data_saver/data_saver.dart';
 import '../../../core/media/video_edit.dart';
 import '../../../core/storage/media_service.dart';
 import '../domain/status_models.dart';
@@ -154,8 +155,12 @@ class StatusPrefetcher {
 
   void _pump() {
     while (_running < _parallel && _queue.isNotEmpty) {
+      // "Use the least possible data": nothing is fetched ahead on mobile
+      // data (statuses then load when opened). Checked again later for Wi-Fi.
+      final saver = DataSaver.instance;
+      final holdForWifi = saver.ultra && saver.network != NetworkKind.wifi;
       // In the background: try again shortly (the rest download on return).
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+      if (holdForWifi || WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
         _retry ??= Timer(const Duration(seconds: 20), () {
           _retry = null;
           _pump();

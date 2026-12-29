@@ -159,6 +159,28 @@ class LocalDb {
         ];
       });
 
+  /// Rows of [owner] in collections starting with any of [prefixes] whose
+  /// JSON contains [text] (any case for ASCII), newest first. A coarse
+  /// pre-filter: callers check the field they mean. At most [limit] rows.
+  List<({String coll, String id, Map<String, dynamic> data, int sort})> searchText(
+    String owner,
+    List<String> prefixes,
+    String text, {
+    int limit = 200,
+  }) =>
+      _guard(const [], (db) {
+        final needle = text.trim();
+        if (needle.isEmpty || prefixes.isEmpty) return const [];
+        final where = List.filled(prefixes.length, "coll LIKE ? ESCAPE '\\'").join(' OR ');
+        final rows = db.select(
+          "SELECT coll, id, data, sort FROM docs WHERE owner = ? AND ($where) AND data LIKE ? ESCAPE '\\' ORDER BY sort DESC LIMIT ?",
+          [owner, for (final p in prefixes) '${_escapeLike(p)}%', '%${_escapeLike(needle)}%', limit],
+        );
+        return [
+          for (final r in rows)
+            (coll: r['coll'] as String, id: r['id'] as String, data: _decode(r['data'] as String), sort: r['sort'] as int),
+        ];
+      });
   /// How many rows [owner] has in collections starting with [prefix].
   int countPrefix(String owner, String prefix) => _guard(0, (db) {
         final rows = db.select(
@@ -166,6 +188,17 @@ class LocalDb {
           [owner, '${_escapeLike(prefix)}%'],
         );
         return rows.first['n'] as int;
+      });
+
+  /// Rows and bytes per collection for [owner], collections starting with [prefix].
+  Map<String, ({int rows, int bytes})> sizeByColl(String owner, String prefix) => _guard(const {}, (db) {
+        final rows = db.select(
+          "SELECT coll, COUNT(*) AS n, SUM(LENGTH(data)) AS b FROM docs WHERE owner = ? AND coll LIKE ? ESCAPE '\\' GROUP BY coll",
+          [owner, '${_escapeLike(prefix)}%'],
+        );
+        return {
+          for (final r in rows) r['coll'] as String: (rows: r['n'] as int, bytes: (r['b'] as int?) ?? 0),
+        };
       });
 
   /// Removes [owner]'s collections starting with [prefix].

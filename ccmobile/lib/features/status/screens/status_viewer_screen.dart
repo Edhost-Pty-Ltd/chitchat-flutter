@@ -30,6 +30,10 @@ import '../data/status_repository.dart';
 import '../providers/status_upload.dart';
 import 'status_composer_screen.dart';
 import '../widgets/status_actions.dart';
+import '../widgets/status_audio.dart';
+import '../widgets/status_insights_sheet.dart';
+import '../widgets/status_interactive_layer.dart';
+import '../../../app/brand_config.dart';
 import '../domain/status_models.dart';
 import '../../../core/widgets/app_sheet.dart';
 
@@ -68,6 +72,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
   String? _shownId;
   VideoPlayerController? _video;
   AudioPlayer? _voice;
+
+  /// Background audio clip of a photo or text status.
+  AudioPlayer? _bgm;
   final _reply = TextEditingController();
   final _replyFocus = FocusNode();
   bool _paused = false;
@@ -123,6 +130,7 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     _video?.removeListener(_syncVideoProgress);
     _video?.dispose();
     _voice?.dispose();
+    _bgm?.dispose();
     _reply.dispose();
     _replyFocus.removeListener(_onReplyFocusChange);
     _replyFocus.dispose();
@@ -224,6 +232,10 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     final oldVoice = _voice;
     _voice = null;
     await oldVoice?.dispose();
+    final oldBgm = _bgm;
+    _bgm = null;
+    await oldBgm?.dispose();
+    unawaited(_startAudio(s));
     if (!_isMine && widget.archived == null) {
       final me = ref.read(meProvider);
       unawaited(ref
@@ -385,6 +397,7 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
       _progress.stop();
       v?.pause();
       _voice?.pause();
+      _bgm?.pause();
     } else if (_progress.duration != null && _progress.value < 1) {
       // Continue where it stopped: if the player came back at the start
       // (it can reset while another screen or menu is on top), seek back.
@@ -402,7 +415,47 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
       }
       _progress.forward();
       _voice?.play();
+      _bgm?.play();
     }
+  }
+
+  /// The owner's audio clip behind a photo or text status. It loops for as
+  /// long as the status shows, and waits while the status is paused.
+  Future<void> _startAudio(StatusItem s) async {
+    final path = s.audioPath;
+    if (path == null || s.isVideo || s.isVoice) return;
+    try {
+      final cache = ref.read(statusMediaCacheProvider);
+      final local = await cache.cached(path);
+      final p = AudioPlayer();
+      if (local != null) {
+        await p.setFilePath(local.path);
+      } else {
+        await p.setUrl(await ref.read(mediaServiceProvider).url(path));
+        unawaited(cache.fetch(path));
+      }
+      // A clip kept inside a longer file plays only its part.
+      final start = s.audioStartMs ?? 0;
+      final clip = s.audioMs ?? 15000;
+      if (start > 0) {
+        await p.setClip(start: Duration(milliseconds: start), end: Duration(milliseconds: start + clip));
+      }
+      await p.setLoopMode(LoopMode.one);
+      if (!mounted || _shownId != s.id) {
+        await p.dispose();
+        return;
+      }
+      _bgm = p;
+      if (!_paused) unawaited(p.play());
+    } catch (_) {
+      // No sound is better than an error over the picture.
+    }
+  }
+
+  Future<void> _showInsights(StatusItem s) async {
+    _setPaused(true);
+    await showStatusInsightsSheet(context, s);
+    if (mounted) _setPaused(false);
   }
 
   void _toggleUserPause() {
@@ -512,6 +565,17 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
             children: [
               // 1. Main Media Content
               _Content(item: s, video: _video),
+              // Poll, question, link and place stickers.
+              if (s.interactives.isNotEmpty && !isReplying)
+                Positioned.fill(
+                  child: StatusInteractiveLayer(
+                    item: s,
+                    isMine: _isMine,
+                    archived: widget.archived != null,
+                    onPause: _setPaused,
+                    onInsights: widget.archived == null ? () => _showInsights(s) : null,
+                  ),
+                ),
 
               // 2. Top Vignette Scrim
               const Positioned(
@@ -618,6 +682,12 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                   ),
                 ),
 
+              if (s.audioPath != null && s.audioName != null && !isReplying)
+                Positioned(
+                  left: 14,
+                  top: mediaQuery.padding.top + 104,
+                  child: IgnorePointer(child: StatusAudioChip(name: s.audioName!)),
+                ),
               // 7. Top: progress bars and header
               Positioned(
                 top: mediaQuery.padding.top + 6,
@@ -695,6 +765,20 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                                   ),
                                 ),
                               ),
+                              if (s.closeFriends) ...const [
+                                Text('  ·  ', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+                                Icon(Icons.star_rounded, size: 14, color: Color(0xFF22C55E)),
+                                SizedBox(width: 2),
+                                Text(
+                                  'Close friends',
+                                  style: TextStyle(
+                                    color: Color(0xFF22C55E),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    shadows: [Shadow(color: Colors.black38, blurRadius: 4)],
+                                  ),
+                                ),
+                              ],
                               // A reshare of someone's status: repeat icon + "Reshared".
                               if (s.resharedFrom != null) ...const [
                                 Text('  ·  ', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
@@ -781,15 +865,19 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                       if (widget.archived != null)
                         Padding(
                           padding: const EdgeInsets.all(Gap.md),
-                          child: Text(
-                            '${s.viewCount ?? 0} ${(s.viewCount ?? 0) == 1 ? 'view' : 'views'}',
-                            style: const TextStyle(color: Colors.white70),
+                          child: TextButton.icon(
+                            onPressed: () => showStatusInsightsSheet(context, s),
+                            style: TextButton.styleFrom(foregroundColor: Colors.white70),
+                            icon: const Icon(Icons.insights_rounded, size: 18),
+                            label: Text('${s.viewCount ?? 0} ${(s.viewCount ?? 0) == 1 ? 'view' : 'views'} · Insights'),
                           ),
                         )
                       else if (_isMine)
                         _ViewsButton(
                           item: s,
                           onTap: () => _showViews(s),
+                          onInsights: () => _showInsights(s),
+                          prominent: ref.watch(brandProvider).isBusiness,
                           // My own status: always mine to post again. The
                           // "allow reshare" setting is about other people.
                           onReshare: () => _handleReshare(context, ref, s),
@@ -1362,11 +1450,16 @@ class _ViewsButton extends ConsumerWidget {
     required this.item,
     required this.onTap,
     this.onReshare,
+    this.onInsights,
+    this.prominent = false,
   });
-
   final StatusItem item;
   final VoidCallback onTap;
   final VoidCallback? onReshare;
+  final VoidCallback? onInsights;
+
+  /// Business accounts: Insights is a labelled button, not just an icon.
+  final bool prominent;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1382,17 +1475,32 @@ class _ViewsButton extends ConsumerWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          if (onReshare != null) const SizedBox(width: 44),
+          if (onInsights != null && !prominent)
+            IconButton(
+              tooltip: 'Insights',
+              onPressed: onInsights,
+              icon: const Icon(Icons.insights_rounded, color: Colors.white),
+            )
+          else if (onReshare != null)
+            const SizedBox(width: 44),
           Expanded(
             child: Center(
-              child: TextButton.icon(
-                onPressed: onTap,
-                style: TextButton.styleFrom(foregroundColor: Colors.white),
-                icon: const Icon(Icons.keyboard_arrow_up),
-                label: Text(
-                  '$views ${views == 1 ? 'view' : 'views'}${likes > 0 ? '  ·  ♥ $likes' : ''}',
+              child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                TextButton.icon(
+                  onPressed: onTap,
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  icon: const Icon(Icons.keyboard_arrow_up),
+                  label: Text(
+                    '$views ${views == 1 ? 'view' : 'views'}${likes > 0 ? '  ·  ♥ $likes' : ''}',
+                  ),
                 ),
-              ),
+                if (prominent && onInsights != null)
+                  FilledButton.tonalIcon(
+                    onPressed: onInsights,
+                    icon: const Icon(Icons.insights_rounded, size: 18),
+                    label: const Text('Insights'),
+                  ),
+              ]),
             ),
           ),
           if (onReshare != null) _ReshareButton(onTap: onReshare!),

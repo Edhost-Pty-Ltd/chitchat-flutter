@@ -48,6 +48,7 @@ class _MessageInfo extends ConsumerWidget {
       MessageType.image => '📷 Photo${(live.text ?? '').isNotEmpty ? ' · ${live.text}' : ''}',
       MessageType.video => '🎥 Video${(live.text ?? '').isNotEmpty ? ' · ${live.text}' : ''}',
       MessageType.voice => '🎤 Voice message',
+      MessageType.sticker => 'Sticker',
       MessageType.file => '📎 ${live.media?.fileName ?? 'Document'}',
       MessageType.tasks => '📝 ${live.tasks?['title'] ?? 'Task list'}',
       MessageType.reminder => '⏰ ${live.reminder?['title'] ?? 'Reminder'}',

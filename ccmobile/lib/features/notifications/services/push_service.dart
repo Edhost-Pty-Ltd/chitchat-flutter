@@ -25,6 +25,7 @@ import '../../calls/providers/call_controller.dart';
 import '../../calls/services/caller_label.dart';
 import '../widgets/in_app_banner.dart';
 import 'in_app_notice.dart';
+import '../../personalisation/domain/call_ringtone.dart';
 import 'message_notifications.dart';
 import '../../../core/platform/platform_info.dart';
 import '../../calls/services/native_call_ui.dart';
@@ -160,6 +161,7 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
     uid: data['callerId'] as String?,
     fallback: data['callerName'] as String? ?? 'Incoming call',
   );
+  final ringtone = await callRingtonePath();
   await NativeCallUi.showIncoming(
     CallKitParams(
       id: callId,
@@ -169,12 +171,12 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
       duration: 60000,
       avatar: avatarUrl,
       extra: {'callId': callId, 'room': data['room']},
-      android: const AndroidParams(
+      android: AndroidParams(
         isCustomNotification: true,
         isShowLogo: false,
         // ic_notification.png ships per flavor at every density and is used
         // by the plugin as the monochrome status-bar small icon.
-        ringtonePath: 'system_ringtone_default',
+        ringtonePath: ringtone,
         backgroundColor: '#0A2463',
         actionColor: '#3E92CC',
         textColor: '#ffffff',
@@ -192,8 +194,8 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
         // Call waiting: "Hold & Accept" while on another call.
         maximumCallGroups: 2,
         maximumCallsPerCallGroup: 1,
-        // No Ringtone.caf is bundled; use the phone's default ringtone.
-        ringtonePath: 'system_ringtone_default',
+        // The ringtone picked in Settings > Sounds, else the phone's default.
+        ringtonePath: ringtone,
         supportsDTMF: false,
         supportsHolding: true,
         supportsGrouping: false,

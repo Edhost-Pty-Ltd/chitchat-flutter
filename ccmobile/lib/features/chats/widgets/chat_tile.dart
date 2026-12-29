@@ -1,10 +1,10 @@
+import '../../safety/chat_safety_banner.dart';
 import '../domain/message_status.dart';
 import 'delivery_ticks.dart';
 import '../../../core/widgets/highlight_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:material_ui/material_ui.dart';
-
 import '../../status/widgets/status_avatar.dart';
 import '../../business/data/business_repository.dart';
 import '../../../core/theme/app_colors.dart';
@@ -133,6 +133,8 @@ class ChatTile extends ConsumerWidget {
         'image' => Icons.photo_camera_rounded,
         'video' => Icons.videocam_rounded,
         'voice' => Icons.mic_rounded,
+        'sticker' => Icons.sticky_note_2_outlined,
+        'gif' => Icons.gif_box_outlined,
         'file' => Icons.insert_drive_file_rounded,
         'location' => Icons.location_on_rounded,
         'contact' => Icons.person_rounded,
@@ -232,6 +234,8 @@ class ChatTile extends ConsumerWidget {
                                   style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w500, letterSpacing: -0.2)),
                         ),
                         if (official) const VerifiedBadge(),
+                        if (!official && !entry.isGroup && entry.otherUid != null && (ref.watch(userProfileProvider(entry.otherUid!)).value?.verifiedBusiness ?? false))
+                          const Padding(padding: EdgeInsets.only(left: 4), child: BusinessVerifiedBadge(size: 15)),
                       ]),
                     ),
                     const SizedBox(width: 8),

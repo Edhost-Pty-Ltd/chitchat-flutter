@@ -3,33 +3,39 @@
 // (offline-capable, the doc id is the client's idempotency key, and the rules
 // enforce sender, membership and shape). This trigger does what the client is
 // not trusted to do: previews, unread counters, push, stats and auto-reply.
+import { bumpStat } from '../status/status.service';
+import { detectMassMessaging } from '../security/scam';
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { onRequest } from 'firebase-functions/v2/https';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { FieldValue, Timestamp, type DocumentSnapshot } from 'firebase-admin/firestore';
-import { db, rtdb } from '../config/firebase_admin';
+import { bucket, db, rtdb } from '../config/firebase_admin';
 import { APNS_KEY_P8, REGION, FIRESTORE_DATABASE_ID } from '../config/environment';
+import { apnsSound, soundFor, type SoundPrefs } from '../notifications/sounds';
 import { devicesFor, senderBasics, senderFields, sendFcm, sendIosAlert, type DeviceRow } from '../notifications/notifications.service';
 import { maybeAutoRespond } from '../business/business.service';
 import { log } from '../utils/logger';
 import { safeEqualHex, sha256 } from '../security/security.service';
 import { registerTaskList, type TaskListPayload } from '../tasks/tasks.service';
 import { ANONYMOUS, anonymousSenderOf } from './anonymous.service';
+import { newMessageStamps } from './disappearing';
 
 export interface MessageDoc {
   senderId: string;
   type: string;
   subtype?: string | null;
   text?: string | null;
-  media?: { fileName?: string | null } | null;
+  media?: { fileName?: string | null; path?: string | null; thumbPath?: string | null } | null;
   createdAt?: Timestamp;
   deletedForEveryone?: boolean;
   deliveredTo?: Record<string, unknown>;
   readBy?: Record<string, unknown>;
   reactions?: Record<string, string>;
-  /** Voice note the recipient can play once. */
+  /** Voice note, photo or video the recipient can open once. */
   viewOnce?: boolean;
+  /** Who opened a view-once message (uid -> time). */
+  openedBy?: Record<string, unknown>;
   /** A reply to someone's status (the status it answers). */
   statusReply?: Record<string, unknown> | null;
   /** A task list (type 'tasks'). */
@@ -38,6 +44,10 @@ export interface MessageDoc {
   reminder?: ChatReminderPayload | null;
   /** Group members @mentioned in the text. */
   mentions?: string[] | null;
+  /** Set by a broadcast list send (Business). */
+  broadcastListId?: string | null;
+  /** Server-set: the same text went to many chats (scam.ts). */
+  suspected?: boolean;
 }
 
 export interface ChatReminderPayload {
@@ -103,10 +113,12 @@ export function previewBody(m: MessageDoc): string {
   if (m.deletedForEveryone) return 'This message was deleted';
   if (m.text) return m.text.length > 200 ? `${m.text.slice(0, 197)}...` : m.text;
   switch (m.type) {
-    case 'image': return '📷 Photo';
-    case 'video': return '🎥 Video';
+    case 'image': return m.viewOnce ? '📷 View once photo' : '📷 Photo';
+    case 'video': return m.viewOnce ? '🎥 View once video' : '🎥 Video';
     case 'voice': return m.viewOnce ? '🎤 View once voice message' : '🎤 Voice message';
     case 'file': return `📎 ${m.media?.fileName ?? 'File'}`;
+    case 'sticker': return 'Sticker';
+    case 'gif': return 'GIF';
     case 'location': return '📍 Location';
     case 'catalog': return '🛍️ Product';
     case 'poll': return '📊 Poll';
@@ -265,12 +277,16 @@ async function pushNewMessage(
   const now = Date.now();
   // uid -> show the message text in the notification.
   const showText = new Map<string, boolean>();
+  // uid -> the sound id they picked for this chat (absent: the phone's default).
+  const sounds = new Map<string, string>();
   recipients.forEach((uid, i) => {
     const until = inboxSnaps[i].get('mutedUntil') as Timestamp | null | undefined;
     if (until && until.toMillis() >= now) return;
-    const n = (settingsSnaps[i].get('notifications') ?? {}) as { messages?: boolean; groups?: boolean; showPreview?: boolean };
+    const n = (settingsSnaps[i].get('notifications') ?? {}) as { messages?: boolean; groups?: boolean; showPreview?: boolean } & SoundPrefs;
     if ((isGroup ? n.groups : n.messages) === false) return;
     showText.set(uid, n.showPreview !== false);
+    const sound = soundFor(n as SoundPrefs, chatId, isGroup);
+    if (sound) sounds.set(uid, sound);
   });
 
   // No push for a chat the recipient has open. Only iPhone owners need the
@@ -287,7 +303,7 @@ async function pushNewMessage(
   if (showText.size > 0) {
     const anyIphone = devices.some((d) => d.platform === 'ios' && showText.has(d.uid));
     const fields = anyIphone ? await withPhotoUrl : senderBasics(sender);
-    result = await sendMessagePush(p, fields, showText, devices);
+    result = await sendMessagePush(p, fields, showText, devices, sounds);
   }
   // Cloud Run slows the CPU once the function returns: let the Storage call end first.
   await withPhotoUrl;
@@ -307,6 +323,7 @@ async function sendMessagePush(
   fields: Record<string, string>,
   showText: Map<string, boolean>,
   devices: DeviceRow[],
+  sounds: Map<string, string>,
 ): Promise<SendResult> {
   const { chatId, messageId, message, chat, isGroup } = p;
   const at: { fcm?: number; apns?: number } = {};
@@ -324,20 +341,22 @@ async function sendMessagePush(
     type: 'message', chatId, messageId, senderId: message.senderId, isGroup: String(isGroup),
     title, body, ...fields, senderName,
     ...(uid && ack.codes[uid] ? { ackUid: uid, ackCode: ack.codes[uid], ackUrl: ack.url } : {}),
+    // Android draws its own notification, so it needs the chosen sound id.
+    ...(uid && sounds.has(uid) ? { sound: sounds.get(uid)! } : {}),
   });
   // Android gets data only: the app draws the notification itself so it
   // can show the sender's photo and an inline Reply box. iOS gets an alert
   // in the MESSAGE category, which carries the Reply action.
   const build = (body: string) => (d: DeviceRow) => d.platform === 'android'
     ? {
-        data: data(body),
+        data: data(body, d.uid),
         android: { priority: 'high' as const, ttl: 24 * 3600 * 1000 },
       }
     : {
         notification: { title, body },
         data: data(body, d.uid),
         apns: {
-          payload: { aps: { sound: 'default', threadId: chatId, mutableContent: true, category: 'MESSAGE' } },
+          payload: { aps: { sound: apnsSound(sounds.get(d.uid)), threadId: chatId, mutableContent: true, category: 'MESSAGE' } },
           headers: { 'apns-push-type': 'alert', 'apns-priority': '10' },
         },
       };
@@ -353,7 +372,7 @@ async function sendMessagePush(
     const [fcm, ...apns] = await Promise.all([
       sendFcm(mine.filter((d) => !viaApns.includes(d)), build(body)).then(stamp('fcm')),
       ...[...apnsBy].map(([uid, ds]) =>
-        sendIosAlert(ds, { title, body, data: data(body, uid), threadId: chatId, category: 'MESSAGE' }).then(stamp('apns'))),
+        sendIosAlert(ds, { title, body, data: data(body, uid), threadId: chatId, category: 'MESSAGE', sound: apnsSound(sounds.get(uid)) }).then(stamp('apns'))),
     ]);
     return fcm + apns.reduce((a, b) => a + b, 0);
   };
@@ -386,6 +405,11 @@ export const onMessageCreated = onDocumentCreated(
     const { chatId, messageId } = event.params;
     const message = snap.data() as MessageDoc;
     const isSystem = message.senderId === 'system' || message.type === 'system';
+    // A reply to a status counts in the owner's Status insights.
+    const repliedTo = (message.statusReply as { statusId?: unknown; ownerId?: unknown } | null | undefined);
+    if (repliedTo && typeof repliedTo.statusId === 'string' && repliedTo.ownerId !== message.senderId) {
+      await bumpStat(repliedTo.statusId, 'replies').catch((err) => log.warn('status reply count failed', { err: String(err) }));
+    }
     const chatRef = db.collection('chats').doc(chatId);
     // The sender's profile is only for the push; read it with the chat.
     const [chat, sender] = await Promise.all([
@@ -396,6 +420,11 @@ export const onMessageCreated = onDocumentCreated(
     const members: string[] = chat.get('members') ?? [];
     const isGroup = chat.get('type') === 'group';
     const at = message.createdAt ?? Timestamp.now();
+    // Server-owned: when it disappears (the chat's timer) and a poll's reminder time.
+    const stamps = newMessageStamps(message, chat.get('disappearAfterSec'), at);
+    if (Object.keys(stamps).length > 0) {
+      await snap.ref.update(stamps).catch((err) => log.warn('message stamps failed', { chatId, err: String(err) }));
+    }
     // Anonymous: the real sender gets no unread bump and no push either.
     const anonymous = message.senderId === ANONYMOUS;
     const realSender = anonymous ? await anonymousSenderOf(chatId, messageId) : message.senderId;
@@ -462,6 +491,11 @@ export const onMessageCreated = onDocumentCreated(
       const chatName = isGroup ? ((chat.get('groupName') as string | undefined) ?? null) : null;
       await registerChatReminder(chatId, messageId, message, members, senderName, chatName)
         .catch((err) => log.warn('chat reminder register failed', { chatId, err: String(err) }));
+    }
+    // Scam heuristics: the same text to many chats in a few minutes. Warn, never block.
+    if (!isSystem && !anonymous && message.type === 'text' && message.text && !message.broadcastListId && members.length > 1) {
+      await detectMassMessaging(chatId, messageId, message.senderId, message.text)
+        .catch((err) => log.warn('mass message check failed', { chatId, err: String(err) }));
     }
     if (isSystem || !sender) {
       await writePreviews();
@@ -535,6 +569,8 @@ export const onHiddenMessageCreated = onDocumentCreated(
       : await db.getAll(...others.map((m) => db.doc(`users/${m}/blocked/${message.senderId}`)));
     const blockedBy = new Set(blockSnaps.filter((s) => s.exists).map((s) => s.ref.parent.parent!.id));
     const at = message.createdAt ?? Timestamp.now();
+    const stamps = newMessageStamps(message, chat.get('disappearAfterSec'), at);
+    if (stamps.expiresAt) await snap.ref.update({ expiresAt: stamps.expiresAt }).catch((err) => log.warn('hidden stamps failed', { chatId, err: String(err) }));
     const lastMessage = { id: messageId, text: previewBody(message), type: message.type, senderId: message.senderId, at, hidden: true, statusReply: false };
     const writer = db.bulkWriter();
     for (const uid of audience) {
@@ -633,6 +669,25 @@ async function projectReceipts(chatId: string, messageId: string, m: MessageDoc)
   });
 }
 
+/** True when every member except the sender has opened the message. */
+export function openedByAllOthers(members: string[], senderId: string, openedBy: Record<string, unknown> | undefined): boolean {
+  const others = members.filter((u) => u !== senderId);
+  return others.length > 0 && others.every((u) => !!openedBy?.[u]);
+}
+/** Deletes the file of a view-once photo or video once all recipients opened it. */
+async function deleteViewOnceMedia(chatId: string, messageId: string, before: MessageDoc, after: MessageDoc): Promise<void> {
+  // Only react to a new "opened" key, so each message is handled once.
+  const fresh = Object.keys(after.openedBy ?? {}).some((u) => !(before.openedBy ?? {})[u]);
+  if (!fresh) return;
+  const chat = await db.collection('chats').doc(chatId).get();
+  if (chat.get('type') !== 'direct') return;
+  if (!openedByAllOthers((chat.get('members') as string[]) ?? [], after.senderId, after.openedBy)) return;
+  // Only files inside this chat's folder, whatever the document says.
+  const prefix = `chats/${chatId}/`;
+  const paths = [after.media?.path, after.media?.thumbPath].filter((p): p is string => !!p && p.startsWith(prefix) && !p.includes('..'));
+  await Promise.all(paths.map((p) => bucket().file(p).delete({ ignoreNotFound: true })));
+  log.info('view once media deleted', { chatId, messageId, files: paths.length });
+}
 export const onMessageUpdated = onDocumentUpdated(
   { database: FIRESTORE_DATABASE_ID, document: 'chats/{chatId}/messages/{messageId}', region: REGION, retry: false, secrets: [APNS_KEY_P8] },
   async (event) => {
@@ -680,6 +735,12 @@ export const onMessageUpdated = onDocumentUpdated(
       }
     }
 
+    // View-once photo or video opened by everyone else in the chat: the file
+    // is no longer needed, delete it from Storage (direct chats only).
+    if (after.viewOnce && (after.type === 'image' || after.type === 'video') && !after.deletedForEveryone) {
+      await deleteViewOnceMedia(chatId, messageId, before, after)
+        .catch((err) => log.warn('view once cleanup failed', { chatId, messageId, err: String(err) }));
+    }
     // A new reaction from someone else: tell the author (unless muted).
     const reactors = Object.entries(after.reactions ?? {}).filter(
       ([uid, emoji]) => uid !== after.senderId && (before.reactions ?? {})[uid] !== emoji,

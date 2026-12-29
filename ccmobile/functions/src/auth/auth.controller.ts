@@ -20,6 +20,7 @@ import { FACE_OK_CLAIM } from './session_gate';
 import { appVariantSchema, normalizePhone, parse, requirePrimaryDevice, requireUid } from '../utils/validators';
 import { log, maskPhone } from '../utils/logger';
 import { createChallenge, ipBucket, verifyChallenge } from './otp.service';
+import { createPinTicket, isTwoStepEnabled } from '../security/twostep.service';
 
 const SMS_SECRETS = [OTP_PEPPER, BULKSMS_TOKEN_ID, BULKSMS_TOKEN_SECRET];
 
@@ -129,6 +130,13 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
   }
 
   const faceExempt = isFaceLoginExempt(challenge.phone);
+  // Two-step verification: no token until the PIN is right (verifyTwoStepPin).
+  // Only for existing accounts; a brand new number has no PIN yet.
+  if (profile.exists && (await isTwoStepEnabled(uid))) {
+    const pinTicket = await createPinTicket({ uid, app: challenge.app, phone: challenge.phone, faceExempt });
+    log.info('OTP verified, PIN required', { phone: maskPhone(challenge.phone) });
+    return { customToken: null, pinRequired: true, pinTicket, uid, hasProfile: true, phone: challenge.phone, faceRequired: !faceExempt };
+  }
   const customToken = await auth.createCustomToken(uid, {
     app: challenge.app,
     ...(faceExempt ? { [FACE_OK_CLAIM]: true } : {}),
@@ -141,6 +149,8 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
     phone: challenge.phone,
     // The app goes to the face step next unless this is false.
     faceRequired: !faceExempt,
+    pinRequired: false,
+    pinTicket: null,
   };
 });
 

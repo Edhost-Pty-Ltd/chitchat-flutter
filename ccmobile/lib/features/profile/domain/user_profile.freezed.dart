@@ -1157,7 +1157,9 @@ as bool,
 /// @nodoc
 mixin _$UserProfile {
 
- String get uid; String? get phoneNumber; String get displayName; String? get firstName; String? get lastName; String? get about; String? get photoPath; String get accountType; BusinessInfo? get business; PublicPrivacy get privacy; bool get identityVerified; DateTime? get createdAt;
+ String get uid; String? get phoneNumber; String get displayName; String? get firstName; String? get lastName; String? get about; String? get photoPath; String get accountType; BusinessInfo? get business; PublicPrivacy get privacy; bool get identityVerified;/// Verified business tick. Set by ChitChat staff only (never by the account).
+ bool get verifiedBusiness;/// Profile effect, header theme and animated photo (personalisation).
+ ProfileLook get look; DateTime? get createdAt;
 /// Create a copy of UserProfile
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1169,20 +1171,20 @@ $UserProfileCopyWith<UserProfile> get copyWith => _$UserProfileCopyWithImpl<User
 @override
 bool operator ==(Object other) {
   final _this = this as UserProfile;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is UserProfile&&(identical(other.uid, _this.uid) || other.uid == _this.uid)&&(identical(other.phoneNumber, _this.phoneNumber) || other.phoneNumber == _this.phoneNumber)&&(identical(other.displayName, _this.displayName) || other.displayName == _this.displayName)&&(identical(other.firstName, _this.firstName) || other.firstName == _this.firstName)&&(identical(other.lastName, _this.lastName) || other.lastName == _this.lastName)&&(identical(other.about, _this.about) || other.about == _this.about)&&(identical(other.photoPath, _this.photoPath) || other.photoPath == _this.photoPath)&&(identical(other.accountType, _this.accountType) || other.accountType == _this.accountType)&&(identical(other.business, _this.business) || other.business == _this.business)&&(identical(other.privacy, _this.privacy) || other.privacy == _this.privacy)&&(identical(other.identityVerified, _this.identityVerified) || other.identityVerified == _this.identityVerified)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is UserProfile&&(identical(other.uid, _this.uid) || other.uid == _this.uid)&&(identical(other.phoneNumber, _this.phoneNumber) || other.phoneNumber == _this.phoneNumber)&&(identical(other.displayName, _this.displayName) || other.displayName == _this.displayName)&&(identical(other.firstName, _this.firstName) || other.firstName == _this.firstName)&&(identical(other.lastName, _this.lastName) || other.lastName == _this.lastName)&&(identical(other.about, _this.about) || other.about == _this.about)&&(identical(other.photoPath, _this.photoPath) || other.photoPath == _this.photoPath)&&(identical(other.accountType, _this.accountType) || other.accountType == _this.accountType)&&(identical(other.business, _this.business) || other.business == _this.business)&&(identical(other.privacy, _this.privacy) || other.privacy == _this.privacy)&&(identical(other.identityVerified, _this.identityVerified) || other.identityVerified == _this.identityVerified)&&(identical(other.verifiedBusiness, _this.verifiedBusiness) || other.verifiedBusiness == _this.verifiedBusiness)&&(identical(other.look, _this.look) || other.look == _this.look)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt));
 }
 
 
 @override
 int get hashCode {
   final _this = this as UserProfile;
-  return Object.hash(runtimeType,_this.uid,_this.phoneNumber,_this.displayName,_this.firstName,_this.lastName,_this.about,_this.photoPath,_this.accountType,_this.business,_this.privacy,_this.identityVerified,_this.createdAt);
+  return Object.hash(runtimeType,_this.uid,_this.phoneNumber,_this.displayName,_this.firstName,_this.lastName,_this.about,_this.photoPath,_this.accountType,_this.business,_this.privacy,_this.identityVerified,_this.verifiedBusiness,_this.look,_this.createdAt);
 }
 
 @override
 String toString() {
   final _this = this as UserProfile;
-  return 'UserProfile(uid: ${_this.uid}, phoneNumber: ${_this.phoneNumber}, displayName: ${_this.displayName}, firstName: ${_this.firstName}, lastName: ${_this.lastName}, about: ${_this.about}, photoPath: ${_this.photoPath}, accountType: ${_this.accountType}, business: ${_this.business}, privacy: ${_this.privacy}, identityVerified: ${_this.identityVerified}, createdAt: ${_this.createdAt})';
+  return 'UserProfile(uid: ${_this.uid}, phoneNumber: ${_this.phoneNumber}, displayName: ${_this.displayName}, firstName: ${_this.firstName}, lastName: ${_this.lastName}, about: ${_this.about}, photoPath: ${_this.photoPath}, accountType: ${_this.accountType}, business: ${_this.business}, privacy: ${_this.privacy}, identityVerified: ${_this.identityVerified}, verifiedBusiness: ${_this.verifiedBusiness}, look: ${_this.look}, createdAt: ${_this.createdAt})';
 }
 
 
@@ -1193,7 +1195,7 @@ abstract mixin class $UserProfileCopyWith<$Res>  {
   factory $UserProfileCopyWith(UserProfile value, $Res Function(UserProfile) _then) = _$UserProfileCopyWithImpl;
 @useResult
 $Res call({
- String uid, String? phoneNumber, String displayName, String? firstName, String? lastName, String? about, String? photoPath, String accountType, BusinessInfo? business, PublicPrivacy privacy, bool identityVerified, DateTime? createdAt
+ String uid, String? phoneNumber, String displayName, String? firstName, String? lastName, String? about, String? photoPath, String accountType, BusinessInfo? business, PublicPrivacy privacy, bool identityVerified, bool verifiedBusiness, ProfileLook look, DateTime? createdAt
 });
 
 
@@ -1210,7 +1212,7 @@ class _$UserProfileCopyWithImpl<$Res>
 
 /// Create a copy of UserProfile
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? uid = null,Object? phoneNumber = freezed,Object? displayName = null,Object? firstName = freezed,Object? lastName = freezed,Object? about = freezed,Object? photoPath = freezed,Object? accountType = null,Object? business = freezed,Object? privacy = null,Object? identityVerified = null,Object? createdAt = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? uid = null,Object? phoneNumber = freezed,Object? displayName = null,Object? firstName = freezed,Object? lastName = freezed,Object? about = freezed,Object? photoPath = freezed,Object? accountType = null,Object? business = freezed,Object? privacy = null,Object? identityVerified = null,Object? verifiedBusiness = null,Object? look = null,Object? createdAt = freezed,}) {
   return _then(UserProfile(
 uid: null == uid ? _self.uid : uid // ignore: cast_nullable_to_non_nullable
 as String,phoneNumber: freezed == phoneNumber ? _self.phoneNumber : phoneNumber // ignore: cast_nullable_to_non_nullable
@@ -1223,7 +1225,9 @@ as String?,accountType: null == accountType ? _self.accountType : accountType //
 as String,business: freezed == business ? _self.business : business // ignore: cast_nullable_to_non_nullable
 as BusinessInfo?,privacy: null == privacy ? _self.privacy : privacy // ignore: cast_nullable_to_non_nullable
 as PublicPrivacy,identityVerified: null == identityVerified ? _self.identityVerified : identityVerified // ignore: cast_nullable_to_non_nullable
-as bool,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
+as bool,verifiedBusiness: null == verifiedBusiness ? _self.verifiedBusiness : verifiedBusiness // ignore: cast_nullable_to_non_nullable
+as bool,look: null == look ? _self.look : look // ignore: cast_nullable_to_non_nullable
+as ProfileLook,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,
   ));
 }
@@ -1330,10 +1334,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String uid,  String? phoneNumber,  String displayName,  String? firstName,  String? lastName,  String? about,  String? photoPath,  String accountType,  BusinessInfo? business,  PublicPrivacy privacy,  bool identityVerified,  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String uid,  String? phoneNumber,  String displayName,  String? firstName,  String? lastName,  String? about,  String? photoPath,  String accountType,  BusinessInfo? business,  PublicPrivacy privacy,  bool identityVerified,  bool verifiedBusiness,  ProfileLook look,  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _UserProfile() when $default != null:
-return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_that.lastName,_that.about,_that.photoPath,_that.accountType,_that.business,_that.privacy,_that.identityVerified,_that.createdAt);case _:
+return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_that.lastName,_that.about,_that.photoPath,_that.accountType,_that.business,_that.privacy,_that.identityVerified,_that.verifiedBusiness,_that.look,_that.createdAt);case _:
   return orElse();
 
 }
@@ -1351,10 +1355,10 @@ return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String uid,  String? phoneNumber,  String displayName,  String? firstName,  String? lastName,  String? about,  String? photoPath,  String accountType,  BusinessInfo? business,  PublicPrivacy privacy,  bool identityVerified,  DateTime? createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String uid,  String? phoneNumber,  String displayName,  String? firstName,  String? lastName,  String? about,  String? photoPath,  String accountType,  BusinessInfo? business,  PublicPrivacy privacy,  bool identityVerified,  bool verifiedBusiness,  ProfileLook look,  DateTime? createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _UserProfile():
-return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_that.lastName,_that.about,_that.photoPath,_that.accountType,_that.business,_that.privacy,_that.identityVerified,_that.createdAt);case _:
+return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_that.lastName,_that.about,_that.photoPath,_that.accountType,_that.business,_that.privacy,_that.identityVerified,_that.verifiedBusiness,_that.look,_that.createdAt);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1371,10 +1375,10 @@ return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String uid,  String? phoneNumber,  String displayName,  String? firstName,  String? lastName,  String? about,  String? photoPath,  String accountType,  BusinessInfo? business,  PublicPrivacy privacy,  bool identityVerified,  DateTime? createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String uid,  String? phoneNumber,  String displayName,  String? firstName,  String? lastName,  String? about,  String? photoPath,  String accountType,  BusinessInfo? business,  PublicPrivacy privacy,  bool identityVerified,  bool verifiedBusiness,  ProfileLook look,  DateTime? createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _UserProfile() when $default != null:
-return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_that.lastName,_that.about,_that.photoPath,_that.accountType,_that.business,_that.privacy,_that.identityVerified,_that.createdAt);case _:
+return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_that.lastName,_that.about,_that.photoPath,_that.accountType,_that.business,_that.privacy,_that.identityVerified,_that.verifiedBusiness,_that.look,_that.createdAt);case _:
   return null;
 
 }
@@ -1386,7 +1390,7 @@ return $default(_that.uid,_that.phoneNumber,_that.displayName,_that.firstName,_t
 
 
 class _UserProfile extends UserProfile {
-  const _UserProfile({required this.uid, this.phoneNumber, this.displayName = '', this.firstName, this.lastName, this.about, this.photoPath, this.accountType = 'personal', this.business, this.privacy = const PublicPrivacy(), this.identityVerified = true, this.createdAt}): super._();
+  const _UserProfile({required this.uid, this.phoneNumber, this.displayName = '', this.firstName, this.lastName, this.about, this.photoPath, this.accountType = 'personal', this.business, this.privacy = const PublicPrivacy(), this.identityVerified = true, this.verifiedBusiness = false, this.look = ProfileLook.none, this.createdAt}): super._();
   
 
 @override final  String uid;
@@ -1400,6 +1404,10 @@ class _UserProfile extends UserProfile {
 @override final  BusinessInfo? business;
 @override@JsonKey() final  PublicPrivacy privacy;
 @override@JsonKey() final  bool identityVerified;
+/// Verified business tick. Set by ChitChat staff only (never by the account).
+@override@JsonKey() final  bool verifiedBusiness;
+/// Profile effect, header theme and animated photo (personalisation).
+@override@JsonKey() final  ProfileLook look;
 @override final  DateTime? createdAt;
 
 /// Create a copy of UserProfile
@@ -1412,18 +1420,18 @@ _$UserProfileCopyWith<_UserProfile> get copyWith => __$UserProfileCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _UserProfile&&(identical(other.uid, uid) || other.uid == uid)&&(identical(other.phoneNumber, phoneNumber) || other.phoneNumber == phoneNumber)&&(identical(other.displayName, displayName) || other.displayName == displayName)&&(identical(other.firstName, firstName) || other.firstName == firstName)&&(identical(other.lastName, lastName) || other.lastName == lastName)&&(identical(other.about, about) || other.about == about)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.accountType, accountType) || other.accountType == accountType)&&(identical(other.business, business) || other.business == business)&&(identical(other.privacy, privacy) || other.privacy == privacy)&&(identical(other.identityVerified, identityVerified) || other.identityVerified == identityVerified)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _UserProfile&&(identical(other.uid, uid) || other.uid == uid)&&(identical(other.phoneNumber, phoneNumber) || other.phoneNumber == phoneNumber)&&(identical(other.displayName, displayName) || other.displayName == displayName)&&(identical(other.firstName, firstName) || other.firstName == firstName)&&(identical(other.lastName, lastName) || other.lastName == lastName)&&(identical(other.about, about) || other.about == about)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.accountType, accountType) || other.accountType == accountType)&&(identical(other.business, business) || other.business == business)&&(identical(other.privacy, privacy) || other.privacy == privacy)&&(identical(other.identityVerified, identityVerified) || other.identityVerified == identityVerified)&&(identical(other.verifiedBusiness, verifiedBusiness) || other.verifiedBusiness == verifiedBusiness)&&(identical(other.look, look) || other.look == look)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,uid,phoneNumber,displayName,firstName,lastName,about,photoPath,accountType,business,privacy,identityVerified,createdAt);
+    return Object.hash(runtimeType,uid,phoneNumber,displayName,firstName,lastName,about,photoPath,accountType,business,privacy,identityVerified,verifiedBusiness,look,createdAt);
 }
 
 @override
 String toString() {
-    return 'UserProfile(uid: $uid, phoneNumber: $phoneNumber, displayName: $displayName, firstName: $firstName, lastName: $lastName, about: $about, photoPath: $photoPath, accountType: $accountType, business: $business, privacy: $privacy, identityVerified: $identityVerified, createdAt: $createdAt)';
+    return 'UserProfile(uid: $uid, phoneNumber: $phoneNumber, displayName: $displayName, firstName: $firstName, lastName: $lastName, about: $about, photoPath: $photoPath, accountType: $accountType, business: $business, privacy: $privacy, identityVerified: $identityVerified, verifiedBusiness: $verifiedBusiness, look: $look, createdAt: $createdAt)';
 }
 
 
@@ -1434,7 +1442,7 @@ abstract mixin class _$UserProfileCopyWith<$Res> implements $UserProfileCopyWith
   factory _$UserProfileCopyWith(_UserProfile value, $Res Function(_UserProfile) _then) = __$UserProfileCopyWithImpl;
 @override @useResult
 $Res call({
- String uid, String? phoneNumber, String displayName, String? firstName, String? lastName, String? about, String? photoPath, String accountType, BusinessInfo? business, PublicPrivacy privacy, bool identityVerified, DateTime? createdAt
+ String uid, String? phoneNumber, String displayName, String? firstName, String? lastName, String? about, String? photoPath, String accountType, BusinessInfo? business, PublicPrivacy privacy, bool identityVerified, bool verifiedBusiness, ProfileLook look, DateTime? createdAt
 });
 
 
@@ -1451,7 +1459,7 @@ class __$UserProfileCopyWithImpl<$Res>
 
 /// Create a copy of UserProfile
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? uid = null,Object? phoneNumber = freezed,Object? displayName = null,Object? firstName = freezed,Object? lastName = freezed,Object? about = freezed,Object? photoPath = freezed,Object? accountType = null,Object? business = freezed,Object? privacy = null,Object? identityVerified = null,Object? createdAt = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? uid = null,Object? phoneNumber = freezed,Object? displayName = null,Object? firstName = freezed,Object? lastName = freezed,Object? about = freezed,Object? photoPath = freezed,Object? accountType = null,Object? business = freezed,Object? privacy = null,Object? identityVerified = null,Object? verifiedBusiness = null,Object? look = null,Object? createdAt = freezed,}) {
   return _then(_UserProfile(
 uid: null == uid ? _self.uid : uid // ignore: cast_nullable_to_non_nullable
 as String,phoneNumber: freezed == phoneNumber ? _self.phoneNumber : phoneNumber // ignore: cast_nullable_to_non_nullable
@@ -1464,7 +1472,9 @@ as String?,accountType: null == accountType ? _self.accountType : accountType //
 as String,business: freezed == business ? _self.business : business // ignore: cast_nullable_to_non_nullable
 as BusinessInfo?,privacy: null == privacy ? _self.privacy : privacy // ignore: cast_nullable_to_non_nullable
 as PublicPrivacy,identityVerified: null == identityVerified ? _self.identityVerified : identityVerified // ignore: cast_nullable_to_non_nullable
-as bool,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
+as bool,verifiedBusiness: null == verifiedBusiness ? _self.verifiedBusiness : verifiedBusiness // ignore: cast_nullable_to_non_nullable
+as bool,look: null == look ? _self.look : look // ignore: cast_nullable_to_non_nullable
+as ProfileLook,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,
   ));
 }

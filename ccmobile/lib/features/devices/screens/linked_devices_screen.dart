@@ -26,6 +26,7 @@ class LinkedDevicesScreen extends ConsumerStatefulWidget {
 
 class _LinkedDevicesScreenState extends ConsumerState<LinkedDevicesScreen> {
   bool _linkDone = false;
+  bool _showHidden = false;
 
   bool get _isCompanion => ref.read(isCompanionProvider);
 
@@ -125,6 +126,35 @@ class _LinkedDevicesScreenState extends ConsumerState<LinkedDevicesScreen> {
     );
   }
 
+  Future<void> _rename(LinkedDevice device) async {
+    if (_isCompanion) return _noAuthority('rename devices');
+    final name = await promptText(
+      context,
+      title: 'Rename device',
+      hint: 'For example: Kitchen iPad',
+      initial: device.name,
+      confirmLabel: 'Save',
+    );
+    if (name == null || name.trim().isEmpty || name.trim() == device.name || !mounted) return;
+    await runWithProgress(
+      context,
+      () => ref.read(linkedDevicesRepositoryProvider).rename(device.id, name.trim()),
+      label: 'Saving…',
+    );
+  }
+
+  Future<void> _setHidden(LinkedDevice device, {required bool hidden}) async {
+    if (_isCompanion) return _noAuthority('hide devices');
+    await runWithProgress(
+      context,
+      () => ref.read(linkedDevicesRepositoryProvider).setHidden(device.id, hidden: hidden),
+      label: hidden ? 'Hiding…' : 'Showing…',
+    );
+    if (hidden && mounted) {
+      showSnack(context, '"${device.name}" is hidden from this list. It is still linked until you remove it.');
+    }
+  }
+
   Future<void> _removeAll(String myDeviceId) async {
     if (_isCompanion) return _noAuthority('remove devices');
     final ok = await confirm(
@@ -174,7 +204,9 @@ class _LinkedDevicesScreenState extends ConsumerState<LinkedDevicesScreen> {
         ),
         data: (list) {
           final current = list.where((d) => d.id == me?.id).firstOrNull;
-          final others = list.where((d) => d.id != me?.id).toList();
+          final allOthers = list.where((d) => d.id != me?.id).toList();
+          final hiddenCount = allOthers.where((d) => d.hidden).length;
+          final others = allOthers.where((d) => _showHidden || !d.hidden).toList();
           return ListView(
             padding: const EdgeInsets.all(Gap.lg),
             children: [
@@ -252,8 +284,16 @@ class _LinkedDevicesScreenState extends ConsumerState<LinkedDevicesScreen> {
                     readOnly: companion,
                     onRemove: () => _remove(d),
                     onLocked: () => _noAuthority('remove devices'),
+                    onRename: () => _rename(d),
+                    onToggleHidden: () => _setHidden(d, hidden: !d.hidden),
                   ),
               ],
+              if (hiddenCount > 0)
+                TextButton.icon(
+                  onPressed: () => setState(() => _showHidden = !_showHidden),
+                  icon: Icon(_showHidden ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                  label: Text(_showHidden ? 'Hide hidden devices again' : 'Show $hiddenCount hidden ${hiddenCount == 1 ? 'device' : 'devices'}'),
+                ),
             ],
           );
         },
@@ -299,8 +339,12 @@ class _DeviceCard extends StatelessWidget {
     this.readOnly = false,
     this.onRemove,
     this.onLocked,
+    this.onRename,
+    this.onToggleHidden,
   });
   final LinkedDevice device;
+  final VoidCallback? onRename;
+  final VoidCallback? onToggleHidden;
   final bool isCurrent;
   final bool readOnly;
   final VoidCallback? onRemove;
@@ -413,6 +457,15 @@ class _DeviceCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (!isCurrent && !readOnly && onRename != null)
+              PopupMenuButton<String>(
+                tooltip: 'More',
+                onSelected: (v) => v == 'rename' ? onRename?.call() : onToggleHidden?.call(),
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                  PopupMenuItem(value: 'hide', child: Text(device.hidden ? 'Show in list' : 'Hide from list')),
+                ],
+              ),
             if (!isCurrent && !readOnly && onRemove != null)
               IconButton(
                 onPressed: onRemove,

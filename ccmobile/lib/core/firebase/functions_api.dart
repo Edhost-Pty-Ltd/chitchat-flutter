@@ -71,11 +71,12 @@ class FunctionsApi {
 
   Future<
     ({
-      String customToken,
+      String? customToken,
       String uid,
       bool hasProfile,
       String phone,
       bool faceRequired,
+      String? pinTicket,
     })
   >
   verifyOtp(String challengeId, String code) async {
@@ -84,13 +85,75 @@ class FunctionsApi {
       'code': code,
     });
     return (
-      customToken: r['customToken'] as String,
+      customToken: r['customToken'] as String?,
       uid: r['uid'] as String,
       hasProfile: r['hasProfile'] == true,
       phone: (r['phone'] as String?) ?? '',
       faceRequired: r['faceRequired'] != false,
+      // Set when two-step verification is on: the token comes after the PIN.
+      pinTicket: r['pinRequired'] == true ? r['pinTicket'] as String? : null,
     );
   }
+
+  /// Second step of a phone sign-in when two-step verification is on.
+  Future<({String customToken, String phone, bool faceRequired})>
+  verifyTwoStepPin(String ticket, String pin) async {
+    final r = await _call('verifyTwoStepPin', {'ticket': ticket, 'pin': pin});
+    return (
+      customToken: r['customToken'] as String,
+      phone: (r['phone'] as String?) ?? '',
+      faceRequired: r['faceRequired'] != false,
+    );
+  }
+
+  Future<void> setTwoStepPin(
+    String pin, {
+    String? currentPin,
+    String? recoveryEmail,
+  }) => _call('setTwoStepPin', {
+    'pin': pin,
+    'currentPin': ?currentPin,
+    'recoveryEmail': ?recoveryEmail,
+  });
+  Future<void> disableTwoStepPin(String pin) =>
+      _call('disableTwoStepPin', {'pin': pin});
+  Future<void> requestPinReset() => _call('requestPinReset');
+  Future<void> cancelPinReset() => _call('cancelPinReset');
+  Future<void> setRecoveryEmail(String? email) =>
+      _call('setRecoveryEmail', {'email': email});
+
+  /// Signs every other device out. Returns a token this device signs in with again.
+  Future<({String customToken, int signedOut})> secureMyAccount({
+    String keepDeviceId = '',
+  }) async {
+    final r = await _call('secureMyAccount', {'keepDeviceId': keepDeviceId});
+    return (
+      customToken: r['customToken'] as String,
+      signedOut: (r['signedOut'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<void> updateLinkedDevice(
+    String deviceId, {
+    String? name,
+    bool? hidden,
+  }) => _call('updateLinkedDevice', {
+    'deviceId': deviceId,
+    'name': ?name,
+    'hidden': ?hidden,
+  });
+
+  Future<void> requestBusinessVerification({
+    required String businessName,
+    String? registrationNumber,
+    String? website,
+    String? note,
+  }) => _call('requestBusinessVerification', {
+    'businessName': businessName,
+    'registrationNumber': ?registrationNumber,
+    'website': ?website,
+    'note': ?note,
+  });
 
   /// Hands the Django face receipt to the backend, which unlocks this sign-in.
   /// Refresh the ID token afterwards to pick up the new claim.
@@ -115,12 +178,18 @@ class FunctionsApi {
   Future<String?> findDeviceLinkByCode(String code) async =>
       (await _call('findDeviceLinkByCode', {'code': code}))['requestId']
           as String?;
-  Future<void> claimDeviceLink(String requestId, {String? ownerName, String? app}) => _call(
-    'claimDeviceLink',
-    {'requestId': requestId, 'ownerName': ?ownerName, 'app': ?app},
-  );
+  Future<void> claimDeviceLink(
+    String requestId, {
+    String? ownerName,
+    String? app,
+  }) => _call('claimDeviceLink', {
+    'requestId': requestId,
+    'ownerName': ?ownerName,
+    'app': ?app,
+  });
   Future<void> registerDevice(Map<String, dynamic> device) =>
       _call('registerDevice', device);
+
   /// A group message without my name or photo (anonymous.service.ts).
   Future<String> sendAnonymousMessage(
     String chatId,
@@ -130,12 +199,13 @@ class FunctionsApi {
     Map<String, dynamic>? media,
   }) async =>
       (await _call('sendAnonymousMessage', {
-        'chatId': chatId,
-        'text': text,
-        'type': type,
-        'replyTo': ?replyTo,
-        'media': ?media,
-      }))['messageId'] as String;
+            'chatId': chatId,
+            'text': text,
+            'type': type,
+            'replyTo': ?replyTo,
+            'media': ?media,
+          }))['messageId']
+          as String;
 
   /// ChitChat Business plan (demo until store payments: plans.service.ts).
   Future<void> setBusinessPlan(String plan, {String period = 'monthly'}) =>
@@ -182,7 +252,8 @@ class FunctionsApi {
   Future<void> deleteAccount() => _call('deleteAccount');
 
   /// The ChitChat Calendar chat (created, with a hello, the first time).
-  Future<String?> openCalendarChat() async => (await _call('openCalendarChat'))['chatId'] as String?;
+  Future<String?> openCalendarChat() async =>
+      (await _call('openCalendarChat'))['chatId'] as String?;
 
   // ── Chats ──
   Future<String> createDirectChat(String otherUid) async =>
@@ -221,6 +292,21 @@ class FunctionsApi {
         'userId': userId,
         'role': role,
       });
+
+  /// Disappearing messages for a chat; [seconds] 0 turns it off (functions setDisappearingTimer).
+  Future<void> setDisappearingTimer(String chatId, int seconds) =>
+      _call('setDisappearingTimer', {'chatId': chatId, 'seconds': seconds});
+
+  /// The poll's creator reminds members who have not voted; returns how many.
+  Future<int> remindPollVoters(String chatId, String messageId) async =>
+      ((await _call('remindPollVoters', {
+                'chatId': chatId,
+                'messageId': messageId,
+              }))['reminded']
+              as num?)
+          ?.toInt() ??
+      0;
+
   Future<void> leaveGroup(String chatId) =>
       _call('leaveGroup', {'chatId': chatId});
   Future<String> getInviteCode(String chatId) async =>
@@ -231,6 +317,22 @@ class FunctionsApi {
           as String;
   Future<Map<String, dynamic>> previewInvite(String code) =>
       _call('previewInvite', {'code': code});
+
+  Future<Map<String, dynamic>> previewCallLink(String code) =>
+      _call('previewCallLink', {'code': code});
+
+  Future<({String code, String url})> createCallLink({
+    required bool video,
+  }) async {
+    final r = await _call('createCallLink', {
+      'type': video ? 'video' : 'audio',
+    });
+    return (code: r['code'] as String, url: r['url'] as String);
+  }
+
+  Future<void> revokeCallLink(String code) =>
+      _call('revokeCallLink', {'code': code});
+
   Future<({String chatId, bool alreadyMember})> joinByInvite(
     String code,
   ) async {
@@ -262,7 +364,9 @@ class FunctionsApi {
 
   // ── Business team (agents) ──
   Future<Map<String, dynamic>> getTeamDashboard() async =>
-      Map<String, dynamic>.from((await _call('getTeamDashboard'))['dashboard'] as Map);
+      Map<String, dynamic>.from(
+        (await _call('getTeamDashboard'))['dashboard'] as Map,
+      );
 
   /// Returns {agent, enrollmentGrant, enrollmentGrantExpiresAt, ...}.
   Future<Map<String, dynamic>> addBusinessAgent({
@@ -270,20 +374,31 @@ class FunctionsApi {
     required String firstName,
     required String surname,
     required String phoneNumber,
-  }) =>
-      _call('addBusinessAgent', {
-        'businessId': businessId,
-        'firstName': firstName,
-        'surname': surname,
-        'phoneNumber': phoneNumber,
-        'consentConfirmed': true,
-      });
+  }) => _call('addBusinessAgent', {
+    'businessId': businessId,
+    'firstName': firstName,
+    'surname': surname,
+    'phoneNumber': phoneNumber,
+    'consentConfirmed': true,
+  });
 
-  Future<Map<String, dynamic>> requestAgentFaceGrant(String businessId, String agentId) =>
-      _call('requestAgentFaceGrant', {'businessId': businessId, 'agentId': agentId});
+  Future<Map<String, dynamic>> requestAgentFaceGrant(
+    String businessId,
+    String agentId,
+  ) => _call('requestAgentFaceGrant', {
+    'businessId': businessId,
+    'agentId': agentId,
+  });
 
-  Future<Map<String, dynamic>> completeAgentFaceEnrollment(String businessId, String agentId, String receipt) =>
-      _call('completeAgentFaceEnrollment', {'businessId': businessId, 'agentId': agentId, 'receipt': receipt});
+  Future<Map<String, dynamic>> completeAgentFaceEnrollment(
+    String businessId,
+    String agentId,
+    String receipt,
+  ) => _call('completeAgentFaceEnrollment', {
+    'businessId': businessId,
+    'agentId': agentId,
+    'receipt': receipt,
+  });
 
   Future<void> setMyAgentStatus(String businessId, String? status) =>
       _call('setMyAgentStatus', {'businessId': businessId, 'status': status});
@@ -311,14 +426,17 @@ class FunctionsApi {
   Future<void> addCallParticipant(String callId, String calleeUid) =>
       _call('addCallParticipant', {'callId': callId, 'calleeUid': calleeUid});
   Future<void> endCall(String callId) => _call('endCall', {'callId': callId});
+
   /// Join a call I missed being added to, while it goes on (functions joinCall).
   Future<({String room, String type})> joinCall(String callId) async {
     final r = await _call('joinCall', {'callId': callId});
     return (room: r['room'] as String, type: r['type'] as String? ?? 'audio');
   }
+
   /// Merge calls: the people on [heldCallId] join [callId] (functions mergeCalls).
   Future<void> mergeCalls(String callId, String heldCallId) =>
       _call('mergeCalls', {'callId': callId, 'heldCallId': heldCallId});
+
   /// My side of an answered call on hold or back (call waiting).
   Future<void> holdCall(String callId, {required bool held}) =>
       _call('holdCall', {'callId': callId, 'held': held});
@@ -331,27 +449,43 @@ class FunctionsApi {
       (await _call('createMeeting', meeting))['meetingId'] as String;
   Future<void> endMeeting(String meetingId) =>
       _call('endMeeting', {'meetingId': meetingId});
+
   /// One-time code so "Open in browser" signs the browser in as me (2 min, single use).
   Future<String> createMeetingSignInLink(String meetingId) async =>
-      (await _call('createMeetingSignInLink', {'meetingId': meetingId}))['code'] as String;
+      (await _call('createMeetingSignInLink', {'meetingId': meetingId}))['code']
+          as String;
   Future<void> cancelMeeting(String meetingId) =>
       _call('cancelMeeting', {'meetingId': meetingId});
+
   /// Host controls (functions meetings.service.ts updateMeetingSettings).
-  Future<void> updateMeetingSettings(String meetingId, {bool? locked, bool? guestAccess}) =>
-      _call('updateMeetingSettings', {
-        'meetingId': meetingId,
-        'locked': ?locked,
-        'guestAccess': ?guestAccess,
-      });
+  Future<void> updateMeetingSettings(
+    String meetingId, {
+    bool? locked,
+    bool? guestAccess,
+  }) => _call('updateMeetingSettings', {
+    'meetingId': meetingId,
+    'locked': ?locked,
+    'guestAccess': ?guestAccess,
+  });
   // ── Presence ──
   /// Rebuild who may see my last seen and online (presenceAccess).
   Future<void> refreshPresenceAccess() => _call('refreshPresenceAccess');
+
   /// This phone has the incoming call: the caller sees "Ringing...".
   Future<void> ackCall(String callId) => _call('ackCall', {'callId': callId});
 
   // ── Task lists ──
-  Future<void> toggleTask(String chatId, String messageId, String itemId, {required bool done}) =>
-      _call('toggleTask', {'chatId': chatId, 'messageId': messageId, 'itemId': itemId, 'done': done});
+  Future<void> toggleTask(
+    String chatId,
+    String messageId,
+    String itemId, {
+    required bool done,
+  }) => _call('toggleTask', {
+    'chatId': chatId,
+    'messageId': messageId,
+    'itemId': itemId,
+    'done': done,
+  });
 }
 
 final functionsApiProvider = Provider<FunctionsApi>(

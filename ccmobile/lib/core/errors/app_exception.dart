@@ -8,12 +8,16 @@ class AppException implements Exception {
     this.code = 'unknown',
     this.retryAfterSeconds,
     this.cause,
+    this.detailCode,
   });
 
   final String message;
   final String code;
   final int? retryAfterSeconds;
   final Object? cause;
+
+  /// A machine code the function sent in `details.code` (MESSAGES_CONTACTS_ONLY, PIN_LOCKED...).
+  final String? detailCode;
 
   bool get isNetwork => code == 'unavailable' || code == 'network';
   bool get isPermission => code == 'permission-denied';
@@ -39,6 +43,7 @@ class AppException implements Exception {
         code: error.code,
         retryAfterSeconds: retry,
         cause: error,
+        detailCode: details is Map ? details['code'] as String? : null,
       );
     }
     if (error is FirebaseException) {

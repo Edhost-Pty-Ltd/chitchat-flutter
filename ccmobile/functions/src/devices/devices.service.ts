@@ -19,6 +19,7 @@ import { REGION } from '../config/environment';
 import { appVariantSchema, parse, requirePrimaryDevice, requireSignedIn, requireUid } from '../utils/validators';
 import { log } from '../utils/logger';
 import { forgetCompanion } from '../auth/session_gate';
+import { announceLinkedDevice } from '../security/account_security.service';
 
 /** RN LINK_TOKEN_TTL_MS. */
 export const LINK_TOKEN_TTL_MS = 10 * 60 * 1000;
@@ -190,6 +191,9 @@ export const claimDeviceLink = onCall({ region: REGION, maxInstances: 20 }, asyn
   });
   if (error) throw new HttpsError('failed-precondition', error);
   log.info('device linked', { ownerUid, requestId });
+  // Security alert + log (never blocks the link).
+  const linkedSnap = await links().doc(requestId).get();
+  await announceLinkedDevice(ownerUid, linkedSnap.get('deviceId') as string, (linkedSnap.get('deviceName') as string | null) ?? 'a new device', request.rawRequest?.headers);
   return { success: true };
 });
 

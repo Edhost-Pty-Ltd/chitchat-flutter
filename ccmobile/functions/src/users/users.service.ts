@@ -14,6 +14,7 @@ const DEFAULT_PRIVACY = {
   about: 'Everyone',
   groups: 'Contacts',
   calls: 'Everyone',
+  messages: 'Everyone',
   readReceipts: true,
   statusAudience: 'contacts',
   statusExcludedUsers: [] as string[],
@@ -106,6 +107,7 @@ export const completeRegistration = onCall({ region: REGION }, async (request) =
         about: DEFAULT_PRIVACY.about,
         groups: DEFAULT_PRIVACY.groups,
         calls: DEFAULT_PRIVACY.calls,
+        messages: DEFAULT_PRIVACY.messages,
         readReceipts: DEFAULT_PRIVACY.readReceipts,
       },
       identityVerified: true,
@@ -160,6 +162,13 @@ export const matchContacts = onCall({ region: REGION }, async (request) => {
   const userSnaps = await db.getAll(...uids.map((id) => db.collection('users').doc(id)));
   const blockedByMe = await db.getAll(...uids.map((id) => db.doc(`users/${uid}/blocked/${id}`)));
   const blockedMe = await db.getAll(...uids.map((id) => db.doc(`users/${id}/blocked/${uid}`)));
+  // "My contacts" for Privacy > Who can message me: the caller's phone book has
+  // these people, so they may start a chat with the caller. Numbers only, never names.
+  const writer = db.bulkWriter();
+  for (const id of uids) {
+    if (id !== uid) void writer.set(db.doc(`users/${uid}/phoneContacts/${id}`), { at: FieldValue.serverTimestamp() }, { merge: true });
+  }
+  await writer.close().catch((err) => log.warn('phoneContacts write failed', { err: String(err) }));
   const matches = userSnaps
     .map((snap, i) => ({ snap, i }))
     .filter(({ snap, i }) => snap.exists && !blockedMe[i].exists)

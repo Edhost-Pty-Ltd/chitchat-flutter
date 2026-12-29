@@ -7,6 +7,8 @@ import '../../../core/widgets/dialogs.dart';
 import '../../contacts/widgets/contact_picker.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../../core/widgets/app_sheet.dart';
+import '../data/status_repository.dart';
+import 'close_friends_sheet.dart';
 
 /// "Everyone" / "Hidden from 3" / "Only 5" (RN PrivacySettingsScreen statusLabel).
 String statusPrivacyLabel(PrivacySettings p) => switch (p.statusAudience) {
@@ -77,7 +79,8 @@ class _StatusPrivacySheet extends ConsumerWidget {
     }
 
     return SafeArea(
-      child: Column(
+      child: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text('Status privacy', style: theme.textTheme.titleLarge),
@@ -88,6 +91,16 @@ class _StatusPrivacySheet extends ConsumerWidget {
           option('except', Icons.person_remove_outlined, 'My contacts except…', 'Share with all except selected people'),
           option('only', Icons.people_outline, 'Only share with…', 'Share with selected people only'),
           const Divider(),
+          ListTile(
+            leading: const Icon(Icons.star_rounded, color: kCloseFriendsGreen),
+            title: const Text('Close friends'),
+            subtitle: Text(() {
+              final n = ref.watch(closeFriendsProvider).value?.length ?? 0;
+              return n == 0 ? 'Share a status with a smaller list' : '$n ${n == 1 ? 'person' : 'people'}';
+            }()),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showCloseFriendsSheet(context),
+          ),
           SwitchListTile.adaptive(
             secondary: const Icon(Icons.repeat),
             title: const Text('Allow resharing'),
@@ -104,6 +117,7 @@ class _StatusPrivacySheet extends ConsumerWidget {
             ),
           ),
         ],
+        ),
       ),
     );
   }

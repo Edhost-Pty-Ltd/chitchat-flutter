@@ -36,13 +36,17 @@ class LinkedDevice {
     required this.isCompanion,
     required this.linkedAt,
     required this.lastActiveAt,
+    this.customName,
+    this.hidden = false,
   });
 
   factory LinkedDevice.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const {};
     return LinkedDevice(
       id: d.id,
-      name: (m['name'] as String?) ?? 'Unknown Device',
+      name: (m['customName'] as String?)?.trim().isNotEmpty == true ? m['customName'] as String : (m['name'] as String?) ?? 'Unknown Device',
+      customName: m['customName'] as String?,
+      hidden: m['hidden'] == true,
       type: (m['type'] as String?) ?? 'phone',
       os: (m['os'] as String?) ?? '',
       platform: (m['platform'] as String?) ?? 'android',
@@ -60,6 +64,12 @@ class LinkedDevice {
   final bool isCompanion;
   final DateTime linkedAt;
   final DateTime lastActiveAt;
+
+  /// The name the owner gave it (Rename); [name] shows it in place of the device's own.
+  final String? customName;
+
+  /// Hidden from the list (still linked).
+  final bool hidden;
 }
 
 class LinkRequest {
@@ -174,6 +184,8 @@ class LinkedDevicesRepository {
 
   Future<void> remove(String deviceId) => _api.removeDevice(deviceId);
   Future<int> removeOthers(String keepDeviceId) => _api.removeOtherDevices(keepDeviceId);
+  Future<void> rename(String deviceId, String name) => _api.updateLinkedDevice(deviceId, name: name);
+  Future<void> setHidden(String deviceId, {required bool hidden}) => _api.updateLinkedDevice(deviceId, hidden: hidden);
 
   // ── Every device ──
   Future<void> registerThisDevice() async {

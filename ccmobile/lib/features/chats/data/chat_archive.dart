@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/data_saver/data_saver.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/storage/app_image_cache.dart';
 import '../../../core/storage/local_db.dart';
@@ -20,6 +21,10 @@ import '../providers/voice_playback.dart';
 /// `keep:<chatId>`, scoped to the signed-in account) and stays there, with
 /// the photos and voice notes downloaded, so the chat history stays on the
 /// phone. Nothing is uploaded anywhere.
+///
+/// Disappearing messages are never kept: a message with an `expiresAt`, or any
+/// message of a chat whose timer is on, is not written here (and one saved
+/// before the server stamped it is removed again).
 ///
 /// Signing out deletes it (SessionActions clears the account's rows), so
 /// signing in again starts empty. It is per phone and per account.
@@ -58,30 +63,76 @@ class ChatArchive {
   int count(String uid) => _local.countPrefix(uid, _prefix);
 
   /// Save a server answer for [chatId] (live chat listeners call this).
-  void record(String uid, String chatId, Iterable<DocumentSnapshot<Map<String, dynamic>>> docs) {
+  void record(
+    String uid,
+    String chatId,
+    Iterable<DocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
     if (!enabled(uid)) return;
     final rows = <({String id, Map<String, dynamic> data, int sort})>[];
     var newest = 0;
+    final timed = chatHasTimer(uid, chatId);
     for (final d in docs) {
       final data = d.data();
       if (data == null || d.metadata.hasPendingWrites) continue;
       final at = _ms(data['createdAt']);
       if (at == 0) continue;
       if (at > newest) newest = at;
+      // Disappearing: never kept; the server stamps expiresAt a moment after
+      // the message arrives, so an earlier copy is removed here.
+      if (timed || data['expiresAt'] != null) {
+        if (data['expiresAt'] != null) _local.remove(uid, coll(chatId), d.id);
+        continue;
+      }
       rows.add((id: d.id, data: jsonSafeMap(data), sort: at));
       _keepMedia(data);
     }
     _local.putAll(uid, coll(chatId), rows);
-    if (newest > (_sinceMs(uid, chatId) ?? 0)) _local.kvSet(_since(uid, chatId), '$newest');
+    if (newest > (_sinceMs(uid, chatId) ?? 0))
+      _local.kvSet(_since(uid, chatId), '$newest');
   }
 
-  /// Saved messages of [chatId] sent before [before], newest first.
-  List<ChatMessage> older(String uid, String chatId, DateTime before, {required int limit}) {
+  /// Save raw messages directly (used by message import).
+  void recordRaw(
+    String uid,
+    String collection,
+    Iterable<({String id, Map<String, dynamic> data, int sort})> rows,
+  ) {
+    if (!enabled(uid)) return;
+    _local.putAll(uid, collection, rows.toList());
+  }
+
+  /// The chat's disappearing timer is on (from the chat copy on this phone).
+  bool chatHasTimer(String uid, String chatId) {
+    final sec = _local.get(uid, 'chat', chatId)?.data['disappearAfterSec'];
+    return sec is num && sec > 0;
+  }
+
+  /// Saved messages of [chatId] sent before [before], newest first. Expired
+  /// disappearing messages are not returned and are deleted from the phone.
+  List<ChatMessage> older(
+    String uid,
+    String chatId,
+    DateTime before, {
+    required int limit,
+  }) {
     if (!enabled(uid) || limit <= 0) return const [];
-    return [
-      for (final d in _local.listBefore(uid, coll(chatId), before.millisecondsSinceEpoch, limit: limit))
-        ChatMessage.fromMap(chatId, d.id, d.data),
-    ];
+    final out = <ChatMessage>[];
+    for (final d in _local.listBefore(
+      uid,
+      coll(chatId),
+      before.millisecondsSinceEpoch,
+      limit: limit,
+    )) {
+      final m = ChatMessage.fromMap(chatId, d.id, d.data);
+      if (m.expiresAt != null) {
+        // Saved before the server stamped it: it does not belong here.
+        _local.remove(uid, coll(chatId), d.id);
+        continue;
+      }
+      out.add(m);
+    }
+    return out;
   }
 
   bool _syncing = false;
@@ -90,8 +141,13 @@ class ChatArchive {
   /// were not opened (at most every [syncEvery] unless [force]).
   Future<void> syncAll(String uid, {bool force = false}) async {
     if (!enabled(uid) || _syncing) return;
+    // The master data switch: saving every chat in the background waits for Wi-Fi.
+    if (!force && !DataSaver.instance.backgroundSyncAllowed) return;
     final last = _local.kvGet(_syncedAt(uid));
-    if (!force && last != null && DateTime.now().millisecondsSinceEpoch - last.savedAt < syncEvery.inMilliseconds) {
+    if (!force &&
+        last != null &&
+        DateTime.now().millisecondsSinceEpoch - last.savedAt <
+            syncEvery.inMilliseconds) {
       return;
     }
     _syncing = true;
@@ -107,7 +163,8 @@ class ChatArchive {
             .doc(row.id)
             .collection('messages')
             .orderBy('createdAt');
-        if (since != null) q = q.startAfter([Timestamp.fromMillisecondsSinceEpoch(since)]);
+        if (since != null)
+          q = q.startAfter([Timestamp.fromMillisecondsSinceEpoch(since)]);
         try {
           final snap = await q.limit(500).get();
           if (!snap.metadata.isFromCache) record(uid, row.id, snap.docs);
@@ -121,13 +178,14 @@ class ChatArchive {
     }
   }
 
-  int? _sinceMs(String uid, String chatId) => int.tryParse(_local.kvGet(_since(uid, chatId))?.value ?? '');
+  int? _sinceMs(String uid, String chatId) =>
+      int.tryParse(_local.kvGet(_since(uid, chatId))?.value ?? '');
 
   static int _ms(Object? v) => switch (v) {
-        Timestamp t => t.millisecondsSinceEpoch,
-        int i => i,
-        _ => 0,
-      };
+    Timestamp t => t.millisecondsSinceEpoch,
+    int i => i,
+    _ => 0,
+  };
 
   // ── Media: photos, video thumbnails and voice notes go to the phone ──
   // (videos and documents stay where they are: they are kept once opened).
@@ -143,10 +201,26 @@ class ChatArchive {
     final path = media['path'];
     final thumb = media['thumbPath'];
     if (m['viewOnce'] == true || m['deletedForEveryone'] == true) return;
-    if (type == 'image' && path is String) _enqueue(path, () => _image(path));
-    if (type == 'video' && thumb is String) _enqueue(thumb, () => _image(thumb));
-    if (type == 'voice' && path is String) {
-      _enqueue(path, () async => VoicePlaybackController.keepVoiceNote(path, await _media.url(path)));
+    // Auto-download choices (Settings > Storage and data): what is not
+    // allowed on this network is fetched when the person taps it.
+    final saver = DataSaver.instance;
+    if (type == 'image' && path is String) {
+      if (saver.autoDownload(MediaKind.photo))
+        _enqueue(path, () => _image(path));
+    }
+    if (type == 'video' &&
+        thumb is String &&
+        !(saver.ultra && saver.network != NetworkKind.wifi)) {
+      _enqueue(thumb, () => _image(thumb));
+    }
+    if (type == 'voice' &&
+        path is String &&
+        saver.autoDownload(MediaKind.audio)) {
+      _enqueue(
+        path,
+        () async =>
+            VoicePlaybackController.keepVoiceNote(path, await _media.url(path)),
+      );
     }
   }
 
@@ -177,11 +251,13 @@ class ChatArchive {
   }
 }
 
-final chatArchiveProvider = Provider<ChatArchive>((ref) => ChatArchive(
-      ref.watch(localDbProvider),
-      ref.watch(firestoreProvider),
-      ref.watch(mediaServiceProvider),
-    ));
+final chatArchiveProvider = Provider<ChatArchive>(
+  (ref) => ChatArchive(
+    ref.watch(localDbProvider),
+    ref.watch(firestoreProvider),
+    ref.watch(mediaServiceProvider),
+  ),
+);
 
 /// Whether this account keeps its chats on this phone.
 class KeepChats extends Notifier<bool> {

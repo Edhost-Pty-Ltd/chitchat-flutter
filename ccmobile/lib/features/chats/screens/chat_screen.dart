@@ -1,3 +1,5 @@
+import '../../safety/chat_safety_banner.dart';
+
 import 'dart:io';
 import 'dart:async';
 
@@ -32,6 +34,14 @@ import '../../calls/providers/call_controller.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/chat_repository.dart';
+import '../data/message_search.dart';
+import '../data/starred_repository.dart';
+import '../widgets/chat_search_bar.dart';
+import 'starred_messages_screen.dart' show showStarredDetail;
+import '../domain/disappearing.dart' show disappearLabel;
+import '../widgets/disappearing_sheet.dart';
+import '../widgets/scheduled_polls_sheet.dart';
+import '../../../core/storage/local_db.dart' show localDbProvider;
 import '../data/presence_service.dart';
 import '../../notifications/services/push_service.dart';
 import '../domain/chat_models.dart';
@@ -40,6 +50,10 @@ import '../providers/chat_providers.dart';
 import '../providers/voice_playback.dart';
 import '../../../core/widgets/ios_chrome.dart';
 import '../widgets/chat_wallpaper.dart';
+import '../../personalisation/domain/chat_background.dart';
+import '../../personalisation/domain/chat_style.dart';
+import '../../personalisation/providers/personalisation_providers.dart';
+import '../../personalisation/widgets/chat_background_view.dart';
 import '../widgets/composer.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/report_sheet.dart';
@@ -58,8 +72,13 @@ import 'chat_info_screen.dart';
 
 /// Reads [uid]'s profile from the server if the copy on the phone is more
 /// than two minutes old, and updates everything showing it.
-final _freshProfileProvider = FutureProvider.autoDispose.family<void, String>((ref, uid) async {
-  final fresh = await ref.read(profileRepositoryProvider).refreshIfOlder(uid, const Duration(minutes: 2));
+final _freshProfileProvider = FutureProvider.autoDispose.family<void, String>((
+  ref,
+  uid,
+) async {
+  final fresh = await ref
+      .read(profileRepositoryProvider)
+      .refreshIfOlder(uid, const Duration(minutes: 2));
   if (fresh) ref.invalidate(userProfileProvider(uid));
 });
 
@@ -74,11 +93,58 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
+/// The wallpaper behind a chat. Per scope (this chat, then all chats) a photo
+/// wins over a preset; the preset and photo stores never both hold one scope.
+Widget _chatBackground(
+  String chatId,
+  WidgetRef ref,
+  ThemeData theme,
+  bool dark,
+) {
+  final photos = ref.watch(chatWallpapersProvider);
+  final presets = ref.watch(chatBackgroundProvider);
+  Widget photo(String path) => Stack(
+    fit: StackFit.expand,
+    children: [
+      Image.file(File(path), fit: BoxFit.cover, gaplessPlayback: true),
+      if (dark) ColoredBox(color: Colors.black.withValues(alpha: presets.dim)),
+    ],
+  );
+  Widget preset(String id) {
+    final p = BackgroundPreset.byId(id);
+    return p == null
+        ? ChatWallpaper(tint: theme.colorScheme.primary)
+        : ChatBackgroundView(preset: p, dim: presets.dim);
+  }
+
+  final ownPhoto = photos[chatId];
+  if (ownPhoto != null) return photo(ownPhoto);
+  final ownPreset = presets.perChat[chatId];
+  if (ownPreset != null) return preset(ownPreset);
+  final allPhoto = photos[ChatWallpapers.all];
+  if (allPhoto != null) return photo(allPhoto);
+  final allPreset = presets.global;
+  if (allPreset != null) return preset(allPreset);
+  return ChatWallpaper(tint: theme.colorScheme.primary);
+}
+
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
   final _scroll = ScrollController();
   bool _showJump = false;
   String? _highlightId;
+  // Bubbles by message id (album id for albums): scrolling to a message.
+  final _bubbleKeys = <String, GlobalKey>{};
+  // What the list shows now, newest first (messages, albums, day chips).
+  List<Object> _items = const [];
+  int _revealRun = 0;
+  // Search in this chat.
+  bool _searching = false;
+  String _query = '';
+  // Matches among the messages kept on this phone.
+  List<ChatMessage> _kept = const [];
+  // Which match is current (0 is the newest).
+  int _hit = 0;
   Timer? _readDebounce;
   late final PresenceService _presence = ref.read(presenceServiceProvider);
   late final PushService _push = ref.read(pushServiceProvider);
@@ -110,6 +176,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // Check if there's pending shared media to send (e.g., after group creation)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkPendingShare();
+      _consumeJump(ref.read(pendingJumpProvider));
     });
   }
 
@@ -233,23 +300,192 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     curve: Curves.easeOut,
   );
 
-  void _jumpToMessage(String id, List<ChatMessage> messages) {
-    final index = messages.indexWhere((m) => m.id == id);
-    if (index < 0) {
-      showSnack(context, 'That message is no longer available.');
-      return;
+  GlobalKey _keyFor(String id) =>
+      _bubbleKeys.putIfAbsent(id, () => GlobalKey(debugLabel: id));
+
+  /// Index in [_items] of the message (inside an album: of the album).
+  int _itemIndex(String id) => _items.indexWhere(
+    (o) => o is ChatMessage
+        ? o.id == id
+        : o is AlbumGroup && o.items.any((m) => m.id == id),
+  );
+  String _keyIdAt(int k) => switch (_items[k]) {
+    final ChatMessage m => m.id,
+    final AlbumGroup a => a.id,
+    _ => '',
+  };
+  BuildContext? _builtContext(int k) {
+    if (k < 0 || k >= _items.length) return null;
+    final id = _keyIdAt(k);
+    if (id.isEmpty) return null;
+    final ctx = _bubbleKeys[id]?.currentContext;
+    return ctx != null && ctx.mounted ? ctx : null;
+  }
+
+  /// Moves the list towards item [k] when it is not built yet: from the
+  /// nearest built item, by its height for every item in between.
+  void _nudgeToward(int k) {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    var near = -1;
+    for (var d = 0; d < _items.length && near < 0; d++) {
+      if (_builtContext(k - d) != null) {
+        near = k - d;
+      } else if (_builtContext(k + d) != null) {
+        near = k + d;
+      }
     }
-    // Approximate jump, then highlight.
-    _scroll.animateTo(
-      (index * 72.0).clamp(0, _scroll.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 350),
-      curve: Curves.easeOut,
-    );
+    var avg = 90.0;
+    if (near >= 0) {
+      final h = _builtContext(near)!.size?.height;
+      if (h != null) avg = h.clamp(40.0, 400.0);
+    }
+    final delta = near < 0 ? k * avg - pos.pixels : (k - near) * avg;
+    // Older items are further along the (reversed) list.
+    _scroll.jumpTo((pos.pixels + delta).clamp(0.0, pos.maxScrollExtent));
+  }
+
+  /// Scrolls to a message and highlights it; loads older messages first when
+  /// it is not in the list yet. False when it cannot be found.
+  Future<bool> _reveal(String id, {bool hold = false}) async {
+    final run = ++_revealRun;
+    var stalled = 0;
+    var lastCount = -1;
+    for (var i = 0; i < 30; i++) {
+      if (!mounted || run != _revealRun) return false;
+      final loaded = ref.read(messagesProvider(widget.chatId)).value;
+      if (loaded == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        continue;
+      }
+      final k = _itemIndex(id);
+      if (k >= 0) {
+        final ctx = _builtContext(k);
+        if (ctx != null && ctx.mounted) {
+          await Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.5,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOut,
+          );
+          if (!mounted) return false;
+          _flash(id, hold: hold);
+          return true;
+        }
+        _nudgeToward(k);
+        await WidgetsBinding.instance.endOfFrame;
+        continue;
+      }
+      // Not loaded: ask for the next older page, stop when nothing comes.
+      if (loaded.length == lastCount) {
+        if (++stalled >= 3) break;
+      } else {
+        stalled = 0;
+      }
+      lastCount = loaded.length;
+      ref.read(messageWindowProvider(widget.chatId).notifier).loadMore();
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
+    return false;
+  }
+
+  void _flash(String id, {bool hold = false}) {
     setState(() => _highlightId = id);
+    if (hold) return;
     Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _highlightId = null);
+      if (mounted && _highlightId == id) setState(() => _highlightId = null);
     });
   }
+
+  /// Scroll to a message; if it is gone from the server, show my saved copy
+  /// when I starred it.
+  Future<void> _jumpToMessage(String id, List<ChatMessage> messages) async {
+    final found = await _reveal(id);
+    if (found) return;
+    if (!mounted) return;
+    final saved = ref
+        .read(starredProvider)
+        .value
+        ?.where((s) => s.id == id)
+        .firstOrNull;
+    if (saved != null) {
+      await showStarredDetail(context, saved);
+    } else {
+      showSnack(context, 'That message is no longer available.');
+    }
+  }
+
+  void _consumeJump(({String chatId, String messageId})? jump) {
+    if (jump == null || jump.chatId != widget.chatId) return;
+    ref.read(pendingJumpProvider.notifier).state = null;
+    unawaited(_jumpToMessage(jump.messageId, const []));
+  }
+
+  // ── Search in this chat ──
+  /// Loaded messages plus the ones kept on this phone, newest first.
+  List<ChatMessage> _currentHits() {
+    if (_query.isEmpty) return const [];
+    final uid = ref.read(currentUidProvider) ?? '';
+    final loaded =
+        ref.read(messagesProvider(widget.chatId)).value ??
+        const <ChatMessage>[];
+    final clearedAt = ref
+        .read(inboxEntryProvider(widget.chatId))
+        .value
+        ?.clearedAt;
+    final blocked = ref.read(blockedIdsProvider);
+    final kept = _kept.where(
+      (m) =>
+          (clearedAt == null ||
+              m.createdAt == null ||
+              m.createdAt!.isAfter(clearedAt)) &&
+          (m.senderId == uid || !blocked.contains(m.senderId)),
+    );
+    return searchMessages([loaded, kept], _query, uid);
+  }
+
+  void _onQuery(String q) {
+    final uid = ref.read(currentUidProvider) ?? '';
+    setState(() {
+      _query = q;
+      _hit = 0;
+      _kept = q.isEmpty
+          ? const []
+          : searchCachedMessages(
+              ref.read(localDbProvider),
+              uid,
+              q,
+              chatId: widget.chatId,
+              keptOnly: true,
+            );
+      if (q.isEmpty) _highlightId = null;
+    });
+    unawaited(_goToHit());
+  }
+
+  Future<void> _goToHit() async {
+    final hits = _currentHits();
+    if (hits.isEmpty) return;
+    _hit = _hit.clamp(0, hits.length - 1);
+    if (!await _reveal(hits[_hit].id, hold: true) && mounted) {
+      showSnack(context, 'That message is no longer available.');
+    }
+  }
+
+  void _step(int by) {
+    final n = _currentHits().length;
+    if (n == 0) return;
+    setState(() => _hit = (_hit + by).clamp(0, n - 1));
+    unawaited(_goToHit());
+  }
+
+  void _closeSearch() => setState(() {
+    _searching = false;
+    _query = '';
+    _kept = const [];
+    _hit = 0;
+    _highlightId = null;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -276,6 +512,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     ref.listen(messagesProvider(widget.chatId), (_, next) {
       if (next.hasValue) _scheduleRead();
     });
+    ref.listen(pendingJumpProvider, (_, next) => _consumeJump(next));
 
     final info = chat.value;
     if (chat.isLoading && info == null) {
@@ -318,271 +555,299 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         if (!didPop) context.go(Routes.chats);
       },
       child: Scaffold(
-      backgroundColor: dark
-          ? AppColors.chatBackgroundDark
-          : AppColors.chatBackground,
-      appBar: _ChatAppBar(
-        info: info,
-        otherUid: otherUid,
-        embedded: widget.embedded,
-      ),
-      body: Column(
-        children: [
-          _PinnedBar(
-            chatId: widget.chatId,
-            onTap: (id) => _jumpToMessage(id, messages.value ?? const []),
-          ),
-          // Task lists that have not ended (gone when their time is up).
-          ActiveTasksBar(chatId: widget.chatId),
-          // Real-time order status banner (1-to-1 chats only).
-          // Buyer sees status + Pay button; seller sees status + edit pencil.
-          if (!info.isGroup && otherUid != null)
-            OrderStatusBar(chatId: widget.chatId),
-          if (otherUid != null && otherUid != uid && !blocked)
-            _AddContactBanner(otherUid: otherUid),
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  // A photo set as wallpaper (this chat or all), else the doodles.
-                  child: switch (ref.watch(
-                    chatWallpaperProvider(widget.chatId),
-                  )) {
-                    final File f => Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Image.file(f, fit: BoxFit.cover, gaplessPlayback: true),
-                        if (dark) const ColoredBox(color: Color(0x55000000)),
-                      ],
+        backgroundColor: dark
+            ? AppColors.chatBackgroundDark
+            : AppColors.chatBackground,
+        appBar: _searching
+            ? ChatSearchBar(
+                onQuery: _onQuery,
+                onClose: _closeSearch,
+                onOlder: () => _step(1),
+                onNext: () => _step(-1),
+                position: _query.isEmpty
+                    ? 0
+                    : (_currentHits().isEmpty
+                          ? 0
+                          : _hit.clamp(0, _currentHits().length - 1) + 1),
+                total: _currentHits().length,
+              )
+            : _ChatAppBar(
+                info: info,
+                otherUid: otherUid,
+                embedded: widget.embedded,
+                onSearch: () => setState(() => _searching = true),
+              ),
+        body: Column(
+          children: [
+            _PinnedBar(
+              chatId: widget.chatId,
+              onTap: (id) => _jumpToMessage(id, messages.value ?? const []),
+            ),
+            // Task lists that have not ended (gone when their time is up).
+            ActiveTasksBar(chatId: widget.chatId),
+            // Real-time order status banner (1-to-1 chats only).
+            // Buyer sees status + Pay button; seller sees status + edit pencil.
+            if (!info.isGroup && otherUid != null)
+              OrderStatusBar(chatId: widget.chatId),
+            if (otherUid != null && otherUid != uid && !blocked)
+              _AddContactBanner(otherUid: otherUid),
+            // Scam warnings: first-time money request, or a name that copies a contact's.
+            if (!info.isGroup &&
+                otherUid != null &&
+                otherUid != uid &&
+                !blocked)
+              ChatSafetyBanner(chatId: widget.chatId, otherUid: otherUid),
+            Expanded(
+              child: ChatStyleScope(
+                style: ref.watch(chatStyleForProvider(widget.chatId)),
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      // Background: this chat's photo or preset, then all chats', else the doodles.
+                      child: _chatBackground(widget.chatId, ref, theme, dark),
                     ),
-                    _ => ChatWallpaper(tint: theme.colorScheme.primary),
-                  },
-                ),
-                AsyncValueView(
-                  value: messages,
-                  onRetry: () =>
-                      ref.invalidate(messagesProvider(widget.chatId)),
-                  data: (list) {
-                    if (list.isEmpty && uploads.isEmpty && activeCall == null) {
-                      return EmptyState(
-                        icon: Ionicons.handLeftOutline,
-                        title: info.isGroup
-                            ? 'Say hello to the group'
-                            : 'Say hello',
-                        message: 'Messages disappear after 72 hours.',
-                      );
-                    }
-                    // A live call with this contact surfaces as its own call
-                    // bubble ("Voice call • In call • Tap to return").
-                    final messages = activeCall == null
-                        ? list
-                        : [
-                            ChatMessage(
-                              id: 'active_call_${activeCall.callId}',
-                              chatId: widget.chatId,
-                              senderId: activeCall.isOutgoing
-                                  ? uid
-                                  : activeCall.otherUid,
-                              type: MessageType.call,
-                              call: {
-                                'callId': activeCall.callId,
-                                'callType': activeCall.isVideo
-                                    ? 'video'
-                                    : 'audio',
-                                'outcome': 'answered',
-                                'durationSec': activeCall.connectedAt == null
-                                    ? 0
-                                    : DateTime.now()
-                                          .difference(activeCall.connectedAt!)
-                                          .inSeconds,
-                              },
-                              createdAt:
-                                  activeCall.connectedAt ?? DateTime.now(),
-                            ),
-                            ...list,
-                          ];
-                    // Album items already sent stay inside the uploading grid
-                    // until the whole album is sent.
-                    final items = _buildItems(
-                      uploadingAlbums.isEmpty
-                          ? messages
-                          : messages
-                                .where(
-                                  (m) =>
-                                      m.albumId == null ||
-                                      m.senderId != uid ||
-                                      !uploadingAlbums.contains(m.albumId),
-                                )
-                                .toList(),
-                    );
-                    return ListView.builder(
-                      controller: _scroll,
-                      reverse: true,
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: const EdgeInsets.symmetric(vertical: Gap.sm),
-                      // +1 for the typing indicator slot at the top (index 0 when reversed)
-                      itemCount: items.length + uploadRows.length + 1,
-                      itemBuilder: (ctx, i) {
-                        // Typing indicator at the top of the conversation (index 0 in reverse list).
-                        if (i == 0) {
-                          final typing =
-                              ref.watch(typingProvider(widget.chatId)).value ??
-                              const {};
-                          final showTyping = typing.isNotEmpty;
-                          return showTyping
-                              ? Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 8,
-                                    bottom: 4,
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: TypingIndicator(
-                                      showIndicator: true,
-                                      bubbleColor: dark
-                                          ? AppColors.bubbleIncomingDark
-                                          : AppColors.bubbleIncoming,
-                                      dotColor: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
+                    AsyncValueView(
+                      value: messages,
+                      onRetry: () =>
+                          ref.invalidate(messagesProvider(widget.chatId)),
+                      data: (list) {
+                        if (list.isEmpty &&
+                            uploads.isEmpty &&
+                            activeCall == null) {
+                          return EmptyState(
+                            icon: Ionicons.handLeftOutline,
+                            title: info.isGroup
+                                ? 'Say hello to the group'
+                                : 'Say hello',
+                            message: info.disappearAfterSec > 0
+                                ? 'New messages disappear after ${disappearLabel(info.disappearAfterSec)}.'
+                                : 'Messages disappear after 72 hours.',
+                          );
+                        }
+                        // A live call with this contact surfaces as its own call
+                        // bubble ("Voice call • In call • Tap to return").
+                        final messages = activeCall == null
+                            ? list
+                            : [
+                                ChatMessage(
+                                  id: 'active_call_${activeCall.callId}',
+                                  chatId: widget.chatId,
+                                  senderId: activeCall.isOutgoing
+                                      ? uid
+                                      : activeCall.otherUid,
+                                  type: MessageType.call,
+                                  call: {
+                                    'callId': activeCall.callId,
+                                    'callType': activeCall.isVideo
+                                        ? 'video'
+                                        : 'audio',
+                                    'outcome': 'answered',
+                                    'durationSec':
+                                        activeCall.connectedAt == null
+                                        ? 0
+                                        : DateTime.now()
+                                              .difference(
+                                                activeCall.connectedAt!,
+                                              )
+                                              .inSeconds,
+                                  },
+                                  createdAt:
+                                      activeCall.connectedAt ?? DateTime.now(),
+                                ),
+                                ...list,
+                              ];
+                        // Album items already sent stay inside the uploading grid
+                        // until the whole album is sent.
+                        final items = _items = _buildItems(
+                          uploadingAlbums.isEmpty
+                              ? messages
+                              : messages
+                                    .where(
+                                      (m) =>
+                                          m.albumId == null ||
+                                          m.senderId != uid ||
+                                          !uploadingAlbums.contains(m.albumId),
+                                    )
+                                    .toList(),
+                        );
+                        return ListView.builder(
+                          controller: _scroll,
+                          reverse: true,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.symmetric(vertical: Gap.sm),
+                          // +1 for the typing indicator slot at the top (index 0 when reversed)
+                          itemCount: items.length + uploadRows.length + 1,
+                          itemBuilder: (ctx, i) {
+                            // Typing indicator at the top of the conversation (index 0 in reverse list).
+                            if (i == 0) {
+                              final typing =
+                                  ref
+                                      .watch(typingProvider(widget.chatId))
+                                      .value ??
+                                  const {};
+                              final showTyping = typing.isNotEmpty;
+                              return showTyping
+                                  ? Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 8,
+                                        bottom: 4,
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: TypingIndicator(
+                                          showIndicator: true,
+                                          bubbleColor: dark
+                                              ? AppColors.bubbleIncomingDark
+                                              : AppColors.bubbleIncoming,
+                                          dotColor: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink();
+                            }
+                            final adjustedI = i - 1;
+                            if (adjustedI < uploadRows.length) {
+                              final row =
+                                  uploadRows[uploadRows.length - 1 - adjustedI];
+                              final visual =
+                                  !kIsWeb &&
+                                  row.every(
+                                    (u) =>
+                                        u.type == MessageType.image ||
+                                        u.type == MessageType.video,
+                                  );
+                              return visual
+                                  ? UploadAlbumBubble(
+                                      key: ValueKey(
+                                        'up_${row.first.albumId ?? row.first.id}',
+                                      ),
+                                      uploads: row,
+                                    )
+                                  : _UploadBubble(upload: row.first);
+                            }
+                            final item = items[adjustedI - uploadRows.length];
+                            if (item is DateTime) {
+                              return DateChip(
+                                date: item,
+                                color: Theme.of(context).colorScheme.surface
+                                    .withValues(alpha: 0.85),
+                              );
+                            }
+                            // Items are newest first: +1 is older, -1 is newer.
+                            final k = adjustedI - uploadRows.length;
+                            if (item is AlbumGroup) {
+                              return Builder(
+                                key: _keyFor(item.id),
+                                builder: (albumContext) => AlbumBubble(
+                                  album: item,
+                                  isMine: item.senderId == uid,
+                                  otherMembers: others,
+                                  group: info.isGroup,
+                                  onOpen: (index) => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => AlbumViewerScreen(
+                                        items: item.ordered,
+                                        chatId: widget.chatId,
+                                      ),
                                     ),
                                   ),
-                                )
-                              : const SizedBox.shrink();
-                        }
-                        final adjustedI = i - 1;
-                        if (adjustedI < uploadRows.length) {
-                          final row =
-                              uploadRows[uploadRows.length - 1 - adjustedI];
-                          final visual =
-                              !kIsWeb &&
-                              row.every(
-                                (u) =>
-                                    u.type == MessageType.image ||
-                                    u.type == MessageType.video,
-                              );
-                          return visual
-                              ? UploadAlbumBubble(
-                                  key: ValueKey(
-                                    'up_${row.first.albumId ?? row.first.id}',
-                                  ),
-                                  uploads: row,
-                                )
-                              : _UploadBubble(upload: row.first);
-                        }
-                        final item = items[adjustedI - uploadRows.length];
-                        if (item is DateTime) {
-                          return DateChip(
-                            date: item,
-                            color: Theme.of(context).colorScheme.surface
-                                .withValues(alpha: 0.85),
-                          );
-                        }
-                        // Items are newest first: +1 is older, -1 is newer.
-                        final k = adjustedI - uploadRows.length;
-                        if (item is AlbumGroup) {
-                          return Builder(
-                            key: ValueKey(item.id),
-                            builder: (albumContext) => AlbumBubble(
-                              album: item,
-                              isMine: item.senderId == uid,
-                              otherMembers: others,
-                              group: info.isGroup,
-                              onOpen: (index) => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => AlbumViewerScreen(
-                                    items: item.ordered,
-                                    chatId: widget.chatId,
+                                  onLongPress: () => _albumActions(
+                                    context,
+                                    item,
+                                    anchor: anchorOf(albumContext),
+                                    others: others,
                                   ),
                                 ),
-                              ),
-                              onLongPress: () => _albumActions(
-                                context,
-                                item,
-                                anchor: anchorOf(albumContext),
-                                others: others,
-                              ),
-                            ),
-                          );
-                        }
-                        final m = item as ChatMessage;
-                        bool sameSender(int j) {
-                          if (j < 0 || j >= items.length) return false;
-                          final o = items[j];
-                          if (o is AlbumGroup) return o.senderId == m.senderId;
-                          return o is ChatMessage &&
-                              !o.isSystem &&
-                              o.type != MessageType.call &&
-                              o.senderId == m.senderId;
-                        }
+                              );
+                            }
+                            final m = item as ChatMessage;
+                            bool sameSender(int j) {
+                              if (j < 0 || j >= items.length) return false;
+                              final o = items[j];
+                              if (o is AlbumGroup)
+                                return o.senderId == m.senderId;
+                              return o is ChatMessage &&
+                                  !o.isSystem &&
+                                  o.type != MessageType.call &&
+                                  o.senderId == m.senderId;
+                            }
 
-                        return Builder(
-                          key: ValueKey(m.id),
-                          builder: (bubbleContext) => MessageBubble(
-                            message: m,
-                            // My anonymous posts stay on my side for 10 minutes
-                            // (this phone knows); then they look like anyone's.
-                            isMine: m.senderId == uid ||
-                                (m.senderId == ChatRepository.anonymousId &&
-                                    ref.read(chatRepositoryProvider).isMyAnonymous(m.id)),
-                            otherMembers: others,
-                            showSender: info.isGroup,
-                            firstInRun: !sameSender(k + 1),
-                            lastInRun: !sameSender(k - 1),
-                            highlighted: _highlightId == m.id,
-                            onReplyTap: (id) => _jumpToMessage(id, list),
-                            onLongPress: () => _messageActions(
-                              context,
-                              m,
-                              info,
-                              anchor: anchorOf(bubbleContext),
-                              others: others,
-                            ),
-                          ),
+                            return Builder(
+                              key: _keyFor(m.id),
+                              builder: (bubbleContext) => MessageBubble(
+                                message: m,
+                                searchQuery: _searching ? _query : '',
+                                // My anonymous posts stay on my side for 10 minutes
+                                // (this phone knows); then they look like anyone's.
+                                isMine:
+                                    m.senderId == uid ||
+                                    (m.senderId == ChatRepository.anonymousId &&
+                                        ref
+                                            .read(chatRepositoryProvider)
+                                            .isMyAnonymous(m.id)),
+                                otherMembers: others,
+                                showSender: info.isGroup,
+                                firstInRun: !sameSender(k + 1),
+                                lastInRun: !sameSender(k - 1),
+                                highlighted: _highlightId == m.id,
+                                onReplyTap: (id) => _jumpToMessage(id, list),
+                                onLongPress: () => _messageActions(
+                                  context,
+                                  m,
+                                  info,
+                                  anchor: anchorOf(bubbleContext),
+                                  others: others,
+                                ),
+                              ),
+                            );
+                          },
                         );
                       },
-                    );
-                  },
-                ),
-                if (_showJump)
-                  Positioned(
-                    right: Gap.lg,
-                    bottom: Gap.lg,
-                    // WhatsApp's small "jump to latest" chevron, not a FAB.
-                    child: RoundIconButton(
-                      icon: Ionicons.chevronDown,
-                      tooltip: 'Scroll to latest',
-                      size: 38,
-                      onPressed: _jumpToBottom,
                     ),
-                  ),
-              ],
+                    if (_showJump)
+                      Positioned(
+                        right: Gap.lg,
+                        bottom: Gap.lg,
+                        // WhatsApp's small "jump to latest" chevron, not a FAB.
+                        child: RoundIconButton(
+                          icon: Ionicons.chevronDown,
+                          tooltip: 'Scroll to latest',
+                          size: 38,
+                          onPressed: _jumpToBottom,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
-          ),
-          if (!isMember)
-            const _Notice(
-              text: "You can't send messages to this group because you're no longer a participant.",
-            )
-          else if (blocked)
-            _Notice(
-              text: 'You blocked this contact.',
-              action: 'Unblock',
-              onAction: () =>
-                  ref.read(profileRepositoryProvider).unblock(uid, otherUid),
-            )
-          else if (!canSend)
-            const _Notice(text: 'Only admins can send messages.')
-          else
-            Composer(
-              chatId: widget.chatId,
-              onSent: () {
-                if (_scroll.hasClients) _jumpToBottom();
-              },
-            ),
-        ],
+            if (isMember && !blocked && canSend)
+              ScheduledPollsBar(chatId: widget.chatId),
+            if (!isMember)
+              const _Notice(
+                text: "You can't send messages to this group because you're no longer a participant.",
+              )
+            else if (blocked)
+              _Notice(
+                text: 'You blocked this contact.',
+                action: 'Unblock',
+                onAction: () =>
+                    ref.read(profileRepositoryProvider).unblock(uid, otherUid),
+              )
+            else if (!canSend)
+              const _Notice(text: 'Only admins can send messages.')
+            else
+              Composer(
+                chatId: widget.chatId,
+                onSent: () {
+                  if (_scroll.hasClients) _jumpToBottom();
+                },
+              ),
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -730,6 +995,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           height: 60,
         );
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final starred = ref.read(starredIdsProvider).contains(m.id);
     final action = await showGlassMenu<String>(
       context,
       anchor: at,
@@ -806,6 +1072,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             m.pinnedAt != null ? 'Unpin' : 'Pin',
             icon: m.pinnedAt != null ? Ionicons.pinOutline : Ionicons.pin,
           ),
+        // Starred messages are my private copies. A view-once message has nothing to
+        // keep, and a disappearing one must not outlive its timer.
+        if (!m.pending && !m.viewOnce && m.expiresAt == null)
+          GlassMenuItem(
+            'star',
+            starred ? 'Unstar' : 'Star',
+            icon: starred ? Ionicons.star : Ionicons.starOutline,
+          ),
         if ((m.text ?? '').isNotEmpty)
           const GlassMenuItem('copy', 'Copy', icon: Ionicons.copyOutline),
         if (mine && m.type == MessageType.text && !m.pending)
@@ -864,6 +1138,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             showSnack(
               context,
               m.pinnedAt == null ? 'Message pinned' : 'Message unpinned',
+            );
+        case 'star':
+          final stars = ref.read(starredRepositoryProvider);
+          if (starred) {
+            await stars.unstar(uid, m.id);
+          } else {
+            await stars.star(uid, m);
+          }
+          if (context.mounted)
+            showSnack(
+              context,
+              starred ? 'Removed from starred' : 'Message starred',
             );
         case 'copy':
           await Clipboard.setData(ClipboardData(text: m.text ?? ''));
@@ -927,33 +1213,36 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  Future<String?> _pickReaction(BuildContext context) =>
-      showAppSheet<String>(
-        context: context,
-        builder: (ctx) => SafeArea(
-          child: SizedBox(
+  Future<String?> _pickReaction(BuildContext context) => showAppSheet<String>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: SizedBox(
+        height: 340,
+        child: EmojiPicker(
+          onEmojiSelected: (_, e) => Navigator.pop(ctx, e.emoji),
+          config: const Config(
             height: 340,
-            child: EmojiPicker(
-              onEmojiSelected: (_, e) => Navigator.pop(ctx, e.emoji),
-              config: const Config(
-                height: 340,
-                bottomActionBarConfig: BottomActionBarConfig(enabled: false),
-              ),
-            ),
+            bottomActionBarConfig: BottomActionBarConfig(enabled: false),
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
   const _ChatAppBar({
     required this.info,
     required this.otherUid,
+    required this.onSearch,
     this.embedded = false,
   });
   final ChatInfo info;
   final String? otherUid;
   final bool embedded;
+
+  /// "Search" in the menu: the header turns into a search bar.
+  final VoidCallback onSearch;
 
   @override
   Size get preferredSize => const Size.fromHeight(60);
@@ -1020,7 +1309,9 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
       if (usesModalSheets(context)) {
         showModalScreen<void>(
           context,
-          info.isGroup ? ChatInfoScreen(chatId: info.id) : UserProfileScreen(uid: otherUid!),
+          info.isGroup
+              ? ChatInfoScreen(chatId: info.id)
+              : UserProfileScreen(uid: otherUid!),
         );
         return;
       }
@@ -1028,6 +1319,7 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
         info.isGroup ? Routes.chatInfo(info.id) : Routes.user(otherUid!),
       );
     }
+
     void back() {
       if (embedded) {
         ref.read(selectedChatProvider.notifier).state = null;
@@ -1056,6 +1348,7 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
             info.isGroup ? 'Group info' : 'Contact info',
             icon: Ionicons.informationCircleOutline,
           ),
+          const Choice('search', 'Search', icon: Ionicons.searchOutline),
           const Choice(
             'media',
             'Media, links and docs',
@@ -1065,6 +1358,13 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
             'mute',
             'Mute notifications',
             icon: Ionicons.volumeMuteOutline,
+          ),
+          Choice(
+            'disappearing',
+            info.disappearAfterSec > 0
+                ? 'Disappearing: ${disappearLabel(info.disappearAfterSec)}'
+                : 'Disappearing messages',
+            icon: Ionicons.timerOutline,
           ),
           const Choice(
             'clear',
@@ -1085,8 +1385,12 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
       switch (v) {
         case 'info':
           openInfo();
+        case 'search':
+          onSearch();
         case 'media':
           context.push(Routes.chatMedia(info.id));
+        case 'disappearing':
+          await showDisappearingSheet(context, ref, info: info, me: uid!);
         case 'mute':
           await repo.setMuted(uid!, info.id, const Duration(hours: 8));
           if (context.mounted) showSnack(context, 'Muted for 8 hours');
@@ -1202,6 +1506,23 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                                   ),
                                   if (isCalendarAccount(otherUid))
                                     const VerifiedBadge(size: 16),
+                                  if (other?.verifiedBusiness == true)
+                                    const Padding(
+                                      padding: EdgeInsets.only(left: 4),
+                                      child: BusinessVerifiedBadge(size: 16),
+                                    ),
+                                  if (info.disappearAfterSec > 0) ...[
+                                    const SizedBox(width: 6),
+                                    Tooltip(
+                                      message:
+                                          'Disappearing messages: ${disappearLabel(info.disappearAfterSec)}',
+                                      child: Icon(
+                                        Ionicons.timerOutline,
+                                        size: 15,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                               if (subtitle != null)
@@ -1446,6 +1767,8 @@ class _PinnedBar extends ConsumerWidget {
         m.text?.isNotEmpty == true ? m.text! : 'Video',
       ),
       MessageType.voice => (Ionicons.mic, 'Voice message'),
+      MessageType.sticker => (Icons.sticky_note_2_outlined, 'Sticker'),
+      MessageType.gif => (Icons.gif_box_outlined, 'GIF'),
       MessageType.file => (Ionicons.document, m.media?.fileName ?? 'Document'),
       MessageType.location => (Ionicons.location, 'Location'),
       MessageType.contact => (Ionicons.person, 'Contact'),
@@ -1905,18 +2228,18 @@ class _CartButton extends ConsumerWidget {
   /// The business's catalog, to shop from it in this chat.
   @override
   Widget build(BuildContext context, WidgetRef ref) => Tooltip(
-        message: 'Shop',
-        child: IconButton(
-          icon: const Icon(Ionicons.storefrontOutline, size: 24),
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => BusinessCatalogScreen(
-                ownerUid: otherUid,
-                ownerProfile: ref.read(userProfileProvider(otherUid)).value,
-                chatId: chatId,
-              ),
-            ),
+    message: 'Shop',
+    child: IconButton(
+      icon: const Icon(Ionicons.storefrontOutline, size: 24),
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => BusinessCatalogScreen(
+            ownerUid: otherUid,
+            ownerProfile: ref.read(userProfileProvider(otherUid)).value,
+            chatId: chatId,
           ),
         ),
-      );
+      ),
+    ),
+  );
 }

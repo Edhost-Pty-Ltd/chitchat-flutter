@@ -14,6 +14,13 @@
     <!-- App Group shared with the BroadcastExtension so it can pass screen
          frames to LiveKit via a local socket. Must also be in the extension's
          BroadcastExtension.entitlements and in SampleHandler.swift. -->
+    <!-- Group invite links (/join/<code>) and call links (/call/<code>)
+         open the app (iOS universal links). The website serves
+         /.well-known/apple-app-site-association. -->
+    <key>com.apple.developer.associated-domains</key>
+    <array>
+        <string>applinks:mychitchat.co.za</string>
+    </array>
     <key>com.apple.security.application-groups</key>
     <array>
         <string>group.com.edhost.chitchat</string>

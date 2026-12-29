@@ -3,7 +3,6 @@ import '../../../core/widgets/app_sheet.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -18,7 +17,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mime/mime.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
-
 import '../../../app/brand_config.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/firebase/functions_api.dart';
@@ -44,8 +42,14 @@ import '../domain/chat_models.dart';
 import '../providers/chat_providers.dart';
 import '../providers/drafts.dart';
 import '../providers/voice_playback.dart';
+import '../../gifs/domain/gif.dart';
+import '../../gifs/widgets/gif_picker.dart';
+import '../../stickers/widgets/sticker_panel.dart';
+import 'poll_sheet.dart';
+import '../../stickers/domain/sticker.dart';
 import 'voice_note.dart' show WaveformPainter;
 import 'task_list.dart'
+
     show looksLikeTaskList, openTaskListEditor, parseTaskText;
 import '../screens/location_picker_screen.dart';
 import '../data/live_location.dart';
@@ -100,6 +104,8 @@ class _ComposerState extends ConsumerState<Composer>
   final _text = TextEditingController();
   final _focus = FocusNode();
   bool _emoji = false;
+  /// The sticker panel open in place of the keyboard (phones).
+  bool _stickers = false;
 
   /// The "+" grid open in place of the keyboard (WhatsApp).
   bool _attachOpen = false;
@@ -557,6 +563,86 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   /// "+": open/close the inline grid. [direct] runs one action straight away.
+  /// Length of an audio file picked as a document, so its bubble shows the
+  /// time before it is played. Null for other files or when it cannot be read.
+  Future<int?> _audioFileLength(File f) async {
+    if (!(lookupMimeType(f.path) ?? '').startsWith('audio/')) return null;
+    final probe = AudioPlayer();
+    try {
+      final d = await probe.setFilePath(f.path).timeout(const Duration(seconds: 4));
+      return d?.inMilliseconds;
+    } catch (_) {
+      return null;
+    } finally {
+      unawaited(probe.dispose());
+    }
+  }
+
+  /// Phones: the panel opens where the keyboard was; desktop: a sheet.
+  Future<void> _toggleStickers() async {
+    if (usesModalSheets(context)) {
+      final picked = await showAppSheet<Sticker>(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => SizedBox(
+          height: 460,
+          child: StickerPanel(onPick: (s) => Navigator.of(ctx).pop(s)),
+        ),
+      );
+      if (picked != null) await _sendSticker(picked);
+      return;
+    }
+    setState(() {
+      _stickers = !_stickers;
+      _emoji = false;
+      _attachOpen = false;
+    });
+    _stickers ? _focus.unfocus() : _focus.requestFocus();
+  }
+
+  /// GIF picker (Tenor) in a sheet; the chosen GIF is sent at once.
+  Future<void> _pickGif() async {
+    final picked = await showAppSheet<Gif>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SizedBox(
+        height: (MediaQuery.sizeOf(ctx).height * 0.7).clamp(320.0, 560.0),
+        child: GifPicker(onPick: (g) => Navigator.of(ctx).pop(g)),
+      ),
+    );
+    final uid = ref.read(currentUidProvider);
+    if (picked == null || uid == null) return;
+    try {
+      // Not awaited: like other messages, it is queued when offline.
+      unawaited(
+        ref.read(chatRepositoryProvider).sendGif(widget.chatId, uid, picked.toMessageMap()).catchError((Object e) {
+          if (mounted) showError(context, e);
+        }),
+      );
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _sendSticker(Sticker s) async {
+    final uid = ref.read(currentUidProvider);
+    if (uid == null) return;
+    if (_stickers) setState(() => _stickers = false);
+    try {
+      // Not awaited: like other messages, it is queued when offline.
+      unawaited(
+        ref
+            .read(chatRepositoryProvider)
+            .sendSticker(widget.chatId, uid, s.toMessageMap())
+            .catchError((Object e) {
+          if (mounted) showError(context, e);
+        }),
+      );
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
   Future<void> _attach({String? direct}) async {
     if (direct == null && usesModalSheets(context)) {
       final v = await _showAttachPopover();
@@ -567,6 +653,7 @@ class _ComposerState extends ConsumerState<Composer>
       setState(() {
         _attachOpen = !_attachOpen;
         _emoji = false;
+        _stickers = false;
       });
       _attachOpen ? _focus.unfocus() : _focus.requestFocus();
       return;
@@ -672,12 +759,14 @@ class _ComposerState extends ConsumerState<Composer>
               recipient: _chatTitle(),
             );
             if (caption == null) break;
+            final audioMs = await _audioFileLength(File(f.path!));
             unawaited(
               queue.enqueue(
                 chatId: widget.chatId,
                 file: File(f.path!),
                 type: MessageType.file,
                 fileName: f.name,
+                durationMs: audioMs,
                 caption: caption.isEmpty ? null : caption,
                 replyTo: reply,
                 statusReply: statusReply,
@@ -1047,27 +1136,44 @@ class _ComposerState extends ConsumerState<Composer>
   }
 
   Future<void> _createPoll() async {
-    final result =
-        await showAppSheet<
-          ({String question, List<String> options, bool multiple})
-        >(
-          context: context,
-          isScrollControlled: true,
-          builder: (_) => const _PollSheet(),
-        );
-    if (result == null) return;
+    final draft = await showAppSheet<PollDraft>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => const PollSheet(),
+    );
+    if (draft == null) return;
     final uid = ref.read(currentUidProvider)!;
-    await ref
-        .read(chatRepositoryProvider)
-        .sendPoll(
+    final repo = ref.read(chatRepositoryProvider);
+    try {
+      if (draft.sendAt != null) {
+        await repo.schedulePoll(
           widget.chatId,
           uid,
-          question: result.question,
-          options: result.options,
-          multiple: result.multiple,
+          question: draft.question,
+          options: draft.options,
+          multiple: draft.multiple,
+          anonymous: draft.anonymous,
+          ranked: draft.ranked,
+          closesAt: draft.closesAt,
+          sendAt: draft.sendAt!,
         );
+        if (mounted) showSnack(context, 'Poll scheduled for ${pollWhen(draft.sendAt!)}');
+        return;
+      }
+      await repo.sendPoll(
+        widget.chatId,
+        uid,
+        question: draft.question,
+        options: draft.options,
+        multiple: draft.multiple,
+        anonymous: draft.anonymous,
+        ranked: draft.ranked,
+        closesAt: draft.closesAt,
+      );
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
   }
-
   Future<void> _shareCatalogItem() async {
     final uid = ref.read(currentUidProvider)!;
     final item = await showAppSheet<CatalogItem>(
@@ -1165,6 +1271,7 @@ class _ComposerState extends ConsumerState<Composer>
       _recording = true;
       _locked = handsFree;
       _emoji = false;
+      _stickers = false;
       _attachOpen = false;
     });
     _setRecordingFlag(true);
@@ -1592,6 +1699,7 @@ class _ComposerState extends ConsumerState<Composer>
                                   setState(() {
                                     _emoji = !_emoji;
                                     _attachOpen = false;
+                                    _stickers = false;
                                   });
                                   if (_emoji) {
                                     _focus.unfocus();
@@ -1604,6 +1712,22 @@ class _ComposerState extends ConsumerState<Composer>
                           ),
                         ),
                       ),
+                      // Stickers go to everyone, so not in hidden or anonymous mode.
+                      if (!hasText && target.editing == null && !hiddenMode && !_anonymous && widget.statusReply == null)
+                        IconButton(
+                          tooltip: _stickers ? 'Keyboard' : 'Stickers',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(_stickers ? Ionicons.keypadOutline : Icons.sticky_note_2_outlined, size: 23),
+                          onPressed: _toggleStickers,
+                        ),
+                      // GIFs go to everyone too, so not in hidden or anonymous mode.
+                      if (!hasText && target.editing == null && !hiddenMode && !_anonymous && widget.statusReply == null)
+                        IconButton(
+                          tooltip: 'GIF',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.gif_box_outlined, size: 25),
+                          onPressed: _pickGif,
+                        ),
                       // No camera plugin on desktop (the attach menu has no Camera either).
                       if (!hasText && target.editing == null && !PlatformInfo.isDesktop)
                         IconButton(
@@ -1694,6 +1818,8 @@ class _ComposerState extends ConsumerState<Composer>
                 height: 280,
                 child: EmojiPicker(textEditingController: _text),
               ),
+            if (_stickers && !_recording)
+              SizedBox(height: 300, child: StickerPanel(onPick: _sendSticker)),
             if (_attachOpen && !_recording)
               _AttachGrid(
                 tiles: _attachTiles(),
@@ -2396,95 +2522,6 @@ class _TaskHint extends StatelessWidget {
     ),
   );
 }
-
-class _PollSheet extends StatefulWidget {
-  const _PollSheet();
-  @override
-  State<_PollSheet> createState() => _PollSheetState();
-}
-
-class _PollSheetState extends State<_PollSheet> {
-  final _question = TextEditingController();
-  final _options = [TextEditingController(), TextEditingController()];
-  bool _multiple = false;
-
-  @override
-  void dispose() {
-    _question.dispose();
-    for (final c in _options) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final filled = _options.where((c) => c.text.trim().isNotEmpty).length;
-    final valid = _question.text.trim().isNotEmpty && filled >= 2;
-    return Padding(
-      padding: EdgeInsets.only(
-        left: Gap.lg,
-        right: Gap.lg,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + Gap.lg,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Create poll', style: Theme.of(context).textTheme.titleLarge),
-            Gap.h16,
-            TextField(
-              controller: _question,
-              maxLength: 300,
-              decoration: const InputDecoration(labelText: 'Question'),
-              onChanged: (_) => setState(() {}),
-            ),
-            for (var i = 0; i < _options.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: Gap.sm),
-                child: TextField(
-                  controller: _options[i],
-                  maxLength: 100,
-                  decoration: InputDecoration(
-                    labelText: 'Option ${i + 1}',
-                    counterText: '',
-                  ),
-                  onChanged: (_) => setState(() {
-                    if (i == _options.length - 1 &&
-                        _options[i].text.isNotEmpty &&
-                        _options.length < 12)
-                      _options.add(TextEditingController());
-                  }),
-                ),
-              ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Allow multiple answers'),
-              value: _multiple,
-              onChanged: (v) => setState(() => _multiple = v),
-            ),
-            Gap.h8,
-            FilledButton(
-              onPressed: valid
-                  ? () => Navigator.pop(context, (
-                      question: _question.text.trim(),
-                      options: _options
-                          .map((c) => c.text.trim())
-                          .where((t) => t.isNotEmpty)
-                          .toList(),
-                      multiple: _multiple,
-                    ))
-                  : null,
-              child: const Text('Send poll'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 
 /// Desktop attach menu: round icons in a floating card above "+".
 class _AttachPopover extends StatelessWidget {

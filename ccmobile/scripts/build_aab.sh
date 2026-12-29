@@ -31,6 +31,9 @@ build_aab() {
   echo "│  AAB  ·  flavor: $flavor"
   echo "└─────────────────────────────────────────────────────────────────────"
 
+  # Remove the last build first: if this one fails, an old AAB must not be
+  # copied and reported as new.
+  rm -f "build/app/outputs/bundle/${flavor}Release/app-${flavor}-release.aab"
   flutter build appbundle \
     --flavor "$flavor" \
     -t "$target" \

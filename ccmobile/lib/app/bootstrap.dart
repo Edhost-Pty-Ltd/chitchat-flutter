@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
@@ -17,7 +16,8 @@ import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
-
+import '../core/data_saver/data_saver.dart';
+import '../core/data_saver/usage_meter.dart';
 import '../core/firebase/firebase_providers.dart';
 import '../core/firebase/functions_api.dart' show functionsEmulatorOrigin;
 import '../core/platform/platform_info.dart';
@@ -153,6 +153,9 @@ Future<void> bootstrap(Flavor flavor) async {
     cacheSizeBytes: 104857600,
   ); // 100 MB (maximum allowed)
   final prefs = await SharedPreferences.getInstance();
+  // Data saver choices and the usage meter, ready before the first frame.
+  DataSaver.instance.init(prefs);
+  UsageMeter.init(prefs);
   const secureStorage = FlutterSecureStorage();
   // Chats, messages and profiles from the last session, for instant and
   // offline first paint (core/storage/local_db.dart).
@@ -230,6 +233,9 @@ Future<void> _bootstrapWeb() async {
         : _webFirebaseOptions,
   );
   final prefs = await SharedPreferences.getInstance();
+  // Data saver choices and the usage meter, ready before the first frame.
+  DataSaver.instance.init(prefs);
+  UsageMeter.init(prefs);
   final stored = _variantOf(prefs.getString(_webVariantKey));
   F.appFlavor = stored.toFlavor();
   final dataApp = _useEmulator

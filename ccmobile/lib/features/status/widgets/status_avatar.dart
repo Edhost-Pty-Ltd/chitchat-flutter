@@ -9,10 +9,21 @@ import '../screens/status_viewer_screen.dart';
 /// Ring colour for unseen status updates.
 const kUnseenStatusBlue = Color(0xFF1A8CFF);
 
+/// Ring colour for updates the person shared with their Close friends.
+const kCloseFriendsRing = Color(0xFF22C55E);
+
 /// True while [uid] has status updates I have not watched yet.
 final hasUnseenStatusProvider = Provider.family<bool, String>((ref, uid) {
   final feed = ref.watch(statusFeedProvider).value;
   return feed?.recent.any((g) => g.ownerId == uid) ?? false;
+});
+
+/// True while the unseen updates of [uid] include one for Close friends.
+final hasUnseenCloseFriendsProvider = Provider.family<bool, String>((ref, uid) {
+  final feed = ref.watch(statusFeedProvider).value;
+  final viewed = ref.watch(viewedStatusesProvider);
+  final group = feed?.recent.where((g) => g.ownerId == uid).firstOrNull;
+  return group?.items.any((s) => s.closeFriends && !viewed.contains(s.id)) ?? false;
 });
 
 /// An avatar that knows about status updates (WhatsApp): a blue ring while
@@ -47,6 +58,7 @@ class StatusAvatar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final unseen = uid != null && ref.watch(hasUnseenStatusProvider(uid!));
+    final close = unseen && ref.watch(hasUnseenCloseFriendsProvider(uid!));
     final inner = unseen ? size - 2 * (_ring + _gap) : size;
     return Semantics(
       button: true,
@@ -62,7 +74,7 @@ class StatusAvatar extends ConsumerWidget {
             padding: EdgeInsets.all(unseen ? _gap : 0),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: unseen ? Border.all(color: kUnseenStatusBlue, width: _ring) : null,
+              border: unseen ? Border.all(color: close ? kCloseFriendsRing : kUnseenStatusBlue, width: _ring) : null,
             ),
             child: Center(
               child: Avatar(name: name, photoPath: photoPath, size: inner, isGroup: isGroup, online: online, heroTag: heroTag),

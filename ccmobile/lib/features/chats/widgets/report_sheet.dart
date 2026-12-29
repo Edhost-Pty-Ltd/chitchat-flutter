@@ -8,6 +8,7 @@ import '../../profile/data/profile_repository.dart';
 /// Report a person (optionally one message). Reasons match the RN backend.
 Future<void> showReportSheet(BuildContext context, WidgetRef ref, {required String reportedId, String? chatId, String? messageId}) async {
   const reasons = {
+    'scam': 'Scam or fraud',
     'spam': 'Spam',
     'harassment': 'Harassment or bullying',
     'inappropriate': 'Inappropriate content',

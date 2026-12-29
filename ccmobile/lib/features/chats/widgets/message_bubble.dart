@@ -1,15 +1,19 @@
+import '../../safety/chat_safety_banner.dart';
+import '../../safety/link_safety.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-
 import 'package:flutter/gestures.dart';
-
 import '../../../core/media/video_edit.dart';
+import '../../gifs/domain/gif.dart';
+import '../../gifs/widgets/gif_view.dart';
+import '../../stickers/data/sticker_repository.dart';
+import '../../stickers/domain/sticker.dart';
+import '../../stickers/widgets/sticker_view.dart';
 import '../../../core/platform/desktop_files.dart';
 import '../../../core/utils/link_preview.dart';
-
 import 'package:chat_bubbles/chat_bubbles.dart';
 import 'package:flutter_linkify/flutter_linkify.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,7 +23,6 @@ import 'package:ionicons/ionicons.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
-
 import '../../../app/brand_config.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/routing/routes.dart';
@@ -28,28 +31,41 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/dialogs.dart';
+import '../../../core/widgets/highlight_text.dart' show highlightSpans;
 import '../../../core/widgets/media_thumbnail.dart';
 import '../../calls/providers/call_controller.dart';
+import '../../../core/theme/accent_palettes.dart';
+import '../../personalisation/domain/chat_style.dart';
 import '../../media/screens/chat_media_viewer.dart';
-import '../../calendar/data/meeting_repository.dart' show meetingProvider, meetingWebUrl;
+import '../../calendar/data/meeting_repository.dart'
+
+    show meetingProvider, meetingWebUrl;
 import '../../calendar/widgets/meeting_share.dart';
 import '../providers/chat_providers.dart'
-    show anonymousExpiryProvider, chatInfoProvider, messagesProvider, PendingUpload, uploadQueueProvider;
+    show
+        anonymousExpiryProvider,
+        chatInfoProvider,
+        messagesProvider,
+        PendingUpload,
+        uploadQueueProvider;
 import '../../media/widgets/storage_image.dart';
 import '../../../core/widgets/avatar.dart';
 import '../../contacts/data/contacts_repository.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/chat_repository.dart';
+import '../data/starred_repository.dart';
+import '../screens/view_once_viewer.dart' show openViewOnceMedia;
 import '../domain/chat_models.dart';
 import '../domain/message_status.dart';
 import '../providers/voice_playback.dart';
 import 'composer.dart' show composerProvider;
 import 'delivery_ticks.dart';
+import 'poll_card.dart';
 import 'task_list.dart';
 import '../../business/widgets/order_widgets.dart' show OrderMessageCard;
 import '../../calendar/widgets/reminder_card.dart';
-import 'voice_note.dart' show VoicePlayback, WaveformPainter;
+import 'voice_note.dart' show AudioLinePainter, VoicePlayback, WaveformPainter;
 import '../../../core/widgets/app_sheet.dart';
 import 'reminder_sheet.dart';
 import 'location_card.dart';
@@ -88,12 +104,10 @@ class BubbleShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final maxW = MediaQuery.sizeOf(context).width * 0.76;
-    final radius = BorderRadius.only(
-      topLeft: const Radius.circular(Radii.bubble),
-      topRight: const Radius.circular(Radii.bubble),
-      bottomLeft: Radius.circular(isMine ? Radii.bubble : 5),
-      bottomRight: Radius.circular(isMine ? 5 : Radii.bubble),
-    );
+    final style = ChatStyleScope.of(context);
+    final radius = style.radius(isMine);
+    final gradient = isMine ? style.outgoingGradient(Theme.of(context).brightness == Brightness.dark) : null;
+    final outlined = !isMine && style.incoming == IncomingBubble.outlined;
     return Padding(
       padding: EdgeInsets.only(
         left: isMine ? 56 : 8,
@@ -107,11 +121,16 @@ class BubbleShell extends StatelessWidget {
           constraints: BoxConstraints(maxWidth: maxW),
           child: Material(
             color: color,
-            borderRadius: radius,
+            shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: outlined ? BorderSide(color: Theme.of(context).colorScheme.outline) : BorderSide.none,
+            ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
-              child: Padding(
+              child: Ink(
+                decoration: gradient == null ? null : BoxDecoration(gradient: gradient),
+                child: Padding(
                 padding: padding,
                 child: senderUid == null
                     ? child
@@ -126,6 +145,7 @@ class BubbleShell extends StatelessWidget {
                           child,
                         ],
                       ),
+              ),
               ),
             ),
           ),
@@ -145,11 +165,22 @@ class SenderLine extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     if (uid == 'anonymous') {
       final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-      return Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.theater_comedy_outlined, size: 15, color: muted),
-        const SizedBox(width: 5),
-        Text('Anonymous', style: TextStyle(color: muted, fontWeight: FontWeight.w700, fontSize: 13.5, fontStyle: FontStyle.italic)),
-      ]);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.theater_comedy_outlined, size: 15, color: muted),
+          const SizedBox(width: 5),
+          Text(
+            'Anonymous',
+            style: TextStyle(
+              color: muted,
+              fontWeight: FontWeight.w700,
+              fontSize: 13.5,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
+      );
     }
     final saved = ref.watch(savedNameProvider(uid));
     final profile = ref.watch(userProfileProvider(uid)).value;
@@ -208,6 +239,32 @@ class _SenderAvatar extends ConsumerWidget {
   }
 }
 
+/// Per-bubble state the time row and the text need without passing it
+/// through every bubble type: I starred it, it disappears (a timer icon
+/// shows in the time row), and the in-chat search text.
+class _BubbleScope extends InheritedWidget {
+  const _BubbleScope({required this.starred, required this.query, required this.timed, required super.child});
+  final bool starred;
+  final String query;
+  /// The chat's disappearing timer applies to this message (it has an expiresAt).
+  final bool timed;
+  static _BubbleScope? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_BubbleScope>();
+  @override
+  bool updateShouldNotify(_BubbleScope old) => starred != old.starred || query != old.query || timed != old.timed;
+}
+bool _starredIn(BuildContext context) => _BubbleScope.maybeOf(context)?.starred ?? false;
+bool _timedIn(BuildContext context) => _BubbleScope.maybeOf(context)?.timed ?? false;
+
+/// Small timer icon in the time row of a disappearing message.
+class _TimerGlyph extends StatelessWidget {
+  const _TimerGlyph({required this.color});
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(right: 3),
+        child: Semantics(label: 'Disappearing message', child: Icon(Ionicons.timerOutline, size: 11, color: color)),
+      );
+}
 /// "edited 17:12 ✓✓" in the bubble's bottom-right corner.
 class _Meta extends StatelessWidget {
   const _Meta({
@@ -229,6 +286,12 @@ class _Meta extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
+      // A star only I see: I saved this message.
+      if (_starredIn(context)) ...[
+        Icon(Ionicons.star, size: 11, color: color),
+        const SizedBox(width: 3),
+      ],
+      if (_timedIn(context)) _TimerGlyph(color: color),
       if (edited)
         Text(
           'edited  ',
@@ -272,18 +335,22 @@ class _TextWithMeta extends StatelessWidget {
 
   List<InlineSpan> _buildSpans(BuildContext context) {
     final ls = linkStyle;
+    // The in-chat search text, marked wherever it appears.
+    final query = _BubbleScope.maybeOf(context)?.query ?? '';
+    const mark = TextStyle(backgroundColor: Color(0x80FFC107), fontWeight: FontWeight.w700);
+    TextSpan plain(String t) => query.isEmpty
+        ? TextSpan(text: t, style: style)
+        : TextSpan(style: style, children: highlightSpans(t, query, match: mark));
     if (ls == null) {
       // No link detection — single text span (original behaviour).
-      return [TextSpan(text: text, style: style)];
+      return [plain(text)];
     }
 
     final spans = <InlineSpan>[];
     int cursor = 0;
     for (final m in _urlRe.allMatches(text)) {
       if (m.start > cursor) {
-        spans.add(
-          TextSpan(text: text.substring(cursor, m.start), style: style),
-        );
+        spans.add(plain(text.substring(cursor, m.start)));
       }
       final url = m.group(0)!;
       spans.add(
@@ -291,14 +358,13 @@ class _TextWithMeta extends StatelessWidget {
           text: url,
           style: ls,
           recognizer: TapGestureRecognizer()
-            ..onTap = () =>
-                launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+            ..onTap = () => openLinkSafely(context, url),
         ),
       );
       cursor = m.end;
     }
     if (cursor < text.length) {
-      spans.add(TextSpan(text: text.substring(cursor), style: style));
+      spans.add(plain(text.substring(cursor)));
     }
     return spans;
   }
@@ -324,8 +390,8 @@ class _TextWithMeta extends StatelessWidget {
   );
 }
 
-double _metaWidth(String ts, {required bool edited, required bool isMine}) =>
-    ts.length * 6.6 + (edited ? 42 : 0) + (isMine ? 19 : 0);
+double _metaWidth(String ts, {required bool edited, required bool isMine, bool starred = false, bool timed = false}) =>
+    ts.length * 6.6 + (edited ? 42 : 0) + (isMine ? 19 : 0) + (starred ? 14 : 0) + (timed ? 14 : 0);
 
 /// Like [_TextWithMeta] but uses [Linkify] so URLs are tappable.
 /// A [WidgetSpan] spacer at the end of the text reserves the exact width of
@@ -344,26 +410,30 @@ Color _senderColour(String uid) {
 
 Color _bubbleBg(BuildContext context, bool isMine, BrandConfig brand) {
   final dark = Theme.of(context).brightness == Brightness.dark;
+  final style = ChatStyleScope.of(context);
+  // The accent theme (Settings > Appearance) changes the brand pair on the theme.
+  final colors = Theme.of(context).extension<BrandColors>();
+  final primary = colors?.primary ?? brand.primary;
+  final accent = colors?.accent ?? brand.accent;
   if (isMine) {
-    return dark
-        ? Color.lerp(brand.primary, brand.accent, 0.45)!
-        : Color.alphaBlend(brand.accent.withValues(alpha: 0.22), Colors.white);
+    if (style.outgoing != null) return bubbleBase(style, dark, Colors.transparent);
+    return dark ? Color.lerp(primary, accent, 0.45)! : Color.alphaBlend(accent.withValues(alpha: 0.22), Colors.white);
   }
-  return dark ? AppColors.bubbleIncomingDark : AppColors.bubbleIncoming;
+  return style.incomingFill(dark, accent);
 }
-
-Color _bubbleFg(BuildContext context, bool isMine) {
-  final onBrand = isMine && Theme.of(context).brightness == Brightness.dark;
-  return onBrand ? Colors.white : Theme.of(context).colorScheme.onSurface;
+/// True when text on this bubble should be light (outgoing bubbles on a dark fill).
+bool _onDarkBubble(BuildContext context, bool isMine) {
+  if (!isMine) return false;
+  final style = ChatStyleScope.of(context);
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  if (style.outgoing != null) return bubbleBase(style, dark, Colors.white).computeLuminance() <= 0.5;
+  return dark;
 }
-
-Color _bubbleMeta(BuildContext context, bool isMine) {
-  final onBrand = isMine && Theme.of(context).brightness == Brightness.dark;
-  return onBrand
-      ? Colors.white70
-      : Theme.of(context).colorScheme.onSurfaceVariant;
-}
-
+Color _bubbleFg(BuildContext context, bool isMine) =>
+    _onDarkBubble(context, isMine) ? Colors.white : (isMine && ChatStyleScope.of(context).outgoing != null ? const Color(0xFF111827) : Theme.of(context).colorScheme.onSurface);
+Color _bubbleMeta(BuildContext context, bool isMine) => _onDarkBubble(context, isMine)
+    ? Colors.white70
+    : (isMine && ChatStyleScope.of(context).outgoing != null ? const Color(0xFF111827).withValues(alpha: 0.6) : Theme.of(context).colorScheme.onSurfaceVariant);
 // ─── MessageBubble ─────────────────────────────────────────────────────────────
 
 /// One message row. Uses [BubbleSpecialThree] for plain text,
@@ -382,12 +452,14 @@ class MessageBubble extends ConsumerWidget {
     this.highlighted = false,
     this.firstInRun = true,
     this.lastInRun = true,
+    this.searchQuery = '',
   });
-
   final ChatMessage message;
   final bool isMine;
   final List<String> otherMembers;
   final bool showSender;
+  /// In-chat search text: its matches are marked in the message text.
+  final String searchQuery;
 
   /// First of consecutive messages from one person (their name shows).
   final bool firstInRun;
@@ -429,17 +501,23 @@ class MessageBubble extends ConsumerWidget {
     final ts = timeOfDay(m.createdAt ?? DateTime.now());
 
     // ── Core bubble (text / reply / voice / rich) ──────────────────────────
-    Widget bubble = _buildCore(
-      context,
-      ref,
-      bg,
-      fg,
-      meta,
-      delivery,
-      ts,
-      uid,
-      dark,
-      brand,
+    final starred = ref.watch(starredIdsProvider.select((s) => s.contains(m.id)));
+    Widget bubble = _BubbleScope(
+      starred: starred,
+      query: searchQuery,
+      timed: m.expiresAt != null,
+      child: _buildCore(
+        context,
+        ref,
+        bg,
+        fg,
+        meta,
+        delivery,
+        ts,
+        uid,
+        dark,
+        brand,
+      ),
     );
 
     // ── Highlight flash (animated when jumping to a quoted message) ─────────
@@ -584,6 +662,65 @@ class MessageBubble extends ConsumerWidget {
       );
     }
 
+    // View-once photo or video: a tile, never a preview.
+    if (m.viewOnce && (m.type == MessageType.image || m.type == MessageType.video) && m.media != null) {
+      return _ViewOnceMediaBubble(
+        message: m,
+        isMine: isMine,
+        otherMembers: otherMembers,
+        bg: bg,
+        fg: fg,
+        meta: meta,
+        delivery: delivery,
+        ts: ts,
+      );
+    }
+    // Sticker: no bubble, like WhatsApp.
+    if (m.type == MessageType.sticker) {
+      final sticker = Sticker.fromMessageMap(m.sticker);
+      if (sticker != null) {
+        return _StickerBubble(
+          message: m,
+          sticker: sticker,
+          isMine: isMine,
+          meta: meta,
+          delivery: delivery,
+          ts: ts,
+          sender: _named ? ref.watch(displayNameProvider(m.senderId)) : null,
+        );
+      }
+    }
+    // GIF: a looping clip without a bubble. One that is not from Tenor shows as a plain note.
+    if (m.type == MessageType.gif) {
+      final gif = Gif.fromMessageMap(m.gif);
+      if (gif != null) {
+        return _GifBubble(
+          message: m,
+          gif: gif,
+          isMine: isMine,
+          meta: meta,
+          delivery: delivery,
+          ts: ts,
+          sender: _named ? ref.watch(displayNameProvider(m.senderId)) : null,
+        );
+      }
+    }
+    // Audio file: the voice-note player with a progress line, no waveform.
+    if (m.type == MessageType.file &&
+        m.media?.isAudioFile == true &&
+        m.replyTo == null &&
+        !m.forwarded &&
+        (m.text == null || m.text!.isEmpty)) {
+      return _AudioFileBubble(
+        message: m,
+        isMine: isMine,
+        bg: bg,
+        fg: fg,
+        meta: meta,
+        delivery: delivery,
+        ts: ts,
+      );
+    }
     // Reply / quote ────────────────────────────────────────────────────────────
     if (m.replyTo != null) {
       return _ReplyBubble(
@@ -666,17 +803,17 @@ class _TextBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final onDark = isMine && Theme.of(context).brightness == Brightness.dark;
+    final onDark = _onDarkBubble(context, isMine);
     final text = message.text ?? '';
     final firstUrl = _urlRe.firstMatch(text)?.group(0);
 
     final linkStyle = TextStyle(
       color: onDark ? Colors.white : AppColors.blue,
-      fontSize: 16,
+      fontSize: 16 * ChatStyleScope.of(context).textScale,
       height: 1.3,
       decoration: TextDecoration.underline,
     );
-    final textStyle = TextStyle(color: fg, fontSize: 16, height: 1.3);
+    final textStyle = TextStyle(color: fg, fontSize: 16 * ChatStyleScope.of(context).textScale, height: 1.3);
     final metaWidget = _Meta(
       ts: ts,
       edited: message.edited,
@@ -728,9 +865,10 @@ class _TextBubble extends StatelessWidget {
               text: text,
               style: textStyle,
               linkStyle: linkStyle,
-              metaWidth: _metaWidth(ts, edited: message.edited, isMine: isMine),
+              metaWidth: _metaWidth(ts, edited: message.edited, isMine: isMine, starred: _starredIn(context), timed: _timedIn(context)),
               meta: metaWidget,
             ),
+            BubbleSafetyNotes(message: message, color: meta, padding: const EdgeInsets.only(top: 2)),
           ],
         ),
       ),
@@ -827,12 +965,7 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.only(
-      topLeft: const Radius.circular(Radii.bubble),
-      topRight: const Radius.circular(Radii.bubble),
-      bottomLeft: Radius.circular(widget.isMine ? Radii.bubble : 5),
-      bottomRight: Radius.circular(widget.isMine ? 5 : Radii.bubble),
-    );
+    final radius = ChatStyleScope.of(context).radius(widget.isMine);
 
     return Padding(
       padding: EdgeInsets.only(
@@ -852,10 +985,7 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
             child: InkWell(
               // Tapping anywhere on the preview opens the URL.
               onTap: _done && _result != null
-                  ? () => launchUrl(
-                      Uri.parse(widget.url),
-                      mode: LaunchMode.externalApplication,
-                    )
+                  ? () => openLinkSafely(context, widget.url)
                   : null,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -868,6 +998,7 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
                       child: SenderLine(uid: widget.message.senderId),
                     ),
 
+                  BubbleSafetyNotes(message: widget.message, color: widget.metaColor, padding: const EdgeInsets.fromLTRB(10, 7, 10, 0)),
                   // ── Extra caption text above the preview (if any) ──────
                   if (_hasExtraText)
                     Padding(
@@ -876,10 +1007,7 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
                         text: widget.text,
                         style: widget.textStyle,
                         linkStyle: widget.linkStyle,
-                        onOpen: (link) => launchUrl(
-                          Uri.parse(link.url),
-                          mode: LaunchMode.externalApplication,
-                        ),
+                        onOpen: (link) => openLinkSafely(context, link.url, displayText: link.text),
                       ),
                     ),
 
@@ -966,10 +1094,7 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
                               text: widget.text,
                               style: widget.textStyle,
                               linkStyle: widget.linkStyle,
-                              onOpen: (link) => launchUrl(
-                                Uri.parse(link.url),
-                                mode: LaunchMode.externalApplication,
-                              ),
+                              onOpen: (link) => openLinkSafely(context, link.url, displayText: link.text),
                             ),
                           ),
                           Positioned(
@@ -1062,7 +1187,7 @@ class _ReplyBubble extends ConsumerWidget {
         ? Colors.white.withValues(alpha: 0.12)
         : bg.withValues(alpha: 0.5);
 
-    final onDark = isMine && dark;
+    final onDark = _onDarkBubble(context, isMine);
     final quoteBorder = reply.senderId == me
         ? const Color(0xFF53BDEB)
         : _senderColour(reply.senderId);
@@ -1139,6 +1264,8 @@ class _ReplyBubble extends ConsumerWidget {
                   ts,
                   edited: message.edited,
                   isMine: isMine,
+                  starred: _starredIn(context),
+                  timed: _timedIn(context),
                 ),
                 meta: _Meta(
                   ts: ts,
@@ -1365,8 +1492,7 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
     final loading = ref.watch(
       voicePlaybackProvider.select((s) => s.loadingId == _id),
     );
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final onDark = w.isMine && dark;
+    final onDark = _onDarkBubble(context, w.isMine);
     // Our colours, WhatsApp's layout.
     final accent = onDark
         ? Colors.white
@@ -1510,6 +1636,483 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
   }
 }
 
+// ─── Sticker ──────────────────────────────────────────────────────────────────
+
+/// A sticker: no bubble, 160 px, with time and ticks in a small pill under it.
+/// Tapping one from someone else offers "Save to my stickers".
+class _StickerBubble extends ConsumerWidget {
+  const _StickerBubble({
+    required this.message,
+    required this.sticker,
+    required this.isMine,
+    required this.meta,
+    required this.delivery,
+    required this.ts,
+    required this.sender,
+  });
+  final ChatMessage message;
+  final Sticker sticker;
+  final bool isMine;
+  final Color meta;
+  final MessageDeliveryState delivery;
+  final String ts;
+  final String? sender;
+
+  Future<void> _showStickerSheet(BuildContext context, WidgetRef ref) async {
+    final uid = ref.read(currentUidProvider);
+    if (uid == null) return;
+    final myStickers = ref.read(myStickersProvider).value ?? const <Sticker>[];
+    final alreadyMine = sticker.pack != null ||
+        myStickers.any((s) => s.path == sticker.path || s.id == sticker.id);
+    await showAppSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              StickerView(sticker: sticker, size: 130, animate: true),
+              const SizedBox(height: 16),
+              if (!alreadyMine)
+                ListTile(
+                  leading: const Icon(Icons.add_circle_outline_rounded),
+                  title: const Text('Add to my stickers'),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    try {
+                      final added = await ref.read(stickerRepositoryProvider).saveCopy(uid, sticker);
+                      if (context.mounted)
+                        showSnack(context, added ? 'Saved to your stickers' : 'Already in your stickers');
+                    } catch (e) {
+                      if (context.mounted) showError(context, e);
+                    }
+                  },
+                ),
+              if (alreadyMine && sticker.pack == null)
+                ListTile(
+                  leading: Icon(Icons.check_circle_outline_rounded, color: Theme.of(ctx).colorScheme.primary),
+                  title: Text('In your stickers', style: TextStyle(color: Theme.of(ctx).colorScheme.primary)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  onTap: () => Navigator.of(ctx).pop(),
+                ),
+              ListTile(
+                leading: const Icon(Icons.star_outline_rounded),
+                title: const Text('Star this message'),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  ref.read(starredRepositoryProvider).star(uid, message);
+                  showSnack(context, 'Message starred');
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final align = isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: isMine ? 48 : 8,
+        right: isMine ? 8 : 48,
+        top: 2,
+        bottom: 2,
+      ),
+      child: Align(
+        alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: align,
+          children: [
+            if (sender != null && sender!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2, left: 4, right: 4),
+                child: Text(
+                  sender!,
+                  style: TextStyle(fontSize: 12, color: meta, fontWeight: FontWeight.w600),
+                ),
+              ),
+            GestureDetector(
+              onTap: () => _showStickerSheet(context, ref),
+              child: Semantics(
+                label: 'Sticker',
+                image: true,
+                child: StickerView(sticker: sticker, size: 160),
+              ),
+            ),
+            Container(
+              margin: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.38),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: _Meta(
+                ts: ts,
+                edited: false,
+                isMine: isMine,
+                delivery: delivery,
+                color: Colors.white,
+                onDark: true,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+// ─── GIF ──────────────────────────────────────────────────────────────────────
+/// A GIF: no bubble, a muted looping clip with a "GIF" tag and the time in a
+/// small pill under it. Tap to see it larger.
+class _GifBubble extends StatelessWidget {
+  const _GifBubble({
+    required this.message,
+    required this.gif,
+    required this.isMine,
+    required this.meta,
+    required this.delivery,
+    required this.ts,
+    required this.sender,
+  });
+  final ChatMessage message;
+  final Gif gif;
+  final bool isMine;
+  final Color meta;
+  final MessageDeliveryState delivery;
+  final String ts;
+  final String? sender;
+
+  @override
+  Widget build(BuildContext context) {
+    final align = isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+    final width = (MediaQuery.sizeOf(context).width * 0.6).clamp(140.0, 260.0);
+    return Padding(
+      padding: EdgeInsets.only(left: isMine ? 48 : 8, right: isMine ? 8 : 48, top: 2, bottom: 2),
+      child: Align(
+        alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: align,
+          children: [
+            if (sender != null && sender!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2, left: 4, right: 4),
+                child: Text(sender!, style: TextStyle(fontSize: 12, color: meta, fontWeight: FontWeight.w600)),
+              ),
+            GestureDetector(
+              onTap: () => showGifFull(context, gif),
+              child: GifView(gif: gif, width: width),
+            ),
+            Container(
+              margin: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.38), borderRadius: BorderRadius.circular(10)),
+              child: _Meta(ts: ts, edited: false, isMine: isMine, delivery: delivery, color: Colors.white, onDark: true),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Audio file (not a voice note) ────────────────────────────────────────────
+
+/// An audio file sent as a document. Looks like a voice note (play button,
+/// time, speed) with a slim progress line and thumb instead of the waveform,
+/// and the file name under it. Plays on the shared voice-note player, so only
+/// one thing plays at a time.
+class _AudioFileBubble extends ConsumerStatefulWidget {
+  const _AudioFileBubble({
+    required this.message,
+    required this.isMine,
+    required this.bg,
+    required this.fg,
+    required this.meta,
+    required this.delivery,
+    required this.ts,
+  });
+  final ChatMessage message;
+  final bool isMine;
+  final Color bg, fg, meta;
+  final MessageDeliveryState delivery;
+  final String ts;
+
+  @override
+  ConsumerState<_AudioFileBubble> createState() => _AudioFileBubbleState();
+}
+
+class _AudioFileBubbleState extends ConsumerState<_AudioFileBubble> {
+  final AudioPlayer _player = VoicePlayback.player;
+  final List<StreamSubscription<dynamic>> _subs = [];
+  Duration _position = Duration.zero;
+  Duration? _loadedLength;
+
+  String get _id => widget.message.id;
+  bool get _isCurrent =>
+      ref.read(voicePlaybackProvider.notifier).isCurrent(_id);
+
+  Duration get _length {
+    final ms = widget.message.media!.durationMs ?? 0;
+    if (ms > 0) return Duration(milliseconds: ms);
+    return _loadedLength ?? Duration.zero;
+  }
+
+  double get _progress {
+    final total = _length.inMilliseconds;
+    return total == 0 ? 0 : (_position.inMilliseconds / total).clamp(0.0, 1.0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _subs
+      ..add(
+        _player.positionStream.listen((p) {
+          if (mounted && _isCurrent) setState(() => _position = p);
+        }),
+      )
+      ..add(
+        _player.durationStream.listen((d) {
+          if (mounted && _isCurrent && d != null)
+            setState(() => _loadedLength = d);
+        }),
+      );
+    ref.listenManual(
+      voicePlaybackProvider.select((s) => s.current?.id == _id),
+      (was, now) {
+        if ((was ?? false) && !now && mounted)
+          setState(() => _position = Duration.zero);
+      },
+    );
+    if (_isCurrent) _position = _player.position;
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+
+  Future<void> _toggle(bool playing) async {
+    final c = ref.read(voicePlaybackProvider.notifier);
+    if (playing) {
+      await c.pause();
+      return;
+    }
+    try {
+      await c.play(
+        widget.message,
+        from: !_isCurrent && _position > Duration.zero ? _position : null,
+      );
+    } catch (_) {
+      if (mounted)
+        showSnack(context, 'This audio file could not be played', error: true);
+    }
+  }
+
+  void _seekTo(double ratio) {
+    final total = _length;
+    if (total == Duration.zero) return;
+    final to = Duration(
+      milliseconds: (ratio.clamp(0.0, 1.0) * total.inMilliseconds).round(),
+    );
+    setState(() => _position = to);
+    if (_isCurrent) ref.read(voicePlaybackProvider.notifier).seek(to);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final playing = ref.watch(
+      voicePlaybackProvider.select((s) => s.playing && s.current?.id == _id),
+    );
+    final loading = ref.watch(
+      voicePlaybackProvider.select((s) => s.loadingId == _id),
+    );
+    final onDark = _onDarkBubble(context, w.isMine);
+    final accent = onDark
+        ? Colors.white
+        : Theme.of(context).colorScheme.primary;
+    final shown = playing || _position > Duration.zero ? _position : _length;
+    final media = w.message.media!;
+    final width = math.min(280.0, MediaQuery.sizeOf(context).width * 0.72);
+    final timeLabel = shown > Duration.zero || _length > Duration.zero
+        ? durationLabel(shown)
+        : (media.size == null ? '' : _sizeLabel(media.size!));
+
+    final play = Semantics(
+      button: true,
+      label: playing ? 'Pause audio file' : 'Play audio file',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: loading ? null : () => _toggle(playing),
+        child: SizedBox(
+          width: 36,
+          height: 44,
+          child: Center(
+            child: loading
+                ? SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: w.fg.withValues(alpha: 0.75),
+                    ),
+                  )
+                : Icon(
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 34,
+                    color: w.fg.withValues(alpha: 0.75),
+                  ),
+          ),
+        ),
+      ),
+    );
+
+    final line = Expanded(
+      child: Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Tap or drag on the line to seek.
+            LayoutBuilder(
+              builder: (_, box) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) =>
+                    _seekTo(_ratio(d.localPosition.dx, box.maxWidth)),
+                onHorizontalDragUpdate: (d) =>
+                    _seekTo(_ratio(d.localPosition.dx, box.maxWidth)),
+                child: SizedBox(
+                  height: 26,
+                  width: box.maxWidth,
+                  child: CustomPaint(
+                    painter: AudioLinePainter(
+                      _progress,
+                      accent,
+                      rest: w.fg.withValues(alpha: 0.28),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(
+                    left: AudioLinePainter.thumbRadius,
+                  ),
+                  child: Text(
+                    timeLabel,
+                    style: TextStyle(fontSize: 11.5, color: w.meta),
+                  ),
+                ),
+                const Spacer(),
+                _Meta(
+                  ts: w.ts,
+                  edited: false,
+                  isMine: w.isMine,
+                  delivery: w.delivery,
+                  color: w.meta,
+                  onDark: onDark,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // Speed while playing (as on voice notes), a music note otherwise.
+    final side = playing
+        ? _SpeedButton(fg: w.fg)
+        : Container(
+            width: _VoiceAvatar.size,
+            height: _VoiceAvatar.size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: accent.withValues(alpha: 0.16),
+            ),
+            child: Icon(Ionicons.musicalNotes, size: 22, color: accent),
+          );
+
+    return BubbleShell(
+      isMine: w.isMine,
+      color: w.bg,
+      padding: const EdgeInsets.fromLTRB(8, 6, 10, 5),
+      child: SizedBox(
+        width: width,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: w.isMine
+                  ? [
+                      side,
+                      const SizedBox(width: 6),
+                      play,
+                      const SizedBox(width: 2),
+                      line,
+                    ]
+                  : [
+                      play,
+                      const SizedBox(width: 2),
+                      line,
+                      const SizedBox(width: 10),
+                      side,
+                    ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 4, top: 2),
+              child: Text(
+                media.fileName ?? 'Audio file',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: w.meta),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Touch position to 0..1 along the line, keeping the thumb inset.
+  static double _ratio(double dx, double width) {
+    const inset = AudioLinePainter.thumbRadius;
+    final usable = width - 2 * inset;
+    return usable <= 0 ? 0 : ((dx - inset) / usable).clamp(0.0, 1.0);
+  }
+
+  static String _sizeLabel(int bytes) => bytes >= 1024 * 1024
+      ? '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB'
+      : '${(bytes / 1024).round()} KB';
+}
+
 /// A view-once voice note: the "1" badge and "Voice message", or "Opened"
 /// once played (WhatsApp).
 class _ViewOnceTile extends StatelessWidget {
@@ -1523,8 +2126,11 @@ class _ViewOnceTile extends StatelessWidget {
     required this.delivery,
     required this.ts,
     required this.onTap,
+    this.label = 'Voice message',
   });
   final bool isMine, opened;
+  /// What it is before it is opened ("Voice message", "Photo · view once").
+  final String label;
   final Duration length;
   final Color bg, fg, meta;
   final MessageDeliveryState delivery;
@@ -1573,7 +2179,7 @@ class _ViewOnceTile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  opened ? 'Opened' : 'Voice message',
+                  opened ? 'Opened' : label,
                   style: TextStyle(
                     color: fg,
                     fontSize: 15.5,
@@ -1595,7 +2201,7 @@ class _ViewOnceTile extends StatelessWidget {
               isMine: isMine,
               delivery: delivery,
               color: meta,
-              onDark: isMine && dark,
+              onDark: _onDarkBubble(context, isMine),
             ),
           ],
         ),
@@ -1604,6 +2210,58 @@ class _ViewOnceTile extends StatelessWidget {
   }
 }
 
+/// A view-once photo or video: "Photo · view once" for the recipient (opens
+/// full screen, once), "View once photo" for the sender, "Opened" after.
+class _ViewOnceMediaBubble extends ConsumerWidget {
+  const _ViewOnceMediaBubble({
+    required this.message,
+    required this.isMine,
+    required this.otherMembers,
+    required this.bg,
+    required this.fg,
+    required this.meta,
+    required this.delivery,
+    required this.ts,
+  });
+  final ChatMessage message;
+  final bool isMine;
+  final List<String> otherMembers;
+  final Color bg, fg, meta;
+  final MessageDeliveryState delivery;
+  final String ts;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final me = ref.watch(currentUidProvider);
+    final m = message;
+    final photo = m.type == MessageType.image;
+    // The sender sees "Opened" once everyone else has opened it.
+    final opened = isMine
+        ? otherMembers.isNotEmpty && otherMembers.every(m.openedBy.containsKey)
+        : m.openedBy.containsKey(me);
+    final what = photo ? 'photo' : 'video';
+    return _ViewOnceTile(
+      isMine: isMine,
+      opened: opened,
+      length: Duration.zero,
+      label: isMine ? 'View once $what' : '${photo ? 'Photo' : 'Video'} · view once',
+      bg: bg,
+      fg: fg,
+      meta: meta,
+      delivery: delivery,
+      ts: ts,
+      onTap: () {
+        if (isMine) {
+          showSnack(context, opened ? 'Opened' : 'View once $what. They can open it one time.');
+        } else if (opened) {
+          showSnack(context, 'You already opened this $what.');
+        } else if (!m.pending) {
+          openViewOnceMedia(context, m);
+        }
+      },
+    );
+  }
+}
 /// Sender photo for a voice note with the small mic badge (WhatsApp).
 class _VoiceAvatar extends ConsumerWidget {
   const _VoiceAvatar({
@@ -1746,12 +2404,7 @@ class _RichBubble extends ConsumerWidget {
                 : const EdgeInsets.fromLTRB(12, 8, 12, 6),
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.only(
-                topLeft: const Radius.circular(Radii.bubble),
-                topRight: const Radius.circular(Radii.bubble),
-                bottomLeft: Radius.circular(isMine ? Radii.bubble : 4),
-                bottomRight: Radius.circular(isMine ? 4 : Radii.bubble),
-              ),
+              borderRadius: ChatStyleScope.of(context).radius(isMine, tail: 4),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: dark ? 0.2 : 0.06),
@@ -1800,12 +2453,13 @@ class _RichBubble extends ConsumerWidget {
                       ),
                     ),
                   ),
-                if (m.isHidden) _HiddenTag(message: m, onDark: isMine && dark),
+                if (m.isHidden) _HiddenTag(message: m, onDark: _onDarkBubble(context, isMine)),
                 if (isMine && m.senderId == 'anonymous')
                   _AnonymousMineTag(message: m, colour: meta),
                 if (m.statusReply != null)
-                  _StatusQuote(status: m.statusReply!, onDark: isMine && dark),
+                  _StatusQuote(status: m.statusReply!, onDark: _onDarkBubble(context, isMine)),
                 _richBody(context, ref, m),
+                BubbleSafetyNotes(message: m, color: meta, padding: const EdgeInsets.only(top: 2)),
                 Gap.h4,
                 // Time and ticks at the right end, under any width of content.
                 Align(
@@ -1813,6 +2467,7 @@ class _RichBubble extends ConsumerWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (_timedIn(context)) _TimerGlyph(color: meta),
                       if (m.edited)
                         Text(
                           'edited  ',
@@ -1828,7 +2483,7 @@ class _RichBubble extends ConsumerWidget {
                         DeliveryTicks(
                           delivery,
                           size: 15,
-                          onDark: isMine && dark,
+                          onDark: _onDarkBubble(context, isMine),
                         ),
                       ],
                     ],
@@ -1856,10 +2511,7 @@ class _RichBubble extends ConsumerWidget {
         text: m.text!,
         style: textStyle,
         linkStyle: linkStyle,
-        onOpen: (link) => launchUrl(
-          Uri.parse(link.url),
-          mode: LaunchMode.externalApplication,
-        ),
+        onOpen: (link) => openLinkSafely(context, link.url, displayText: link.text),
       );
     }
 
@@ -1907,6 +2559,9 @@ class _RichBubble extends ConsumerWidget {
                 durationMs: media.durationMs,
                 width: 240,
                 height: 240,
+                // Auto-download choices apply to what I receive, not to what I sent.
+                autoGate: !isMine,
+                sizeBytes: media.size,
               ),
             ),
             if (caption != null)
@@ -1934,7 +2589,7 @@ class _RichBubble extends ConsumerWidget {
         return _ContactCard(contact: m.contact ?? const {}, fg: fg, meta: meta);
 
       case MessageType.poll:
-        return _PollView(message: m, fg: fg, meta: meta);
+        return PollCard(message: m, fg: fg, meta: meta);
 
       case MessageType.catalog:
         return _CatalogCard(
@@ -1972,7 +2627,10 @@ class _RichBubble extends ConsumerWidget {
         final lat = (loc['lat'] as num?)?.toDouble();
         final lng = (loc['lng'] as num?)?.toDouble();
         if (lat == null || lng == null) {
-          return Text((loc['name'] as String?) ?? 'Shared location', style: TextStyle(color: fg, fontWeight: FontWeight.w600));
+          return Text(
+            (loc['name'] as String?) ?? 'Shared location',
+            style: TextStyle(color: fg, fontWeight: FontWeight.w600),
+          );
         }
         final live = loc['live'];
         final until = live is Map ? live['until'] : null;
@@ -2002,10 +2660,7 @@ class _RichBubble extends ConsumerWidget {
               text: m.text ?? '',
               style: textStyle,
               linkStyle: linkStyle,
-              onOpen: (link) => launchUrl(
-                Uri.parse(link.url),
-                mode: LaunchMode.externalApplication,
-              ),
+              onOpen: (link) => openLinkSafely(context, link.url, displayText: link.text),
             );
     }
   }
@@ -2158,25 +2813,45 @@ class _AnonymousMineTag extends ConsumerWidget {
     final at = ref.read(chatRepositoryProvider).myAnonymousSentAt(message.id);
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.theater_comedy_rounded, size: 14, color: colour),
-        const SizedBox(width: 5),
-        Text('Sent anonymously', style: TextStyle(color: colour, fontSize: 12, fontWeight: FontWeight.w700)),
-        if (at != null)
-          CountdownText(
-            until: at.add(ChatRepository.anonymousMineFor),
-            prefix: ' · yours for ',
-            style: TextStyle(color: colour, fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]),
-            onDone: () => ref.read(anonymousExpiryProvider.notifier).bump(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.theater_comedy_rounded, size: 14, color: colour),
+          const SizedBox(width: 5),
+          Text(
+            'Sent anonymously',
+            style: TextStyle(
+              color: colour,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-      ]),
+          if (at != null)
+            CountdownText(
+              until: at.add(ChatRepository.anonymousMineFor),
+              prefix: ' · yours for ',
+              style: TextStyle(
+                color: colour,
+                fontSize: 12,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+              onDone: () => ref.read(anonymousExpiryProvider.notifier).bump(),
+            ),
+        ],
+      ),
     );
   }
 }
 
 /// "9:41" counting down to [until] (then [onDone], once).
 class CountdownText extends StatefulWidget {
-  const CountdownText({super.key, required this.until, this.prefix = '', this.style, this.onDone});
+  const CountdownText({
+    super.key,
+    required this.until,
+    this.prefix = '',
+    this.style,
+    this.onDone,
+  });
   final DateTime until;
   final String prefix;
   final TextStyle? style;
@@ -2237,10 +2912,14 @@ class _HiddenTag extends ConsumerWidget {
     final until = message.createdAt?.add(ChatRepository.anonymousMineFor);
     final recent = until != null && DateTime.now().isBefore(until);
     if (mine && (recent || message.createdAt == null)) {
-      final members = ref.watch(chatInfoProvider(message.chatId)).value?.members ?? const <String>[];
+      final members =
+          ref.watch(chatInfoProvider(message.chatId)).value?.members ??
+          const <String>[];
       final left = members.where((u) => !message.audience.contains(u)).toList();
       if (left.isNotEmpty) {
-        final names = [for (final u in left.take(3)) ref.watch(displayNameProvider(u))];
+        final names = [
+          for (final u in left.take(3)) ref.watch(displayNameProvider(u)),
+        ];
         final more = left.length > 3 ? ' +${left.length - 3}' : '';
         label = 'Hidden from ${names.join(', ')}$more';
       }
@@ -2249,24 +2928,42 @@ class _HiddenTag extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 4),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(color: fg.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Ionicons.eyeOffOutline, size: 13, color: fg),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700)),
-          ),
-          if (mine && recent)
-            _RebuildAt(
-              until: until,
-              child: CountdownText(
-                until: until,
-                prefix: ' · ',
-                style: TextStyle(color: fg, fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]),
+        decoration: BoxDecoration(
+          color: fg.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Ionicons.eyeOffOutline, size: 13, color: fg),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-        ]),
+            if (mine && recent)
+              _RebuildAt(
+                until: until,
+                child: CountdownText(
+                  until: until,
+                  prefix: ' · ',
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -2347,20 +3044,20 @@ class _StatusQuote extends ConsumerWidget {
     final owner = ownerId == null
         ? 'Status'
         : ownerId == me
-            ? 'My status'
-            : '${ref.watch(displayNameProvider(ownerId))} · Status';
+        ? 'My status'
+        : '${ref.watch(displayNameProvider(ownerId))} · Status';
 
     final isVideo = type == 'video';
     final label = (caption != null && caption.isNotEmpty)
         ? caption
         : (type == 'text' && text != null && text.isNotEmpty)
-            ? text
-            : switch (type) {
-                'image' => 'Photo',
-                'video' => 'Video',
-                'voice' => 'Voice status',
-                _ => 'Status',
-              };
+        ? text
+        : switch (type) {
+            'image' => 'Photo',
+            'video' => 'Video',
+            'voice' => 'Voice status',
+            _ => 'Status',
+          };
     final kindIcon = switch (type) {
       'image' => Ionicons.camera,
       'video' => Ionicons.videocam,
@@ -2389,7 +3086,11 @@ class _StatusQuote extends ConsumerWidget {
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white, fontSize: 7, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 7,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ),
@@ -2403,7 +3104,9 @@ class _StatusQuote extends ConsumerWidget {
 
     return GestureDetector(
       onTap: ownerId != null && statusId != null
-          ? () => context.push(Routes.statusViewer(ownerId, startStatusId: statusId))
+          ? () => context.push(
+              Routes.statusViewer(ownerId, startStatusId: statusId),
+            )
           : null,
       child: Container(
         margin: const EdgeInsets.only(bottom: 6),
@@ -2431,21 +3134,35 @@ class _StatusQuote extends ConsumerWidget {
                         owner,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       const SizedBox(height: 3),
-                      Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(kindIcon, size: 13, color: fg.withValues(alpha: 0.65)),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            label,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: fg.withValues(alpha: 0.8), fontSize: 13),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            kindIcon,
+                            size: 13,
+                            color: fg.withValues(alpha: 0.65),
                           ),
-                        ),
-                      ]),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: fg.withValues(alpha: 0.8),
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -2453,19 +3170,29 @@ class _StatusQuote extends ConsumerWidget {
               if (picture != null)
                 SizedBox(
                   width: 52,
-                  child: Stack(fit: StackFit.expand, children: [
-                    picture,
-                    if (isVideo)
-                      const Center(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(color: Colors.black45, shape: BoxShape.circle),
-                          child: Padding(
-                            padding: EdgeInsets.all(3),
-                            child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 16),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      picture,
+                      if (isVideo)
+                        const Center(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.black45,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.all(3),
+                              child: Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 16,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                  ]),
+                    ],
+                  ),
                 ),
             ],
           ),
@@ -2634,126 +3361,6 @@ class _ContactCard extends ConsumerWidget {
                     },
               child: Text(uid == null ? 'Call' : 'Message'),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PollView extends ConsumerWidget {
-  const _PollView({
-    required this.message,
-    required this.fg,
-    required this.meta,
-  });
-  final ChatMessage message;
-  final Color fg;
-  final Color meta;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final poll = message.poll;
-    if (poll == null) return const SizedBox.shrink();
-    final me = ref.watch(currentUidProvider) ?? '';
-    final votes =
-        ref
-            .watch(
-              pollVotesProvider((
-                chatId: message.chatId,
-                messageId: message.id,
-              )),
-            )
-            .value ??
-        const {};
-    final counts = <String, int>{for (final o in poll.options) o.id: 0};
-    for (final list in votes.values) {
-      for (final id in list) {
-        counts[id] = (counts[id] ?? 0) + 1;
-      }
-    }
-    final voters = votes.length;
-    final mine = votes[me] ?? const <String>[];
-    return SizedBox(
-      width: 250,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Ionicons.statsChartOutline, color: fg, size: 18),
-              Gap.w8,
-              Expanded(
-                child: Text(
-                  poll.question,
-                  style: TextStyle(
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15.5,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Text(
-            poll.multiple ? 'Select one or more' : 'Select one',
-            style: TextStyle(color: meta, fontSize: 12),
-          ),
-          Gap.h8,
-          for (final o in poll.options)
-            InkWell(
-              onTap: () {
-                final next = poll.multiple
-                    ? (mine.contains(o.id)
-                          ? (List<String>.from(mine)..remove(o.id))
-                          : [...mine, o.id])
-                    : (mine.contains(o.id) ? <String>[] : [o.id]);
-                ref
-                    .read(chatRepositoryProvider)
-                    .vote(message.chatId, message.id, me, next);
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          mine.contains(o.id)
-                              ? Ionicons.checkmarkCircle
-                              : Ionicons.ellipseOutline,
-                          size: 20,
-                          color: fg,
-                        ),
-                        Gap.w8,
-                        Expanded(
-                          child: Text(o.text, style: TextStyle(color: fg)),
-                        ),
-                        Text(
-                          '${counts[o.id] ?? 0}',
-                          style: TextStyle(color: meta),
-                        ),
-                      ],
-                    ),
-                    Gap.h4,
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: voters == 0 ? 0 : (counts[o.id] ?? 0) / voters,
-                        minHeight: 5,
-                        color: fg,
-                        backgroundColor: fg.withValues(alpha: 0.15),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          Gap.h4,
-          Text(
-            '$voters ${voters == 1 ? 'vote' : 'votes'}',
-            style: TextStyle(color: meta, fontSize: 12),
           ),
         ],
       ),
@@ -3371,7 +3978,14 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
                   // (signed in as me, via a one-time link).
                   if (!inPerson && id != null && !over) ...[
                     const SizedBox(height: 10),
-                    _MeetingLinkBar(meetingId: id, title: title, color: g1, ink: ink, soft: soft, dark: dark),
+                    _MeetingLinkBar(
+                      meetingId: id,
+                      title: title,
+                      color: g1,
+                      ink: ink,
+                      soft: soft,
+                      dark: dark,
+                    ),
                   ],
                 ],
               ),
@@ -3385,7 +3999,14 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
 
 /// `meet.mychitchat.co.za/meeting/<id>` with Copy, Share and Browser.
 class _MeetingLinkBar extends ConsumerWidget {
-  const _MeetingLinkBar({required this.meetingId, required this.title, required this.color, required this.ink, required this.soft, required this.dark});
+  const _MeetingLinkBar({
+    required this.meetingId,
+    required this.title,
+    required this.color,
+    required this.ink,
+    required this.soft,
+    required this.dark,
+  });
   final String meetingId;
   final String title;
   final Color color;
@@ -3398,39 +4019,68 @@ class _MeetingLinkBar extends ConsumerWidget {
     // Invitees can read the meeting (and its access code); others get the link.
     final meeting = ref.watch(meetingProvider(meetingId)).value;
     final text = meetingInvitationText(meeting, meetingId, title);
-    final link = meetingWebUrl(meetingId).replaceFirst(RegExp(r'^https?://'), '');
+    final link = meetingWebUrl(meetingId)
+        .replaceFirst(RegExp(r'^https?://'), '');
     Widget icon(IconData i, String tip, VoidCallback onTap) => Tooltip(
-          message: tip,
-          child: InkResponse(
-            onTap: onTap,
-            radius: 20,
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(color: color.withValues(alpha: dark ? 0.22 : 0.10), shape: BoxShape.circle),
-              child: Icon(i, size: 16, color: dark ? Colors.white : color),
-            ),
+      message: tip,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 20,
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: dark ? 0.22 : 0.10),
+            shape: BoxShape.circle,
           ),
-        );
+          child: Icon(i, size: 16, color: dark ? Colors.white : color),
+        ),
+      ),
+    );
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
       decoration: BoxDecoration(
         border: Border.all(color: color.withValues(alpha: dark ? 0.35 : 0.18)),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Row(children: [
-        Icon(Icons.link_rounded, size: 16, color: soft),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(link, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: ink, fontSize: 12, fontWeight: FontWeight.w600)),
-        ),
-        const SizedBox(width: 4),
-        icon(Icons.copy_rounded, 'Copy link', () => copyMeetingInvite(context, text)),
-        const SizedBox(width: 6),
-        Builder(builder: (ctx) => icon(Icons.ios_share_rounded, 'Share link', () => shareMeetingInvite(ctx, text))),
-        const SizedBox(width: 6),
-        icon(Icons.open_in_browser_rounded, 'Open in browser', () => openMeetingInBrowser(context, ref, meetingId)),
-      ]),
+      child: Row(
+        children: [
+          Icon(Icons.link_rounded, size: 16, color: soft),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              link,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: ink,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          icon(
+            Icons.copy_rounded,
+            'Copy link',
+            () => copyMeetingInvite(context, text),
+          ),
+          const SizedBox(width: 6),
+          Builder(
+            builder: (ctx) => icon(
+              Icons.ios_share_rounded,
+              'Share link',
+              () => shareMeetingInvite(ctx, text),
+            ),
+          ),
+          const SizedBox(width: 6),
+          icon(
+            Icons.open_in_browser_rounded,
+            'Open in browser',
+            () => openMeetingInBrowser(context, ref, meetingId),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -3514,17 +4164,6 @@ Future<void> showReactionDetails(
   ),
 );
 
-// ─── Poll votes provider ───────────────────────────────────────────────────────
-
-final pollVotesProvider =
-    StreamProvider.family<
-      Map<String, List<String>>,
-      ({String chatId, String messageId})
-    >(
-      (ref, key) => ref
-          .watch(chatRepositoryProvider)
-          .watchVotes(key.chatId, key.messageId),
-    );
 // ─── Album — 2+ photos/videos sent together (WhatsApp) ────────────────────────
 
 /// Consecutive photo/video messages of one sender with the same albumId,
@@ -3699,6 +4338,8 @@ class AlbumBubble extends ConsumerWidget {
               durationMs: m.media!.durationMs,
               width: w,
               height: h,
+              autoGate: !isMine,
+              sizeBytes: m.media!.size,
             ),
             if (more != null)
               Container(

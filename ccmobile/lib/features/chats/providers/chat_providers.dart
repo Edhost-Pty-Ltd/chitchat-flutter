@@ -1,10 +1,10 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:uuid/uuid.dart';
-
+import '../../../core/data_saver/usage_meter.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/storage/cached_stream.dart';
@@ -14,6 +14,7 @@ import '../data/chat_archive.dart';
 import '../data/chat_repository.dart';
 import '../data/presence_service.dart';
 import '../domain/chat_models.dart';
+import '../domain/disappearing.dart';
 
 /// The chat list (live). Pinned first, then most recent.
 final inboxProvider = StreamProvider<List<InboxEntry>>((ref) {
@@ -110,7 +111,17 @@ final messagesProvider = StreamProvider.autoDispose.family<List<ChatMessage>, St
   // Groups: the hidden messages I am in the audience of, mixed in by time.
   final main = repo.watchMessages(chatId, limit: limit);
   final source = group ? _withHidden(main, repo.watchHidden(chatId, uid, limit: limit)) : main;
-  return source.map((live) {
+  // hideExpired: disappearing messages vanish when their time comes, even with the chat open.
+  return hideExpired(source.map((live) {
+    // My ChitChat usage: count what arrived (once each).
+    UsageMeter.instance.observeIncoming(chatId, uid, [
+      for (final m in live)
+        IncomingMessage(
+          senderId: m.senderId,
+          createdAtMs: m.createdAt?.millisecondsSinceEpoch,
+          textBytes: m.text == null ? 0 : utf8.encode(m.text!).length,
+        ),
+    ]);
     var list = live;
     // Kept on this phone: once the server has nothing older (fewer than the
     // limit came back), the saved messages continue the history. They are
@@ -133,7 +144,7 @@ final messagesProvider = StreamProvider.autoDispose.family<List<ChatMessage>, St
             .where((m) => clearedAt == null || m.createdAt == null || m.createdAt!.isAfter(clearedAt))
             .where((m) => m.senderId == uid || !blocked.contains(m.senderId))
             .toList();
-  });
+  }));
 });
 
 /// [main] with [hidden] merged in, newest first (hidden ones carry their
@@ -212,7 +223,12 @@ class PendingUpload {
     this.done = false,
     this.audience,
     this.anonymous = false,
+    this.hd,
   });
+
+  /// HD tapped for this send (photos at 4096 px, videos as recorded); null follows the settings.
+  final bool? hd;
+
   /// Group send mode when it was queued: only these people (hidden), or
   /// without my name (anonymous). See [chatSendModeProvider].
   final List<String>? audience;
@@ -253,6 +269,7 @@ class PendingUpload {
         done: done ?? this.done,
         audience: audience,
         anonymous: anonymous,
+        hd: hd,
       );
 }
 
@@ -304,6 +321,7 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
     Map<String, dynamic>? statusReply,
     bool viewOnce = false,
     String? albumId,
+    bool? hd,
   }) async {
     // A reply to a hidden message goes to its audience; else the group's
     // send mode (statuses replies and direct chats never use one).
@@ -324,6 +342,7 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
       albumId: albumId,
       audience: audience,
       anonymous: mode.anonymous && audience == null,
+      hd: hd,
     );
     state = [...state, item];
     await _run(item);
@@ -369,6 +388,7 @@ class UploadQueue extends Notifier<List<PendingUpload>> {
             albumId: item.albumId,
             audience: item.audience,
             anonymous: item.anonymous,
+            hd: item.hd,
             onProgress: (p) => _update(item.id, (u) => u.copyWith(progress: p)),
           );
       if (item.albumId == null) {
@@ -398,6 +418,9 @@ final activeTasksProvider = StreamProvider.autoDispose.family<List<ChatMessage>,
 /// The chat opened in the wide layout's detail pane (null: show the
 /// placeholder). Narrow screens keep pushing the chat route instead.
 final selectedChatProvider = StateProvider<String?>((ref) => null);
+/// A message to scroll to once its chat is open: set by the screens that open
+/// a chat at a message (message search, starred messages), taken by the chat.
+final pendingJumpProvider = StateProvider<({String chatId, String messageId})?>((ref) => null);
 
 // ── Active call helpers ──
 /// The running call session when it is with [otherUid], else null. Drives

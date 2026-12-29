@@ -9,6 +9,8 @@ import { db } from '../config/firebase_admin';
 import { REGION } from '../config/environment';
 import { parse, requireUid } from '../utils/validators';
 import { systemMessage } from '../users/users.service';
+import { disappearLabel, isDisappearChoice } from '../messages/disappearing';
+import { canStartChat, refusal } from './message_privacy';
 
 export const MAX_GROUP_MEMBERS = 512;
 
@@ -41,6 +43,12 @@ async function displayName(uid: string): Promise<string> {
   return (snap.get('displayName') as string | undefined) ?? 'Someone';
 }
 
+/** The timer a person picked in Settings > Privacy for their new chats (0 = off). */
+async function defaultDisappearSec(uid: string): Promise<number> {
+  const snap = await db.doc(`users/${uid}/private/settings`).get();
+  const sec = snap.get('privacy.defaultDisappearSec');
+  return isDisappearChoice(sec) ? sec : 0;
+}
 /** Members who may be added by `actor`, honouring each target's "groups" privacy. */
 async function filterAddable(actor: string, targets: string[]): Promise<{ allowed: string[]; refused: string[] }> {
   const unique = [...new Set(targets)].filter((t) => t !== actor);
@@ -121,6 +129,12 @@ export const createDirectChat = onCall({ region: REGION }, async (request) => {
 
   const chatId = directChatId(uid, otherUid);
   const chatRef = db.collection('chats').doc(chatId);
+  // Privacy > Who can message me: only a NEW chat is refused; existing ones keep working.
+  if (!(await chatRef.get()).exists) {
+    const verdict = await canStartChat(uid, otherUid, other);
+    if (!verdict.ok) throw refusal(verdict.policy, (other.get('displayName') as string | undefined) ?? 'This person');
+  }
+  const disappearAfterSec = await defaultDisappearSec(uid);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(chatRef);
     if (snap.exists) {
@@ -136,6 +150,7 @@ export const createDirectChat = onCall({ region: REGION }, async (request) => {
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       lastMessage: null,
+      ...(disappearAfterSec > 0 ? { disappearAfterSec } : {}),
     });
     for (const [me, them] of [[uid, otherUid], [otherUid, uid]]) {
       tx.set(db.doc(`users/${me}/inbox/${chatId}`), {
@@ -177,6 +192,7 @@ export const createGroup = onCall({ region: REGION }, async (request) => {
   }
   const members = [uid, ...allowed];
   const creatorName = await displayName(uid);
+  const disappearAfterSec = await defaultDisappearSec(uid);
   const batch = db.batch();
   batch.set(chatRef, {
     type: 'group',
@@ -190,6 +206,7 @@ export const createGroup = onCall({ region: REGION }, async (request) => {
     updatedAt: FieldValue.serverTimestamp(),
     lastMessage: null,
     settings: { onlyAdminsCanSend: false, onlyAdminsCanEditInfo: true },
+    ...(disappearAfterSec > 0 ? { disappearAfterSec } : {}),
   });
   const inboxRow = {
     chatId: chatRef.id,
@@ -206,6 +223,12 @@ export const createGroup = onCall({ region: REGION }, async (request) => {
     clearedAt: null,
   };
   batch.set(chatRef.collection('messages').doc(), systemMessage(`${creatorName} created the group "${input.name}"`, { subtype: 'group_created' }));
+  if (disappearAfterSec > 0) {
+    batch.set(chatRef.collection('messages').doc(), systemMessage(
+      `${creatorName} turned on disappearing messages: ${disappearLabel(disappearAfterSec)}`,
+      { subtype: 'disappearing', disappearAfterSec },
+    ));
+  }
   await batch.commit();
   const inboxWriter = db.bulkWriter();
   for (const member of members) {
@@ -400,6 +423,19 @@ export const previewInvite = onCall({ region: REGION }, async (request) => {
   if (!invite.exists) throw new HttpsError('not-found', 'This invite link is invalid or was reset');
   const group = await loadGroup(invite.get('chatId'));
   const members: string[] = group.get('members');
+  const admins: string[] = group.get('admins') ?? [];
+  // Who is in it (the app shows the ones in my contacts first, with the
+  // names I saved). The photo follows each person's profile-photo privacy.
+  const shown = members.slice(0, 100);
+  const snaps = shown.length === 0 ? [] : await db.getAll(...shown.map((m) => db.collection('users').doc(m)));
+  const people = snaps
+    .filter((s) => s.exists)
+    .map((s) => ({
+      uid: s.id,
+      name: (s.get('displayName') as string | undefined)?.trim() || null,
+      photoPath: s.get('privacyPublic.profilePhoto') === 'Nobody' ? null : ((s.get('photoPath') as string | undefined) ?? null),
+      admin: admins.includes(s.id),
+    }));
   return {
     chatId: group.id,
     name: group.get('groupName'),
@@ -407,6 +443,7 @@ export const previewInvite = onCall({ region: REGION }, async (request) => {
     photoPath: group.get('groupPhotoPath') ?? null,
     memberCount: members.length,
     alreadyMember: members.includes(uid),
+    members: people,
   };
 });
 
@@ -439,4 +476,34 @@ export const joinByInvite = onCall({ region: REGION }, async (request) => {
     await writePeers(members, chatId, [uid]);
   }
   return { chatId, alreadyMember };
+});
+
+const timerSchema = z.object({
+  chatId: z.string().min(1).max(128),
+  seconds: z.number().int().refine(isDisappearChoice, 'Choose off, 1 hour, 6 hours or 24 hours'),
+});
+/**
+ * Set the disappearing-messages timer of a chat. Anyone in a direct chat may;
+ * in a group only admins (like WhatsApp). New messages get `expiresAt` from
+ * it (onMessageCreated); older messages keep theirs.
+ */
+export const setDisappearingTimer = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { chatId, seconds } = parse(timerSchema, request.data);
+  const name = await displayName(uid);
+  const changed = await db.runTransaction(async (tx) => {
+    const ref = db.collection('chats').doc(chatId);
+    const chat = await tx.get(ref);
+    if (!chat.exists || !((chat.get('members') as string[]) ?? []).includes(uid)) throw new HttpsError('permission-denied', 'Not a member of this chat');
+    if (chat.get('type') === 'group') assertAdmin(chat, uid);
+    const current = isDisappearChoice(chat.get('disappearAfterSec')) ? (chat.get('disappearAfterSec') as number) : 0;
+    if (current === seconds) return false;
+    tx.update(ref, { disappearAfterSec: seconds, updatedAt: FieldValue.serverTimestamp() });
+    tx.set(ref.collection('messages').doc(), systemMessage(
+      seconds === 0 ? `${name} turned off disappearing messages` : `${name} turned on disappearing messages: ${disappearLabel(seconds)}`,
+      { subtype: 'disappearing', disappearAfterSec: seconds },
+    ));
+    return true;
+  });
+  return { ok: true, changed, seconds };
 });

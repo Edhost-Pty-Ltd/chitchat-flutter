@@ -1,3 +1,4 @@
+import '../../safety/business_verification_card.dart';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -62,6 +63,14 @@ class EditProfileScreen extends ConsumerWidget {
             ),
             Gap.h8,
             Center(child: Text('Tap the camera to change your photo', style: theme.textTheme.bodySmall)),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('Profile style'),
+              subtitle: const Text('Photo effects, animated photo and header colour'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push(Routes.profileStyle),
+            ),
+            if (me.isBusiness) const BusinessVerificationCard(),
             SectionHeader(me.isBusiness ? 'BUSINESS INFO' : 'PROFILE INFO'),
             _Field(
               icon: me.isBusiness ? Icons.storefront_outlined : Icons.person_outline,

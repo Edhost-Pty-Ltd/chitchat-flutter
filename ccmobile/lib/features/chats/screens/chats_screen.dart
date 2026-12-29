@@ -1,11 +1,11 @@
+import '../../security/widgets/security_widgets.dart';
+import '../../../core/whats_new/whats_new_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-
 import '../../../app/brand_config.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/routing/routes.dart';
@@ -79,7 +79,8 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
   void initState() {
     super.initState();
     // Messages go after 72 hours: offer to keep them (once per launch).
-    if (!widget.archived) maybeAskToKeepChats(context, ref);
+    // What's new goes first; the keep-chats prompt waits for the next launch.
+    if (!widget.archived && !maybeShowWhatsNew(context, ref)) maybeAskToKeepChats(context, ref);
   }
 
   @override
@@ -172,6 +173,8 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                     onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
                   ),
                 ),
+                // "New sign-in on iPhone 15. Was this you?" until the owner secures the account.
+                if (!widget.archived && _query.isEmpty) const SliverToBoxAdapter(child: SecurityAlertBanner()),
                 if (!widget.archived && _query.isEmpty)
                   SliverToBoxAdapter(
                     child: SizedBox(

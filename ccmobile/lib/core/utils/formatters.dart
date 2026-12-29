@@ -61,6 +61,9 @@ String fileSizeLabel(int? bytes) {
   return '${size.toStringAsFixed(i == 0 ? 0 : 1)} ${units[i]}';
 }
 
+/// Like [fileSizeLabel], but "0 MB" for nothing (totals on the data screens).
+String dataSizeLabel(int bytes) => bytes <= 0 ? '0 MB' : fileSizeLabel(bytes);
+
 /// Validate a national number for a country; returns E.164 or an error message.
 ({String? e164, String? error}) validatePhone(
   Country country,

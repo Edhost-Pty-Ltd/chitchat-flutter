@@ -24,6 +24,7 @@ import '../data/chat_repository.dart';
 import '../data/presence_service.dart';
 import '../domain/chat_models.dart';
 import '../providers/chat_providers.dart';
+import '../widgets/disappearing_sheet.dart';
 import '../widgets/report_sheet.dart';
 import 'chats_screen.dart' show pickMuteDuration;
 
@@ -42,7 +43,10 @@ class ChatInfoScreen extends ConsumerWidget {
         value: info,
         onRetry: () => ref.invalidate(chatInfoProvider(chatId)),
         isEmpty: (i) => i == null,
-        empty: const EmptyState(icon: Icons.group_off_outlined, title: 'You are no longer in this group'),
+        empty: const EmptyState(
+          icon: Icons.group_off_outlined,
+          title: 'You are no longer in this group',
+        ),
         data: (i) => _GroupInfoBody(info: i!),
       ),
     );
@@ -54,7 +58,8 @@ class _GroupInfoBody extends ConsumerWidget {
 
   final ChatInfo info;
 
-  bool _canEditInfo(String me) => info.isAdmin(me) || !info.onlyAdminsCanEditInfo;
+  bool _canEditInfo(String me) =>
+      info.isAdmin(me) || !info.onlyAdminsCanEditInfo;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -64,10 +69,14 @@ class _GroupInfoBody extends ConsumerWidget {
     final name = info.groupName ?? 'Group';
     final theme = Theme.of(context);
     // Admins first, then by name.
-    final members = [...info.members]..sort((a, b) {
+    final members = [...info.members]
+      ..sort((a, b) {
         final ad = (info.isAdmin(b) ? 1 : 0) - (info.isAdmin(a) ? 1 : 0);
         if (ad != 0) return ad;
-        return ref.read(displayNameProvider(a)).toLowerCase().compareTo(ref.read(displayNameProvider(b)).toLowerCase());
+        return ref
+            .read(displayNameProvider(a))
+            .toLowerCase()
+            .compareTo(ref.read(displayNameProvider(b)).toLowerCase());
       });
 
     return ContentWidth(
@@ -75,49 +84,88 @@ class _GroupInfoBody extends ConsumerWidget {
         children: [
           Gap.h24,
           Center(
-            child: Stack(children: [
-              GestureDetector(
-                onTap: () => showProfilePhoto(context, photoPath: info.groupPhotoPath, name: name, heroTag: 'group-${info.id}'),
-                child: Avatar(name: name, photoPath: info.groupPhotoPath, size: 104, isGroup: true, heroTag: 'group-${info.id}'),
-              ),
-              if (_canEditInfo(me))
-                Positioned(
-                  right: 0,
-                  bottom: 0,
-                  child: IconButton.filled(
-                    tooltip: 'Change group photo',
-                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                    onPressed: () => _changePhoto(context, ref),
+            child: Stack(
+              children: [
+                GestureDetector(
+                  onTap: () => showProfilePhoto(
+                    context,
+                    photoPath: info.groupPhotoPath,
+                    name: name,
+                    heroTag: 'group-${info.id}',
+                  ),
+                  child: Avatar(
+                    name: name,
+                    photoPath: info.groupPhotoPath,
+                    size: 104,
+                    isGroup: true,
+                    heroTag: 'group-${info.id}',
                   ),
                 ),
-            ]),
+                if (_canEditInfo(me))
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: IconButton.filled(
+                      tooltip: 'Change group photo',
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                      onPressed: () => _changePhoto(context, ref),
+                    ),
+                  ),
+              ],
+            ),
           ),
           Gap.h12,
           InkWell(
             onTap: _canEditInfo(me) ? () => _rename(context, ref) : null,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.xs),
+              padding: const EdgeInsets.symmetric(
+                horizontal: Gap.lg,
+                vertical: Gap.xs,
+              ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Flexible(child: Text(name, textAlign: TextAlign.center, style: theme.textTheme.headlineSmall)),
-                  if (_canEditInfo(me)) ...[Gap.w8, const Icon(Icons.edit_outlined, size: 18)],
+                  Flexible(
+                    child: Text(
+                      name,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                  ),
+                  if (_canEditInfo(me)) ...[
+                    Gap.w8,
+                    const Icon(Icons.edit_outlined, size: 18),
+                  ],
                 ],
               ),
             ),
           ),
-          Text('Group · ${info.members.length} member${info.members.length == 1 ? '' : 's'}', textAlign: TextAlign.center),
+          Text(
+            'Group · ${info.members.length} member${info.members.length == 1 ? '' : 's'}',
+            textAlign: TextAlign.center,
+          ),
           Gap.h16,
           // Description.
           if (info.description.isNotEmpty || _canEditInfo(me)) ...[
             const SectionHeader('DESCRIPTION'),
             ListTile(
               title: Text(
-                info.description.isEmpty ? 'Add a group description' : info.description,
-                style: info.description.isEmpty ? TextStyle(color: theme.colorScheme.onSurfaceVariant) : null,
+                info.description.isEmpty
+                    ? 'Add a group description'
+                    : info.description,
+                style: info.description.isEmpty
+                    ? TextStyle(color: theme.colorScheme.onSurfaceVariant)
+                    : null,
               ),
-              trailing: _canEditInfo(me) ? Text(info.description.isEmpty ? 'Add' : 'Edit', style: TextStyle(color: theme.colorScheme.primary)) : null,
-              onTap: _canEditInfo(me) ? () => _editDescription(context, ref) : null,
+              trailing: _canEditInfo(me)
+                  ? Text(
+                      info.description.isEmpty ? 'Add' : 'Edit',
+                      style: TextStyle(color: theme.colorScheme.primary),
+                    )
+                  : null,
+              onTap: _canEditInfo(me)
+                  ? () => _editDescription(context, ref)
+                  : null,
             ),
           ],
           // Media and notifications.
@@ -128,9 +176,46 @@ class _GroupInfoBody extends ConsumerWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push(Routes.chatMedia(info.id)),
           ),
+          ListTile(
+            leading: const Icon(Icons.star_outline_rounded),
+            title: const Text('Starred messages'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.starredIn(info.id)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.upload_file_outlined),
+            title: const Text('Import messages'),
+            subtitle: const Text('From WhatsApp text export'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.chatImport(info.id)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('Chat theme'),
+            subtitle: const Text('Bubble colours and corners'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.chatTheme(info.id)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.wallpaper_rounded),
+            title: const Text('Background'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.chatBackground(info.id)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.music_note_outlined),
+            title: const Text('Notification sound'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.chatSound(info.id)),
+          ),
+          DisappearingTile(info: info, me: me),
           if (inbox != null)
             ListTile(
-              leading: Icon(inbox.isMuted ? Icons.notifications_off_outlined : Icons.notifications_outlined),
+              leading: Icon(
+                inbox.isMuted
+                    ? Icons.notifications_off_outlined
+                    : Icons.notifications_outlined,
+              ),
               title: const Text('Notifications'),
               subtitle: Text(inbox.isMuted ? 'Muted' : 'On'),
               onTap: () => _toggleMute(context, ref, inbox),
@@ -145,7 +230,10 @@ class _GroupInfoBody extends ConsumerWidget {
           if (isAdmin)
             ListTile(
               leading: const Icon(Icons.refresh, color: AppColors.danger),
-              title: const Text('Reset invite link', style: TextStyle(color: AppColors.danger)),
+              title: const Text(
+                'Reset invite link',
+                style: TextStyle(color: AppColors.danger),
+              ),
               onTap: () => _resetInvite(context, ref),
             ),
           // Admin settings.
@@ -155,13 +243,15 @@ class _GroupInfoBody extends ConsumerWidget {
               secondary: const Icon(Icons.campaign_outlined),
               title: const Text('Only admins can send messages'),
               value: info.onlyAdminsCanSend,
-              onChanged: (v) => _updateSettings(context, ref, {'onlyAdminsCanSend': v}),
+              onChanged: (v) =>
+                  _updateSettings(context, ref, {'onlyAdminsCanSend': v}),
             ),
             SwitchListTile.adaptive(
               secondary: const Icon(Icons.edit_note_outlined),
               title: const Text('Only admins can edit group info'),
               value: info.onlyAdminsCanEditInfo,
-              onChanged: (v) => _updateSettings(context, ref, {'onlyAdminsCanEditInfo': v}),
+              onChanged: (v) =>
+                  _updateSettings(context, ref, {'onlyAdminsCanEditInfo': v}),
             ),
           ],
           // Members.
@@ -180,12 +270,23 @@ class _GroupInfoBody extends ConsumerWidget {
           if (info.createdBy != null && info.createdBy != me)
             ListTile(
               leading: const Icon(Icons.flag_outlined, color: AppColors.danger),
-              title: const Text('Report group', style: TextStyle(color: AppColors.danger)),
-              onTap: () => showReportSheet(context, ref, reportedId: info.createdBy!, chatId: info.id),
+              title: const Text(
+                'Report group',
+                style: TextStyle(color: AppColors.danger),
+              ),
+              onTap: () => showReportSheet(
+                context,
+                ref,
+                reportedId: info.createdBy!,
+                chatId: info.id,
+              ),
             ),
           ListTile(
             leading: const Icon(Icons.logout, color: AppColors.danger),
-            title: const Text('Leave group', style: TextStyle(color: AppColors.danger)),
+            title: const Text(
+              'Leave group',
+              style: TextStyle(color: AppColors.danger),
+            ),
             onTap: () => _leave(context, ref),
           ),
           Gap.h32,
@@ -194,36 +295,73 @@ class _GroupInfoBody extends ConsumerWidget {
     );
   }
 
-  Future<void> _update(BuildContext context, WidgetRef ref, Map<String, dynamic> patch) async {
-    final refused = await runWithProgress(context, () => ref.read(functionsApiProvider).updateGroup(info.id, patch));
+  Future<void> _update(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> patch,
+  ) async {
+    final refused = await runWithProgress(
+      context,
+      () => ref.read(functionsApiProvider).updateGroup(info.id, patch),
+    );
     if (refused != null && refused.isNotEmpty && context.mounted) {
-      showSnack(context, '${refused.length} contact(s) could not be added because of their privacy settings.');
+      showSnack(
+        context,
+        '${refused.length} contact(s) could not be added because of their privacy settings.',
+      );
     }
   }
 
   Future<void> _rename(BuildContext context, WidgetRef ref) async {
-    final name = await promptText(context, title: 'Group name', initial: info.groupName, maxLength: 100);
-    if (name == null || name.trim().isEmpty || name.trim() == info.groupName || !context.mounted) return;
+    final name = await promptText(
+      context,
+      title: 'Group name',
+      initial: info.groupName,
+      maxLength: 100,
+    );
+    if (name == null ||
+        name.trim().isEmpty ||
+        name.trim() == info.groupName ||
+        !context.mounted)
+      return;
     await _update(context, ref, {'name': name.trim()});
   }
 
   Future<void> _editDescription(BuildContext context, WidgetRef ref) async {
-    final text = await promptText(context, title: 'Group description', initial: info.description, hint: 'Add a group description', maxLength: 500);
-    if (text == null || text.trim() == info.description || !context.mounted) return;
+    final text = await promptText(
+      context,
+      title: 'Group description',
+      initial: info.description,
+      hint: 'Add a group description',
+      maxLength: 500,
+    );
+    if (text == null || text.trim() == info.description || !context.mounted)
+      return;
     await _update(context, ref, {'description': text.trim()});
   }
 
   Future<void> _changePhoto(BuildContext context, WidgetRef ref) async {
-    final picked = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1200, imageQuality: 90);
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1200,
+      imageQuality: 90,
+    );
     if (picked == null || !context.mounted) return;
     await runWithProgress(context, () async {
-      final path = await ref.read(chatRepositoryProvider).uploadGroupPhoto(info.id, File(picked.path));
-      await ref.read(functionsApiProvider).updateGroup(info.id, {'photoPath': path});
+      final path = await ref
+          .read(chatRepositoryProvider)
+          .uploadGroupPhoto(info.id, File(picked.path));
+      await ref.read(functionsApiProvider).updateGroup(info.id, {
+        'photoPath': path,
+      });
     }, label: 'Uploading...');
   }
 
-  Future<void> _updateSettings(BuildContext context, WidgetRef ref, Map<String, bool> settings) =>
-      _update(context, ref, {'settings': settings});
+  Future<void> _updateSettings(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, bool> settings,
+  ) => _update(context, ref, {'settings': settings});
 
   Future<void> _addMembers(BuildContext context, WidgetRef ref) async {
     final current = info.members.toSet();
@@ -238,7 +376,11 @@ class _GroupInfoBody extends ConsumerWidget {
     await _update(context, ref, {'addMembers': add});
   }
 
-  Future<void> _toggleMute(BuildContext context, WidgetRef ref, InboxEntry inbox) async {
+  Future<void> _toggleMute(
+    BuildContext context,
+    WidgetRef ref,
+    InboxEntry inbox,
+  ) async {
     final uid = ref.read(currentUidProvider)!;
     final repo = ref.read(chatRepositoryProvider);
     if (inbox.isMuted) return repo.setMuted(uid, info.id, null);
@@ -247,22 +389,35 @@ class _GroupInfoBody extends ConsumerWidget {
   }
 
   Future<void> _shareInvite(BuildContext context, WidgetRef ref) async {
-    final code = await runWithProgress(context, () => ref.read(functionsApiProvider).getInviteCode(info.id));
+    final code = await runWithProgress(
+      context,
+      () => ref.read(functionsApiProvider).getInviteCode(info.id),
+    );
     if (code == null) return;
-    await SharePlus.instance.share(ShareParams(text: inviteShareMessage(info.groupName, code)));
+    await SharePlus.instance.share(
+      ShareParams(text: inviteShareMessage(info.groupName, code)),
+    );
   }
 
   Future<void> _resetInvite(BuildContext context, WidgetRef ref) async {
     final ok = await confirm(
       context,
       title: 'Reset invite link?',
-      message: 'The old link stops working. People already in the group stay in it.',
+      message:
+          'The old link stops working. People already in the group stay in it.',
       confirmLabel: 'Reset',
       destructive: true,
     );
     if (!ok || !context.mounted) return;
-    final code = await runWithProgress(context, () => ref.read(functionsApiProvider).resetInviteCode(info.id));
-    if (code != null && context.mounted) showSnack(context, 'Link reset. Share the group again to get the new link.');
+    final code = await runWithProgress(
+      context,
+      () => ref.read(functionsApiProvider).resetInviteCode(info.id),
+    );
+    if (code != null && context.mounted)
+      showSnack(
+        context,
+        'Link reset. Share the group again to get the new link.',
+      );
   }
 
   Future<void> _leave(BuildContext context, WidgetRef ref) async {
@@ -299,21 +454,46 @@ class _MemberTile extends ConsumerWidget {
     final memberIsAdmin = info.isAdmin(uid);
     final iAmAdmin = info.isAdmin(me);
     return ListTile(
-      leading: Avatar(name: name, photoPath: profile?.photoPath, size: 42, online: presence.online && !isMe),
-      title: Text(isMe ? 'You' : (name.isEmpty ? prettyPhone(profile?.phoneNumber) : name), maxLines: 1, overflow: TextOverflow.ellipsis),
+      leading: Avatar(
+        name: name,
+        photoPath: profile?.photoPath,
+        size: 42,
+        online: presence.online && !isMe,
+      ),
+      title: Text(
+        isMe
+            ? 'You'
+            : (name.isEmpty ? prettyPhone(profile?.phoneNumber) : name),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
       subtitle: Text(
-        isMe ? (profile?.about ?? '') : (presence.online ? 'Online' : (profile?.about ?? '')),
+        isMe
+            ? (profile?.about ?? '')
+            : (presence.online ? 'Online' : (profile?.about ?? '')),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
       trailing: memberIsAdmin
-          ? Chip(label: const Text('Admin'), visualDensity: VisualDensity.compact, labelStyle: Theme.of(context).textTheme.labelSmall)
+          ? Chip(
+              label: const Text('Admin'),
+              visualDensity: VisualDensity.compact,
+              labelStyle: Theme.of(context).textTheme.labelSmall,
+            )
           : null,
-      onTap: isMe ? null : () => _actions(context, ref, name, memberIsAdmin, iAmAdmin),
+      onTap: isMe
+          ? null
+          : () => _actions(context, ref, name, memberIsAdmin, iAmAdmin),
     );
   }
 
-  Future<void> _actions(BuildContext context, WidgetRef ref, String name, bool memberIsAdmin, bool iAmAdmin) async {
+  Future<void> _actions(
+    BuildContext context,
+    WidgetRef ref,
+    String name,
+    bool memberIsAdmin,
+    bool iAmAdmin,
+  ) async {
     final choice = await showChoiceSheet<String>(
       context,
       title: name,
@@ -321,8 +501,20 @@ class _MemberTile extends ConsumerWidget {
         Choice('message', 'Message $name', icon: Icons.chat_outlined),
         Choice('view', 'View $name', icon: Icons.person_outline),
         if (iAmAdmin)
-          Choice('role', memberIsAdmin ? 'Remove as admin' : 'Make group admin', icon: memberIsAdmin ? Icons.remove_moderator_outlined : Icons.add_moderator_outlined),
-        if (iAmAdmin) Choice('remove', 'Remove $name', icon: Icons.person_remove_outlined, destructive: true),
+          Choice(
+            'role',
+            memberIsAdmin ? 'Remove as admin' : 'Make group admin',
+            icon: memberIsAdmin
+                ? Icons.remove_moderator_outlined
+                : Icons.add_moderator_outlined,
+          ),
+        if (iAmAdmin)
+          Choice(
+            'remove',
+            'Remove $name',
+            icon: Icons.person_remove_outlined,
+            destructive: true,
+          ),
       ],
     );
     if (!context.mounted) return;
@@ -330,26 +522,48 @@ class _MemberTile extends ConsumerWidget {
     switch (choice) {
       case 'message':
         final router = GoRouter.of(context);
-        final chatId = await runWithProgress(context, () => ref.read(chatRepositoryProvider).openDirectChat(uid));
+        final chatId = await runWithProgress(
+          context,
+          () => ref.read(chatRepositoryProvider).openDirectChat(uid),
+        );
         if (chatId != null) router.push(Routes.chat(chatId));
       case 'view':
         context.push(Routes.user(uid));
       case 'role':
         final ok = await confirm(
           context,
-          title: memberIsAdmin ? 'Remove $name as admin?' : 'Make $name an admin?',
-          message: memberIsAdmin ? 'They stay in the group but can no longer manage it.' : 'Admins can edit the group and manage members.',
+          title: memberIsAdmin
+              ? 'Remove $name as admin?'
+              : 'Make $name an admin?',
+          message: memberIsAdmin
+              ? 'They stay in the group but can no longer manage it.'
+              : 'Admins can edit the group and manage members.',
           confirmLabel: memberIsAdmin ? 'Remove admin' : 'Make admin',
         );
         if (ok && context.mounted) {
-          await runWithProgress(context, () => api.setMemberRole(info.id, uid, memberIsAdmin ? 'member' : 'admin'));
+          await runWithProgress(
+            context,
+            () => api.setMemberRole(
+              info.id,
+              uid,
+              memberIsAdmin ? 'member' : 'admin',
+            ),
+          );
         }
       case 'remove':
-        final ok = await confirm(context, title: 'Remove $name from the group?', confirmLabel: 'Remove', destructive: true);
+        final ok = await confirm(
+          context,
+          title: 'Remove $name from the group?',
+          confirmLabel: 'Remove',
+          destructive: true,
+        );
         if (ok && context.mounted) {
-          await runWithProgress(context, () => api.updateGroup(info.id, {
-                'removeMembers': [uid],
-              }));
+          await runWithProgress(
+            context,
+            () => api.updateGroup(info.id, {
+              'removeMembers': [uid],
+            }),
+          );
         }
     }
   }

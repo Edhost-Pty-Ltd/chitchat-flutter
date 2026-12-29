@@ -1,14 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
-
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phone_numbers_parser/phone_numbers_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
+import '../../../core/data_saver/data_saver.dart';
 import '../../../core/data/countries.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/firebase/functions_api.dart';
@@ -303,10 +301,11 @@ class ContactsController extends AsyncNotifier<ContactsSnapshot> {
     }
     final contacts = repo.combine(byPhone, known);
     await repo.save(contacts);
-    if (uid != null) unawaited(_publishForCompanions(ref, uid, contacts, earlier: account));
+    if (uid != null && DataSaver.instance.backgroundSyncAllowed) unawaited(_publishForCompanions(ref, uid, contacts, earlier: account));
     final last = repo.syncedAt;
     final newNumbers = byPhone.keys.any((p) => !known.containsKey(p));
-    if (uid != null && (last == null || newNumbers || DateTime.now().difference(last) > autoSyncEvery)) {
+    // The master data switch waits for Wi-Fi before matching with the server.
+    if (uid != null && DataSaver.instance.backgroundSyncAllowed && (last == null || newNumbers || DateTime.now().difference(last) > autoSyncEvery)) {
       Future.microtask(refresh);
     }
     return ContactsSnapshot(permission: perm, contacts: contacts, syncedAt: last, accountContacts: account);

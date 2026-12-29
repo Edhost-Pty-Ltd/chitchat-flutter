@@ -18,6 +18,7 @@ import '../core/routing/routes.dart';
 import '../core/widgets/dialogs.dart';
 import '../features/auth/providers/session_actions.dart';
 import '../features/devices/data/linked_devices_repository.dart';
+import '../core/theme/accent_palettes.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/theme_mode.dart';
 import '../core/widgets/call_banner.dart';
@@ -265,11 +266,12 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
     final brand = ref.watch(brandProvider);
     final router = ref.watch(goRouterProvider);
     final mode = ref.watch(themeModeProvider);
+    final palette = ref.watch(accentPaletteProvider);
     return MaterialApp.router(
       title: brand.appName,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(brand),
-      darkTheme: AppTheme.dark(brand),
+      theme: AppTheme.light(brand, palette: palette),
+      darkTheme: AppTheme.dark(brand, palette: palette),
       themeMode: mode,
       routerConfig: router,
       scaffoldMessengerKey: rootMessengerKey,

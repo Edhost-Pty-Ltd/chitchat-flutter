@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/storage/local_prefs.dart';
+import '../../personalisation/providers/personalisation_providers.dart';
 
 /// A photo as the chat background (WhatsApp "Set as wallpaper"), kept on
 /// this phone: for one chat, or for every chat ([all]).
@@ -29,6 +30,8 @@ class ChatWallpapers extends Notifier<Map<String, String>> {
     final old = state[chatId];
     await ref.read(sharedPrefsProvider).setString('$_prefix$chatId', file.path);
     state = {...state, chatId: file.path};
+    // One background per scope: a photo replaces any preset for it.
+    await ref.read(chatBackgroundProvider.notifier).clear(chatId == all ? ChatBackgroundController.global : chatId);
     if (old != null && old != file.path) File(old).delete().ignore();
   }
 

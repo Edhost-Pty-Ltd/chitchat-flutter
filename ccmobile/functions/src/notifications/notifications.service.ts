@@ -186,6 +186,8 @@ export interface AlertPush {
   threadId?: string;
   /** UNNotificationCategory (MESSAGE carries the Reply action). */
   category?: string;
+  /** Bundled sound file name; the phone's default when absent. */
+  sound?: string;
   expiresInSeconds?: number;
 }
 
@@ -200,7 +202,7 @@ export async function sendIosAlert(devices: DeviceRow[], push: AlertPush): Promi
   return sendApns('alert', targets, {
     aps: {
       alert: { title: push.title, body: push.body },
-      sound: 'default',
+      sound: push.sound ?? 'default',
       'mutable-content': 1,
       ...(push.threadId ? { 'thread-id': push.threadId } : {}),
       ...(push.category ? { category: push.category } : {}),

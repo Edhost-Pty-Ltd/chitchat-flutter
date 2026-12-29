@@ -59,3 +59,31 @@ class WaveformPainter extends CustomPainter {
   bool shouldRepaint(WaveformPainter old) =>
       old.progress != progress || old.bars != bars || old.color != color || old.rest != rest || old.thumb != thumb;
 }
+
+/// Slim progress line for audio files: the played part in [color], the rest
+/// in [rest], and a round thumb at the play position.
+class AudioLinePainter extends CustomPainter {
+  AudioLinePainter(this.progress, this.color, {required this.rest});
+  final double progress;
+  final Color color;
+  final Color rest;
+  static const thumbRadius = 6.0;
+  static const _thickness = 3.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final from = thumbRadius;
+    final to = size.width - thumbRadius;
+    final at = from + (to - from) * progress.clamp(0.0, 1.0);
+    final line = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = _thickness;
+    canvas.drawLine(Offset(from, y), Offset(to, y), line..color = rest);
+    canvas.drawLine(Offset(from, y), Offset(at, y), line..color = color);
+    canvas.drawCircle(Offset(at, y), thumbRadius, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(AudioLinePainter old) => old.progress != progress || old.color != color || old.rest != rest;
+}

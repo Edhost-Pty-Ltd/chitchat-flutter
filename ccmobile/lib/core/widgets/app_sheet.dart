@@ -113,6 +113,27 @@ Page<T> adaptiveModalPage<T>(BuildContext context, GoRouterState state, Widget c
   return _ModalPage<T>(key: state.pageKey, child: child);
 }
 
+/// A route page that is a bottom sheet on phones (over the page under it)
+/// and a centred modal card on desktop and wide windows.
+Page<T> adaptiveSheetPage<T>(BuildContext context, GoRouterState state, Widget child) {
+  if (usesModalSheets(context)) return _ModalPage<T>(key: state.pageKey, child: child);
+  return _SheetPage<T>(key: state.pageKey, child: child);
+}
+
+class _SheetPage<T> extends Page<T> {
+  const _SheetPage({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Route<T> createRoute(BuildContext context) => ModalBottomSheetRoute<T>(
+        settings: this,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        useSafeArea: true,
+        builder: (_) => child,
+      );
+}
+
 class _ModalPage<T> extends Page<T> {
   const _ModalPage({super.key, required this.child});
   final Widget child;

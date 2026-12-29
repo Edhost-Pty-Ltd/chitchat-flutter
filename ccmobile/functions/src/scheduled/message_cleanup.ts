@@ -4,6 +4,7 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { bucket, db } from '../config/firebase_admin';
 import { MESSAGE_TTL_HOURS, SCHEDULER_REGION } from '../config/environment';
 import { log } from '../utils/logger';
+import { deleteExpiredMessages } from '../messages/disappearing';
 
 async function deleteMedia(paths: (string | null | undefined)[]): Promise<void> {
   await Promise.all(
@@ -34,6 +35,13 @@ export const cleanupExpiredMessages = onSchedule(
   },
 );
 
+/** Every 15 min: messages whose chat timer (expiresAt) has run out, with their votes and media. */
+export const cleanupDisappearingMessages = onSchedule(
+  { schedule: '*/15 * * * *', region: SCHEDULER_REGION, timeoutSeconds: 540 },
+  async () => {
+    await deleteExpiredMessages();
+  },
+);
 /** How long expired statuses stay in their owner's Status archive. */
 const ARCHIVE_DAYS = 30;
 
@@ -41,6 +49,7 @@ const ARCHIVE_DAYS = 30;
 const ARCHIVE_FIELDS = [
   'ownerId', 'ownerName', 'type', 'text', 'mediaPath', 'thumbPath', 'overlayPath', 'caption',
   'backgroundColor', 'textColor', 'durationMs', 'muted', 'mentionNames', 'audience', 'createdAt', 'expiresAt', 'resharedFrom',
+  'closeFriends', 'interactives', 'audioPath', 'audioName', 'audioStartMs', 'audioMs', 'pollCounts',
 ] as const;
 
 /**
@@ -59,14 +68,16 @@ export const cleanupExpiredStatuses = onSchedule({ schedule: '0 * * * *', region
     try {
       if (!owner) throw new Error('status without owner');
       const views = (await doc.ref.collection('views').count().get()).data().count;
-      const copy: Record<string, unknown> = { viewCount: views, archivedAt: now, purgeAt };
+      // Insights numbers (views, reactions, replies, taps, votes, answers) are kept with it.
+      const stats = (await doc.ref.collection('meta').doc('stats').get()).data() ?? {};
+      const copy: Record<string, unknown> = { viewCount: views, archivedAt: now, purgeAt, stats: { ...stats, views }, audienceSize: Array.isArray(data.viewers) ? data.viewers.length : 0 };
       for (const k of ARCHIVE_FIELDS) if (data[k] !== undefined) copy[k] = data[k];
       await db.collection('users').doc(owner).collection('statusArchive').doc(doc.id).set(copy);
       archived++;
     } catch (err) {
       // Could not archive: fall back to deleting everything, as before.
       log.warn('status archive failed; deleting', { id: doc.id, err: String(err) });
-      await deleteMedia([data.mediaPath, data.thumbPath, data.overlayPath]);
+      await deleteMedia([data.mediaPath, data.thumbPath, data.overlayPath, data.audioPath]);
     }
     await db.recursiveDelete(doc.ref);
   }
@@ -74,7 +85,7 @@ export const cleanupExpiredStatuses = onSchedule({ schedule: '0 * * * *', region
 
   const old = await db.collectionGroup('statusArchive').where('purgeAt', '<=', now).limit(500).get();
   for (const doc of old.docs) {
-    await deleteMedia([doc.get('mediaPath'), doc.get('thumbPath'), doc.get('overlayPath')]);
+    await deleteMedia([doc.get('mediaPath'), doc.get('thumbPath'), doc.get('overlayPath'), doc.get('audioPath')]);
     await doc.ref.delete();
   }
   if (!old.empty) log.info('archived statuses purged', { count: old.size });

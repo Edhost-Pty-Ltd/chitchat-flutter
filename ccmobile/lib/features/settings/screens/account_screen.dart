@@ -20,6 +20,7 @@ import '../../auth/providers/session.dart';
 import '../../auth/providers/session_actions.dart';
 import '../../auth/screens/otp_screen.dart';
 import '../../auth/widgets/country_picker.dart';
+import '../../security/data/account_security.dart';
 
 /// Settings > Account (RN AccountSettingsScreen): phone number and delete.
 class AccountScreen extends ConsumerWidget {
@@ -40,6 +41,27 @@ class AccountScreen extends ConsumerWidget {
             subtitle: Text(prettyPhone(me.phoneNumber)),
             trailing: Text('Change', style: TextStyle(color: Theme.of(context).colorScheme.primary)),
             onTap: () => context.push(Routes.changeNumber),
+          ),
+          ListTile(
+            leading: const Icon(Icons.pin_outlined),
+            title: const Text('Two-step verification'),
+            subtitle: Text(ref.watch(securityStateProvider).value?.twoStepEnabled == true ? 'On' : 'Off. Add a PIN for new phones.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.twoStep),
+          ),
+          ListTile(
+            leading: const Icon(Icons.lock_reset),
+            title: const Text('Account recovery'),
+            subtitle: const Text('Recovery email and ways back in'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.recovery),
+          ),
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: const Text('Security activity'),
+            subtitle: const Text('Sign-ins and changes on your account'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(Routes.securityActivity),
           ),
           const SectionHeader('ACCOUNT'),
           ListTile(

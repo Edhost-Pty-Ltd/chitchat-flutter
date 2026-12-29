@@ -10,6 +10,7 @@ import '../../../core/routing/routes.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../data/auth_repository.dart';
+import '../../security/widgets/security_widgets.dart' show askPin;
 import '../providers/auth_flow.dart';
 import 'welcome_screen.dart' show ContentPadding;
 
@@ -71,6 +72,29 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         // The router moves on (setup profile or chats) once the session updates.
       }
       ref.read(pendingOtpProvider.notifier).set(null);
+    } on PinRequired catch (pending) {
+      // Two-step verification: the code was right, now the PIN.
+      if (!mounted) return;
+      final repo = ref.read(authRepositoryProvider);
+      final pin = await askPin(
+        context,
+        title: 'Enter your PIN',
+        subtitle: 'Two-step verification is on for this number. Enter the 6-digit PIN you set.',
+        onSubmit: (pin) async {
+          try {
+            await repo.completePinSignIn(pending, pin);
+            return null;
+          } on AppException catch (e) {
+            return e.message;
+          }
+        },
+      );
+      if (pin == null) {
+        _controller.clear();
+        if (mounted) setState(() => _error = 'Sign-in was not finished. Request a new code to try again.');
+      } else {
+        ref.read(pendingOtpProvider.notifier).set(null);
+      }
     } on AppException catch (e) {
       _controller.clear();
       setState(() => _error = e.message);

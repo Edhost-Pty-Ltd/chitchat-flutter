@@ -8,7 +8,10 @@ import 'package:mime/mime.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../data_saver/data_saver.dart';
+import '../data_saver/usage_meter.dart';
 import '../errors/app_exception.dart';
+import '../media/video_edit.dart';
 import '../firebase/firebase_providers.dart';
 import '../platform/platform_info.dart';
 import 'image_compress_dart.dart';
@@ -72,6 +75,42 @@ class MediaService {
       format: CompressFormat.jpeg,
     );
     return result == null ? source : File(result.path);
+  }
+
+  /// A photo for sending, sized by the data saver choices (Standard 1600 px,
+  /// HD 4096 px, master switch 1280 px). [hd] is the HD tap on one send.
+  Future<File> compressPhoto(File source, {bool? hd}) {
+    final p = imagePresetFor(
+      quality: DataSaver.instance.settings.photoQuality,
+      ultra: DataSaver.instance.ultra,
+      hdForThisSend: hd,
+    );
+    return compressImage(source, maxEdge: p.maxEdge, quality: p.quality);
+  }
+
+  /// A smaller copy of a video for sending (720p, or 480p with the master
+  /// switch; [hd] sends it as recorded). Any problem returns the original
+  /// file: a send must never fail because compressing did.
+  Future<File> compressVideo(File source, {bool? hd}) async {
+    if (!VideoEdit.supported) return source;
+    final ultra = DataSaver.instance.ultra;
+    final preset = videoPresetFor(ultra: ultra, hdForThisSend: hd);
+    if (preset == null) return source;
+    try {
+      final size = await source.length();
+      if (size < videoCompressionFloorBytes(ultra: ultra)) return source;
+      final out = await VideoEdit.compress(source.path, height: preset.height, bitrate: preset.bitrate);
+      if (out.path == source.path) return source;
+      if (!compressionWorthKeeping(size, await out.length())) {
+        try {
+          await out.delete();
+        } catch (_) {}
+        return source;
+      }
+      return out;
+    } catch (_) {
+      return source;
+    }
   }
 
   /// Upload a file to `folder/<uuid>.<ext>` and return its storage path.
@@ -193,7 +232,13 @@ class MediaService {
       );
     }
     await res.pipe(partial.openWrite());
-    return partial.rename(file.path);
+    final done = await partial.rename(file.path);
+    UsageMeter.instance.recordReceived(
+      UsageKind.fromPath(path),
+      await done.length(),
+      chatId: chatIdOfStoragePath(path),
+    );
+    return done;
   }
 }
 

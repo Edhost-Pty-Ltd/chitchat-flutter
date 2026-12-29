@@ -151,6 +151,8 @@ abstract class ChatInfo with _$ChatInfo {
     @Default(true) bool onlyAdminsCanEditInfo,
     String? createdBy,
     DateTime? createdAt,
+    /// Disappearing-messages timer in seconds (0 = off).
+    @Default(0) int disappearAfterSec,
   }) = _ChatInfo;
 
   factory ChatInfo.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) => ChatInfo.fromMap(doc.id, doc.data() ?? const {});
@@ -169,6 +171,7 @@ abstract class ChatInfo with _$ChatInfo {
       onlyAdminsCanEditInfo: readBool(settings['onlyAdminsCanEditInfo'], true),
       createdBy: readString(m['createdBy']),
       createdAt: readTime(m['createdAt']),
+      disappearAfterSec: readInt(m['disappearAfterSec']),
     );
   }
 
@@ -182,7 +185,7 @@ abstract class ChatInfo with _$ChatInfo {
   }
 }
 
-enum MessageType { text, image, video, voice, file, location, contact, poll, catalog, order, meeting, call, tasks, reminder, system, unknown }
+enum MessageType { text, image, video, voice, file, location, contact, poll, catalog, order, meeting, call, tasks, reminder, sticker, gif, system, unknown }
 
 MessageType parseMessageType(Object? v) =>
     MessageType.values.firstWhere((t) => t.name == v, orElse: () => MessageType.unknown);
@@ -190,6 +193,15 @@ MessageType parseMessageType(Object? v) =>
 @freezed
 abstract class MediaInfo with _$MediaInfo {
   const MediaInfo._();
+
+  static const _audioExtensions = {'mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'opus', 'flac', 'amr', 'wma', 'aiff'};
+
+  /// An audio file sent as a document (not a recorded voice note).
+  bool get isAudioFile {
+    if ((mimeType ?? '').startsWith('audio/')) return true;
+    final name = (fileName ?? path).toLowerCase();
+    return name.contains('.') && _audioExtensions.contains(name.split('.').last);
+  }
   const factory MediaInfo({
     required String path,
     String? thumbPath,
@@ -261,7 +273,17 @@ abstract class PollOption with _$PollOption {
 
 @freezed
 abstract class Poll with _$Poll {
-  const factory Poll({required String question, required List<PollOption> options, @Default(false) bool multiple}) = _Poll;
+  const factory Poll({
+    required String question,
+    required List<PollOption> options,
+    @Default(false) bool multiple,
+    /// Nobody sees who voted for what (rules: members read only their own vote).
+    @Default(false) bool anonymous,
+    /// Voters put the options in order (counted by instant runoff).
+    @Default(false) bool ranked,
+    /// Voting stops then (rules refuse later votes).
+    DateTime? closesAt,
+  }) = _Poll;
 
   static Poll? fromMap(Object? v) {
     final m = readMap(v);
@@ -269,6 +291,9 @@ abstract class Poll with _$Poll {
     return Poll(
       question: m['question'] as String? ?? '',
       multiple: readBool(m['multiple']),
+      anonymous: readBool(m['anonymous']),
+      ranked: readBool(m['ranked']),
+      closesAt: readTime(m['closesAt']),
       options: ((m['options'] as List?) ?? const [])
           .map((o) => readMap(o))
           .map((o) => PollOption(id: o['id'] as String? ?? '', text: o['text'] as String? ?? ''))
@@ -298,6 +323,14 @@ abstract class ChatMessage with _$ChatMessage {
     Map<String, dynamic>? meeting,
     Map<String, dynamic>? call,
     Map<String, dynamic>? statusReply,
+    /// Sticker (type sticker): {path, kind, w, h, startMs, endMs}.
+    Map<String, dynamic>? sticker,
+    /// GIF (type gif): {url, previewUrl, w, h, provider, id}. Tenor files only (rules).
+    Map<String, dynamic>? gif,
+    /// Poll results kept by the server (functions onPollVoteWritten); see poll_results.dart.
+    Map<String, dynamic>? pollTally,
+    /// When the chat's disappearing timer deletes this message (set by the server).
+    DateTime? expiresAt,
     DateTime? createdAt,
     @Default(false) bool edited,
     @Default(false) bool deletedForEveryone,
@@ -309,6 +342,8 @@ abstract class ChatMessage with _$ChatMessage {
     DateTime? pinnedAt,
     /// Voice note the recipient can play only once (WhatsApp "view once").
     @Default(false) bool viewOnce,
+    /// Server-set: the same text went to many chats (functions scam.ts). Shows a caution.
+    @Default(false) bool suspected,
     /// Who played a view-once note, and when (set by each recipient).
     @Default(<String, DateTime>{}) Map<String, DateTime> openedBy,
     /// Who played a voice message, and when (always reported, WhatsApp).
@@ -358,6 +393,10 @@ abstract class ChatMessage with _$ChatMessage {
       meeting: m['meeting'] is Map ? readMap(m['meeting']) : null,
       call: m['call'] is Map ? readMap(m['call']) : null,
       statusReply: m['statusReply'] is Map ? readMap(m['statusReply']) : null,
+      sticker: m['sticker'] is Map ? readMap(m['sticker']) : null,
+      gif: m['gif'] is Map ? readMap(m['gif']) : null,
+      pollTally: m['pollTally'] is Map ? readMap(m['pollTally']) : null,
+      expiresAt: readTime(m['expiresAt']),
       createdAt: readTime(m['createdAt']),
       edited: readBool(m['edited']),
       deletedForEveryone: readBool(m['deletedForEveryone']),
@@ -368,6 +407,7 @@ abstract class ChatMessage with _$ChatMessage {
       reactions: {for (final e in readMap(m['reactions']).entries) if (e.value is String) e.key: e.value as String},
       pinnedAt: readTime(m['pinnedAt']),
       viewOnce: readBool(m['viewOnce']),
+      suspected: readBool(m['suspected']),
       openedBy: readTimeMap(m['openedBy']),
       playedBy: readTimeMap(m['playedBy']),
       albumId: readString(m['albumId']),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isOutsideWorkingHours, toMinutes } from '../../src/business/business.service';
-import { previewBody } from '../../src/messages/messages.service';
+import { openedByAllOthers, previewBody } from '../../src/messages/messages.service';
 
 describe('toMinutes', () => {
   it('parses 12-hour and 24-hour times', () => {
@@ -41,7 +41,21 @@ describe('previewBody', () => {
     expect(previewBody({ senderId: 'a', type: 'image' })).toBe('📷 Photo');
     expect(previewBody({ senderId: 'a', type: 'voice' })).toBe('🎤 Voice message');
     expect(previewBody({ senderId: 'a', type: 'file', media: { fileName: 'cv.pdf' } })).toBe('📎 cv.pdf');
+    expect(previewBody({ senderId: 'a', type: 'sticker' })).toBe('Sticker');
     expect(previewBody({ senderId: 'a', type: 'text', text: 'hi' })).toBe('hi');
     expect(previewBody({ senderId: 'a', type: 'text', text: 'hi', deletedForEveryone: true })).toBe('This message was deleted');
+  });
+});
+
+describe('view once media', () => {
+  it('previews say view once', () => {
+    expect(previewBody({ senderId: 'a', type: 'image', viewOnce: true })).toBe('📷 View once photo');
+    expect(previewBody({ senderId: 'a', type: 'video', viewOnce: true })).toBe('🎥 View once video');
+  });
+  it('is opened by all only when every other member has opened it', () => {
+    expect(openedByAllOthers(['a', 'b'], 'a', { b: 1 })).toBe(true);
+    expect(openedByAllOthers(['a', 'b'], 'a', {})).toBe(false);
+    expect(openedByAllOthers(['a', 'b', 'c'], 'a', { b: 1 })).toBe(false);
+    expect(openedByAllOthers(['a'], 'a', { a: 1 })).toBe(false);
   });
 });

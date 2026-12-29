@@ -628,6 +628,13 @@ export const liveKitToken = onCall(
       if (!call.exists || !(call.get('participants') as string[]).includes(uid) || !LIVE.includes(call.get('status'))) {
         throw new HttpsError('permission-denied', 'You are not on this call');
       }
+    } else if (room.startsWith('link_')) {
+      const code = room.slice(5);
+      const link = await db.collection('callLinks').doc(code).get();
+      if (!link.exists || !link.get('active')) {
+        throw new HttpsError('not-found', 'This call link is no longer active');
+      }
+      // Anyone can join — no admission gate for now; waiting room is a future step.
     } else {
       // Invited, not removed, not ended / cancelled / expired.
       await admitInviteeForToken(room.slice(8), uid);
@@ -697,3 +704,57 @@ export const expireRingingCalls = onSchedule(
   },
 );
 // Meetings (createMeeting, endMeeting, the web join flow): meetings/meetings.service.ts
+
+
+// ─── Call links ──────────────────────────────────────────────────────────────
+// callLinks/{code}: {creatorUid, type, createdAt, active}
+// Anyone can join by getting a token for the room "link_<code>".
+// The creator can revoke it; revoked links return a 404 to anyone who tries.
+import { randomBytes as _randomBytes } from 'node:crypto';
+const callLinkCode = () => _randomBytes(8).toString('base64url');
+
+const linkSchema = z.object({ type: z.enum(['audio', 'video']) }).strict();
+const revLinkSchema = z.object({ code: z.string().min(1).max(64) }).strict();
+
+export const createCallLink = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { type } = parse(linkSchema, request.data);
+  const code = callLinkCode();
+  await db.collection('callLinks').doc(code).set({
+    creatorUid: uid,
+    type,
+    createdAt: FieldValue.serverTimestamp(),
+    active: true,
+  });
+  return { code, url: `https://mychitchat.co.za/call/${code}` };
+});
+
+export const revokeCallLink = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { code } = parse(revLinkSchema, request.data);
+  const ref = db.collection('callLinks').doc(code);
+  const link = await ref.get();
+  if (!link.exists || link.get('creatorUid') !== uid) {
+    throw new HttpsError('permission-denied', 'You did not create this call link');
+  }
+  await ref.update({ active: false });
+  return { ok: true };
+});
+
+/** Preview for the website and the app: name and type (no token yet). */
+export const previewCallLink = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  const { code } = parse(revLinkSchema, request.data);
+  const link = await db.collection('callLinks').doc(code).get();
+  if (!link.exists || !link.get('active')) {
+    throw new HttpsError('not-found', 'This call link is no longer active');
+  }
+  const creator = await party(link.get('creatorUid'));
+  return {
+    code,
+    type: link.get('type') as 'audio' | 'video',
+    creatorName: creator.displayName,
+    creatorPhoto: creator.photoPath,
+    isCreator: link.get('creatorUid') === uid,
+  };
+});

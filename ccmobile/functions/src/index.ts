@@ -31,6 +31,7 @@ export {
   resetInviteCode,
   previewInvite,
   joinByInvite,
+  setDisappearingTimer,
 } from './chats/chats.service';
 export { onMessageCreated, onMessageUpdated, onHiddenMessageCreated, ackDelivery } from './messages/messages.service';
 export { sendBroadcast } from './business/business.service';
@@ -71,13 +72,26 @@ export {
 } from './meetings/meetings.service';
 export { onStatusReaction, onStatusReshared, onReportCreated } from './triggers/firestore.triggers';
 export {
+  onStatusViewCreated,
+  onStatusReactionCounted,
+  onStatusPollVote,
+  onStatusAnswer,
+  onStatusLinkTap,
+  publishScheduledStatuses,
+} from './status/status.service';
+export {
   cleanupExpiredMessages as purgeExpiredMessages,
   cleanupExpiredStatuses as archiveExpiredStatuses,
   cleanupStaleRecords,
+  cleanupDisappearingMessages,
 } from './scheduled/message_cleanup';
 export { openCalendarChat, onCalendarChatMessage, calendarReminders } from './calendar/calendar_bot';
 export { toggleTask } from './tasks/tasks.service';
 export { refreshPresenceAccess, onPrivacySettingsWritten, onPeerAdded, onBlockChanged } from './presence/presence.service';
 export { enforceSingleLogin } from './auth/single_login.service';
+export { setTwoStepPin, disableTwoStepPin, verifyTwoStepPin, setRecoveryEmail, requestPinReset, cancelPinReset } from './security/twostep.service';
+export { onNewSignIn, secureMyAccount, updateLinkedDevice, requestBusinessVerification } from './security/account_security.service';
 export { setBusinessPlan } from './business/plans.service';
 export { sendAnonymousMessage } from './messages/anonymous.service';
+export { onPollVoteWritten, remindPollVoters, pollAutoReminders, publishScheduledPolls } from './messages/polls.service';
+export { createCallLink, revokeCallLink, previewCallLink } from './calls/calls.service';

@@ -15,6 +15,7 @@ import '../../../core/firebase/firebase_providers.dart'
     show kFirestoreDatabaseId;
 import '../../../core/utils/content_filter.dart';
 import '../../calls/services/caller_label.dart';
+import '../../personalisation/domain/notification_sound.dart';
 
 /// Inline "Reply" on message notifications. The iOS category of the same name
 /// is also registered natively (AppDelegate.swift), which sends replies typed
@@ -22,7 +23,6 @@ import '../../calls/services/caller_label.dart';
 const kMessageCategory = 'MESSAGE';
 const kReplyAction = 'reply';
 
-const _messagesChannel = 'messages';
 
 /// Settings shared by the main isolate and the background isolates.
 InitializationSettings notificationInitSettings() => InitializationSettings(
@@ -78,6 +78,24 @@ Future<void> showMessageNotification(
   final id = chatId.hashCode;
   final when = DateTime.now();
   final payload = jsonEncode({'type': 'message', 'chatId': chatId});
+  // The recipient's chosen sound, sent by the server (a bundled sound only).
+  final sound = AppSound.byId(data['sound'] as String?);
+  final custom = sound != null && !sound.isRingtone ? sound : null;
+  final channelId = AppSound.messageChannelId(custom?.id);
+  if (custom != null && Platform.isAndroid) {
+    // One channel per sound: Android fixes a channel's sound at creation.
+    await local
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(
+          AndroidNotificationChannel(
+            channelId,
+            'Messages (${custom.name})',
+            description: 'New messages and reactions',
+            importance: Importance.high,
+            sound: RawResourceAndroidNotificationSound(custom.rawName),
+          ),
+        );
+  }
   Future<void> post(Uint8List? photo, {bool silent = false}) {
     final person = Person(
       name: senderLabel,
@@ -90,11 +108,12 @@ Future<void> showMessageNotification(
       body: body,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
-          _messagesChannel,
-          'Messages',
+          channelId,
+          custom == null ? 'Messages' : 'Messages (${custom.name})',
           channelDescription: 'New messages and reactions',
           importance: Importance.high,
           priority: Priority.high,
+          sound: custom == null ? null : RawResourceAndroidNotificationSound(custom.rawName),
           category: AndroidNotificationCategory.message,
           color: color == null ? null : Color(color),
           largeIcon: photo == null ? null : ByteArrayAndroidBitmap(photo),
@@ -127,6 +146,7 @@ Future<void> showMessageNotification(
           presentBanner: true,
           presentList: true,
           presentSound: true,
+          sound: custom?.iosFile,
           presentBadge: true,
           subtitle: groupName,
           threadIdentifier: chatId,

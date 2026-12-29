@@ -1,11 +1,11 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
-
+import '../../../core/data_saver/usage_meter.dart';
 import '../../../app/brand_config.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/firebase/firebase_providers.dart';
@@ -15,7 +15,9 @@ import '../../../core/storage/cached_stream.dart';
 import '../../../core/storage/local_db.dart';
 import '../../../core/storage/media_service.dart';
 import '../../../core/utils/content_filter.dart';
+import '../../../core/utils/firestore_parsing.dart';
 import '../domain/chat_models.dart';
+import '../domain/poll_results.dart';
 import 'chat_archive.dart';
 import '../../../core/storage/chat_media_cache.dart';
 
@@ -252,7 +254,7 @@ class ChatRepository {
         .get();
     return q.docs
         .map((d) => ChatMessage.fromDoc(chatId, d))
-        .where((m) => !m.deletedForEveryone && m.media != null)
+        .where((m) => !m.deletedForEveryone && m.media != null && !m.viewOnce)
         .toList();
   }
 
@@ -291,6 +293,7 @@ class ChatRepository {
     String? messageId,
   }) {
     final id = messageId ?? newMessageId(chatId);
+    UsageMeter.instance.recordMessageSent(chatId, textBytes: utf8.encode(text).length);
     return _messages(chatId).doc(id).set({
       ..._base(senderId, MessageType.text),
       'text': _clean(text.trim()),
@@ -316,6 +319,7 @@ class ChatRepository {
     String? albumId,
     List<String>? audience,
     bool anonymous = false,
+    bool? hd,
   }) async {
     final folder = switch (type) {
       MessageType.voice => 'chats/$chatId/voice',
@@ -324,11 +328,17 @@ class ChatRepository {
     final limit = type == MessageType.voice
         ? MediaLimits.voiceBytes
         : MediaLimits.chatMediaBytes;
-    final toUpload = type == MessageType.image
-        ? await _media.compressImage(file)
-        : file;
+    // Photos and videos are made smaller first (Settings > Storage and data;
+    // [hd] is the HD tap on this send). The size difference counts as saved.
+    final originalSize = await file.length();
+    final toUpload = switch (type) {
+      MessageType.image => await _media.compressPhoto(file, hd: hd),
+      MessageType.video => await _media.compressVideo(file, hd: hd),
+      _ => file,
+    };
     String? thumbPath;
-    if (type == MessageType.video && VideoEdit.supported) {
+    // A view-once video has no poster frame: nothing shows before it is opened.
+    if (type == MessageType.video && VideoEdit.supported && !viewOnce) {
       thumbPath = await _videoThumb(toUpload, folder);
     }
     final uploaded = await _media.upload(
@@ -338,8 +348,20 @@ class ChatRepository {
       fileName: fileName,
       onProgress: onProgress,
     );
+    UsageMeter.instance.recordSent(
+      switch (type) {
+        MessageType.image => UsageKind.photo,
+        MessageType.video => UsageKind.video,
+        MessageType.voice => UsageKind.voice,
+        _ => UsageKind.document,
+      },
+      uploaded.size,
+      chatId: chatId,
+      original: toUpload == file ? null : originalSize,
+      duration: durationMs == null ? null : Duration(milliseconds: durationMs),
+    );
     // My own video stays on this phone: I never download it.
-    if (type == MessageType.video) {
+    if (type == MessageType.video && !viewOnce) {
       unawaited(ChatMediaCache.instance.seed(uploaded.path, toUpload));
     }
     final mediaMap = MediaInfo(
@@ -454,6 +476,14 @@ class ChatRepository {
     },
   });
 
+  /// A sticker from my collection. Not sent in hidden or anonymous mode (the
+  /// composer hides the button there), so it only goes to the normal list.
+  Future<void> sendSticker(String chatId, String senderId, Map<String, dynamic> sticker) =>
+      _messages(chatId).add({
+        ..._base(senderId, MessageType.sticker),
+        'sticker': sticker,
+      });
+
   /// A live-location card. Where I am now goes to chats/{chatId}/live/{id}
   /// (LiveLocationSharer); this message only says it is live and until when.
   Future<String> sendLiveLocation(
@@ -492,23 +522,105 @@ class ChatRepository {
     },
   });
 
+  Map<String, dynamic> _pollMap({
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    bool anonymous = false,
+    bool ranked = false,
+    DateTime? closesAt,
+  }) => {
+    'question': _clean(question),
+    'multiple': multiple && !ranked,
+    // Only written when on, so a plain poll looks like it always did.
+    if (anonymous) 'anonymous': true,
+    if (ranked) 'ranked': true,
+    if (closesAt != null) 'closesAt': Timestamp.fromDate(closesAt),
+    'options': [
+      for (var i = 0; i < options.length; i++)
+        {'id': 'o$i', 'text': _clean(options[i])},
+    ],
+  };
+
   Future<void> sendPoll(
     String chatId,
     String senderId, {
     required String question,
     required List<String> options,
     required bool multiple,
+    bool anonymous = false,
+    bool ranked = false,
+    DateTime? closesAt,
   }) => _messages(chatId).add({
     ..._base(senderId, MessageType.poll),
     'text': _clean(question),
-    'poll': {
-      'question': _clean(question),
-      'multiple': multiple,
-      'options': [
-        for (var i = 0; i < options.length; i++)
-          {'id': 'o$i', 'text': _clean(options[i])},
-      ],
-    },
+    'poll': _pollMap(
+      question: question,
+      options: options,
+      multiple: multiple,
+      anonymous: anonymous,
+      ranked: ranked,
+      closesAt: closesAt,
+    ),
+  });
+
+  /// Post a poll later: it waits in chats/{chatId}/scheduled until the
+  /// publishScheduledPolls function posts it at [sendAt] (only I can see it).
+  Future<void> schedulePoll(
+    String chatId,
+    String senderId, {
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    required DateTime sendAt,
+    bool anonymous = false,
+    bool ranked = false,
+    DateTime? closesAt,
+  }) => _db.collection('chats').doc(chatId).collection('scheduled').add({
+    'senderId': senderId,
+    'type': 'poll',
+    'sendAt': Timestamp.fromDate(sendAt),
+    'createdAt': FieldValue.serverTimestamp(),
+    'poll': _pollMap(
+      question: question,
+      options: options,
+      multiple: multiple,
+      anonymous: anonymous,
+      ranked: ranked,
+      closesAt: closesAt,
+    ),
+  });
+
+  /// My scheduled polls in [chatId], soonest first.
+  Stream<List<ScheduledPoll>> watchScheduledPolls(String chatId, String uid) => _db
+      .collection('chats')
+      .doc(chatId)
+      .collection('scheduled')
+      .where('senderId', isEqualTo: uid)
+      .snapshots()
+      .map((q) {
+        final list = [
+          for (final d in q.docs)
+            if (Poll.fromMap(d.data()['poll']) case final poll? when readTime(d.data()['sendAt']) != null)
+              ScheduledPoll(id: d.id, poll: poll, sendAt: readTime(d.data()['sendAt'])!),
+        ]..sort((a, b) => a.sendAt.compareTo(b.sendAt));
+        return list;
+      });
+
+  Future<void> cancelScheduledPoll(String chatId, String id) =>
+      _db.collection('chats').doc(chatId).collection('scheduled').doc(id).delete();
+
+  /// Nudge the members who have not voted yet (poll creator only; the server
+  /// allows one reminder every 30 minutes). Returns how many were reminded.
+  Future<int> remindPollVoters(String chatId, String messageId) => _api.remindPollVoters(chatId, messageId);
+
+  /// Set the disappearing-messages timer ([seconds] 0 = off).
+  Future<void> setDisappearingTimer(String chatId, int seconds) => _api.setDisappearingTimer(chatId, seconds);
+
+  /// A GIF from the picker (Tenor). Not sent in hidden or anonymous mode.
+  Future<void> sendGif(String chatId, String senderId, Map<String, dynamic> gif) => _messages(chatId).add({
+    ..._base(senderId, MessageType.gif),
+    'gif': gif,
   });
 
   /// A shared reminder card. The functions add it to the reminders of
@@ -595,6 +707,8 @@ class ChatRepository {
     String senderId,
     List<String> targetChatIds,
   ) async {
+    // A view-once message is never passed on.
+    if (message.viewOnce) return 0;
     var count = 0;
     for (final target in targetChatIds) {
       final data = <String, dynamic>{
@@ -610,14 +724,18 @@ class ChatRepository {
       }
       if (message.contact != null) data['contact'] = message.contact;
       if (message.poll != null) {
+        // A forwarded poll starts fresh: same question and rules, no closing time.
         data['poll'] = {
           'question': message.poll!.question,
           'multiple': message.poll!.multiple,
+          if (message.poll!.anonymous) 'anonymous': true,
+          if (message.poll!.ranked) 'ranked': true,
           'options': [
             for (final o in message.poll!.options) {'id': o.id, 'text': o.text},
           ],
         };
       }
+      if (message.gif != null) data['gif'] = message.gif;
       if (message.catalogItem != null) {
         data['catalogItem'] = message.catalogItem;
       }
@@ -663,6 +781,8 @@ class ChatRepository {
       'contact': null,
       'catalogItem': null,
       'replyTo': null,
+      if (m.type == MessageType.sticker) 'sticker': null,
+      if (m.type == MessageType.gif) 'gif': null,
       // A reminder card: the functions also cancel everyone's reminders.
       if (m.type == MessageType.reminder) 'reminder': null,
     });
@@ -675,6 +795,10 @@ class ChatRepository {
       });
 
   /// Set, change or (emoji == null) remove my reaction.
+  /// One message, live (the poll results sheet follows its tally).
+  Stream<ChatMessage?> watchMessage(String chatId, String messageId) =>
+      _messages(chatId).doc(messageId).snapshots().map((d) => d.exists ? ChatMessage.fromDoc(chatId, d) : null);
+
   /// The most recently pinned message (the bar under the chat header).
   Stream<ChatMessage?> watchPinned(String chatId) => _db
       .collection('chats')
@@ -716,19 +840,23 @@ class ChatRepository {
       .doc(uid)
       .set({'optionIds': optionIds, 'votedAt': FieldValue.serverTimestamp()});
 
+  /// Votes of a poll: voter uid -> option ids (ranked polls: best first).
+  /// [onlyUid] reads just that person's vote, which is all the rules allow in
+  /// an anonymous poll; the counts of those come from the message's pollTally.
   Stream<Map<String, List<String>>> watchVotes(
     String chatId,
-    String messageId,
-  ) => _messages(chatId)
-      .doc(messageId)
-      .collection('votes')
-      .snapshots()
-      .map(
-        (q) => {
-          for (final d in q.docs)
-            d.id: List<String>.from(d.data()['optionIds'] ?? const []),
-        },
+    String messageId, {
+    String? onlyUid,
+  }) {
+    final votes = _messages(chatId).doc(messageId).collection('votes');
+    List<String> ids(Map<String, dynamic>? d) => List<String>.from(d?['optionIds'] ?? const []);
+    if (onlyUid != null) {
+      return votes.doc(onlyUid).snapshots().map(
+        (d) => d.exists ? {onlyUid: ids(d.data())} : <String, List<String>>{},
       );
+    }
+    return votes.snapshots().map((q) => {for (final d in q.docs) d.id: ids(d.data())});
+  }
 
   /// Receipts for messages I can see (written by my device, so delivered
   /// means this phone has them). `read` also marks delivered. Messages up

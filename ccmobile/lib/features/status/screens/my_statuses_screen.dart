@@ -13,6 +13,8 @@ import '../../../core/storage/media_service.dart';
 import '../../devices/companion_guard.dart';
 import '../data/status_repository.dart';
 import '../domain/status_models.dart';
+import '../widgets/my_status_extras.dart';
+import '../widgets/status_insights_sheet.dart';
 import '../widgets/status_privacy_sheet.dart';
 import '../providers/status_upload.dart';
 import '../widgets/status_actions.dart';
@@ -24,6 +26,7 @@ import 'status_viewer_screen.dart'
 
 /// "Everyone"-style label for one status's audience.
 String _audienceLabel(StatusItem s) => switch (s.audience) {
+  'closeFriends' => 'Close friends',
   'except' => 'My contacts except…',
   'only' => 'Only shared with…',
   _ => 'My contacts',
@@ -121,6 +124,7 @@ class _MyStatusesScreenState extends ConsumerState<MyStatusesScreen> {
                   : SlidableAutoCloseBehavior(child: ListView(
                       padding: const EdgeInsets.only(bottom: 40),
                       children: [
+                        const StatusWeekCard(),
                         GroupedSection(
                           children: [
                             for (final u in ref.watch(statusUploadsProvider))
@@ -207,6 +211,8 @@ class _MyStatusesScreenState extends ConsumerState<MyStatusesScreen> {
                               ),
                           ],
                         ),
+                        const ScheduledStatusSection(),
+                        const StatusDraftsSection(),
                         GroupedSection(
                           children: [
                             ListTile(
@@ -283,6 +289,7 @@ class _MyStatusesScreenState extends ConsumerState<MyStatusesScreen> {
       context,
       choices: [
         const Choice('views', 'Viewed by', icon: Icons.visibility_outlined),
+        const Choice('insights', 'Insights', icon: Icons.insights_rounded),
         if (!s.isText && !s.isVoice)
           const Choice('caption', 'Edit caption', icon: Icons.edit_outlined),
         if (s.mediaPath != null)
@@ -303,6 +310,8 @@ class _MyStatusesScreenState extends ConsumerState<MyStatusesScreen> {
           showDragHandle: true,
           builder: (_) => StatusViewersSheet(item: s),
         );
+      case 'insights':
+        await showStatusInsightsSheet(context, s);
       case 'caption':
         if (await blockIfCompanion(context, 'edit status updates') ||
             !context.mounted) {

@@ -44,6 +44,15 @@
 		E55FE70D7BC9C269DD95D4B9 /* SampleUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BBA7582178FAD6BF8F0055 /* SampleUploader.swift */; };
 		E5C1633BE99E4BAB21BAFA67 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 920215D8C8CC44813ABE7CB5 /* ReplayKit.framework */; };
 		F16CDB23D837ABAD6C6A0F86 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = F1EBE7D533558F871C879FCB /* GoogleService-Info.plist */; };
+		CFEA245833E4815A6F5775AE /* cc_bell.wav in Resources */ = {isa = PBXBuildFile; fileRef = F74BBC4414A2A5F99063FF72 /* cc_bell.wav */; };
+		858B44196046553C4C16C7A3 /* cc_chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 7FBEDDCD81A5395D53B8439B /* cc_chime.wav */; };
+		1DF5834D166ED27D0F09C1A0 /* cc_droplet.wav in Resources */ = {isa = PBXBuildFile; fileRef = 6F05EB6725B10ED099E182F8 /* cc_droplet.wav */; };
+		FA1498B05675DA1786680D5C /* cc_glass.wav in Resources */ = {isa = PBXBuildFile; fileRef = 910F66C0DD4A29A9B0C2D183 /* cc_glass.wav */; };
+		8E2590A19FB2929121DE66AF /* cc_pop.wav in Resources */ = {isa = PBXBuildFile; fileRef = 3699DC44E4A4C961A25DCAF5 /* cc_pop.wav */; };
+		524CDBF01CD17FF3A3D1C57D /* cc_ring_classic.wav in Resources */ = {isa = PBXBuildFile; fileRef = 39596CF4341B3276FF091C5F /* cc_ring_classic.wav */; };
+		3920B1AABDC2D6339E6F8F1D /* cc_ring_pulse.wav in Resources */ = {isa = PBXBuildFile; fileRef = 6775AF76EC2B0FB65D07B296 /* cc_ring_pulse.wav */; };
+		9C519BA7E556E3E5233FE07F /* cc_ring_soft.wav in Resources */ = {isa = PBXBuildFile; fileRef = AED5BDDA565D9819F5DBD1B7 /* cc_ring_soft.wav */; };
+		68B8A588DB64B06EF51C999E /* cc_spark.wav in Resources */ = {isa = PBXBuildFile; fileRef = 150D902C5FC75EBF3FC2DFF6 /* cc_spark.wav */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -187,6 +196,15 @@
 		F8BBA7582178FAD6BF8F0055 /* SampleUploader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SampleUploader.swift; sourceTree = "<group>"; };
 		FC3B5234A3FA6A3F936641DD /* businessLaunchScreen.storyboard */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file.storyboard; path = Runner/businessLaunchScreen.storyboard; sourceTree = "<group>"; };
 		FFBE73A4C779C487BF19B5D3 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
+		F74BBC4414A2A5F99063FF72 /* cc_bell.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_bell.wav; path = Sounds/cc_bell.wav; sourceTree = "<group>"; };
+		7FBEDDCD81A5395D53B8439B /* cc_chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_chime.wav; path = Sounds/cc_chime.wav; sourceTree = "<group>"; };
+		6F05EB6725B10ED099E182F8 /* cc_droplet.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_droplet.wav; path = Sounds/cc_droplet.wav; sourceTree = "<group>"; };
+		910F66C0DD4A29A9B0C2D183 /* cc_glass.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_glass.wav; path = Sounds/cc_glass.wav; sourceTree = "<group>"; };
+		3699DC44E4A4C961A25DCAF5 /* cc_pop.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_pop.wav; path = Sounds/cc_pop.wav; sourceTree = "<group>"; };
+		39596CF4341B3276FF091C5F /* cc_ring_classic.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_ring_classic.wav; path = Sounds/cc_ring_classic.wav; sourceTree = "<group>"; };
+		6775AF76EC2B0FB65D07B296 /* cc_ring_pulse.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_ring_pulse.wav; path = Sounds/cc_ring_pulse.wav; sourceTree = "<group>"; };
+		AED5BDDA565D9819F5DBD1B7 /* cc_ring_soft.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_ring_soft.wav; path = Sounds/cc_ring_soft.wav; sourceTree = "<group>"; };
+		150D902C5FC75EBF3FC2DFF6 /* cc_spark.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = cc_spark.wav; path = Sounds/cc_spark.wav; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -381,6 +399,15 @@
 			children = (
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
+				F74BBC4414A2A5F99063FF72 /* cc_bell.wav */,
+				7FBEDDCD81A5395D53B8439B /* cc_chime.wav */,
+				6F05EB6725B10ED099E182F8 /* cc_droplet.wav */,
+				910F66C0DD4A29A9B0C2D183 /* cc_glass.wav */,
+				3699DC44E4A4C961A25DCAF5 /* cc_pop.wav */,
+				39596CF4341B3276FF091C5F /* cc_ring_classic.wav */,
+				6775AF76EC2B0FB65D07B296 /* cc_ring_pulse.wav */,
+				AED5BDDA565D9819F5DBD1B7 /* cc_ring_soft.wav */,
+				150D902C5FC75EBF3FC2DFF6 /* cc_spark.wav */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
 				97C147021CF9000F007C117D /* Info.plist */,
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
@@ -599,6 +626,15 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CFEA245833E4815A6F5775AE /* cc_bell.wav in Resources */,
+				858B44196046553C4C16C7A3 /* cc_chime.wav in Resources */,
+				1DF5834D166ED27D0F09C1A0 /* cc_droplet.wav in Resources */,
+				FA1498B05675DA1786680D5C /* cc_glass.wav in Resources */,
+				8E2590A19FB2929121DE66AF /* cc_pop.wav in Resources */,
+				524CDBF01CD17FF3A3D1C57D /* cc_ring_classic.wav in Resources */,
+				3920B1AABDC2D6339E6F8F1D /* cc_ring_pulse.wav in Resources */,
+				9C519BA7E556E3E5233FE07F /* cc_ring_soft.wav in Resources */,
+				68B8A588DB64B06EF51C999E /* cc_spark.wav in Resources */,
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
@@ -1114,7 +1150,7 @@
 				FLAVOR = messenger;
 				FLUTTER_BUILD_NAME = 2.2.8;
 				FLUTTER_BUILD_NUMBER = 1;
-				MARKETING_VERSION = 2.2.11;
+				MARKETING_VERSION = 2.2.12;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = "Release-messenger";
@@ -1161,6 +1197,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-$(ASSET_PREFIX)";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-dark-$(ASSET_PREFIX) AppIcon-gradient-$(ASSET_PREFIX) AppIcon-mono-$(ASSET_PREFIX) AppIcon-classic-$(ASSET_PREFIX)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
@@ -1326,6 +1363,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-$(ASSET_PREFIX)";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-dark-$(ASSET_PREFIX) AppIcon-gradient-$(ASSET_PREFIX) AppIcon-mono-$(ASSET_PREFIX) AppIcon-classic-$(ASSET_PREFIX)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
@@ -1951,6 +1989,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-$(ASSET_PREFIX)";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-dark-$(ASSET_PREFIX) AppIcon-gradient-$(ASSET_PREFIX) AppIcon-mono-$(ASSET_PREFIX) AppIcon-classic-$(ASSET_PREFIX)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
@@ -2234,6 +2273,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-$(ASSET_PREFIX)";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-dark-$(ASSET_PREFIX) AppIcon-gradient-$(ASSET_PREFIX) AppIcon-mono-$(ASSET_PREFIX) AppIcon-classic-$(ASSET_PREFIX)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
@@ -2347,6 +2387,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-$(ASSET_PREFIX)";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-dark-$(ASSET_PREFIX) AppIcon-gradient-$(ASSET_PREFIX) AppIcon-mono-$(ASSET_PREFIX) AppIcon-classic-$(ASSET_PREFIX)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
@@ -2569,7 +2610,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = 2.2.11;
+				MARKETING_VERSION = 2.2.12;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = "Profile-messenger";
@@ -2580,6 +2621,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-$(ASSET_PREFIX)";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-dark-$(ASSET_PREFIX) AppIcon-gradient-$(ASSET_PREFIX) AppIcon-mono-$(ASSET_PREFIX) AppIcon-classic-$(ASSET_PREFIX)";
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
@@ -2659,7 +2701,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				FLUTTER_BUILD_NAME = 1.4.8;
 				FLUTTER_BUILD_NUMBER = 1;
-				MARKETING_VERSION = 1.4.11;
+				MARKETING_VERSION = 1.4.12;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = "Release-business";
@@ -2734,7 +2776,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = 1.4.11;
+				MARKETING_VERSION = 1.4.12;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = "Profile-business";

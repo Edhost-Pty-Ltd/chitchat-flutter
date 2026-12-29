@@ -35,7 +35,7 @@ service firebase.storage {
 
     match /avatars/{uid}/{file} {
       allow read: if signedIn();
-      allow write: if primary() && me() == uid && (request.resource == null || upload(10, 'image/.*'));
+      allow write: if primary() && me() == uid && (request.resource == null || upload(10, 'image/.*') || upload(8, 'video/.*'));
     }
     match /groups/{chatId}/{file} {
       allow read: if signedIn();
@@ -54,11 +54,28 @@ service firebase.storage {
       allow read: if signedIn();
       allow create: if signedIn() && upload(2, 'image/.*');
     }
+    // Stickers: only the owner writes (image or muted clip, up to 20 MB, the
+    // same as StickerRepository.maxBytes). Any signed-in user can read them,
+    // as with chat media, because a sticker sent in a chat is shown to its
+    // members straight from this path. Deleting a sticker from my collection
+    // leaves the file so sent stickers keep showing.
+    match /stickers/{uid}/{file} {
+      allow read: if signedIn();
+      allow create: if primary() && me() == uid && (upload(20, '(image|video)/.*') || upload(20, 'audio/.*'));
+      allow delete: if primary() && me() == uid;
+    }
     // Status media (and its thumbnail) in the owner's folder.
     match /statuses/{uid}/{statusId}/{file} {
       allow read: if signedIn();
       // 1 GB, the same as MediaLimits.statusBytes in the app.
-      allow create: if primary() && me() == uid && upload(1024, '(image|video|audio)/.*');
+      // Audio clips for status music are also uploaded here.
+      allow create: if primary() && me() == uid && (upload(1024, '(image|video|audio)/.*'));
+      allow delete: if primary() && me() == uid;
+    }
+    // Overlay images (drawn text, sticker layers) for statuses.
+    match /status_overlays/{uid}/{file} {
+      allow read: if signedIn();
+      allow create: if primary() && me() == uid && upload(5, 'image/.*');
       allow delete: if primary() && me() == uid;
     }
     // Business catalogue images.

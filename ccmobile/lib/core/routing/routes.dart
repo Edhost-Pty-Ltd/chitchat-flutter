@@ -30,8 +30,10 @@ abstract final class Routes {
   static String chat(String chatId) => '/chat/$chatId';
   static String chatInfo(String chatId) => '/chat/$chatId/info';
   static String chatMedia(String chatId) => '/chat/$chatId/media';
+  static String chatImport(String chatId) => '/chat/$chatId/import';
   static String user(String uid) => '/user/$uid';
   static String joinGroup(String code) => '/join/$code';
+  static String callLink(String code) => '/calllink/$code';
   static String meeting(String id) => '/meeting/$id';
   static String call(String callId) => '/call/$callId';
   static const newChat = '/new-chat';
@@ -49,15 +51,36 @@ abstract final class Routes {
 
   static const newMeeting = '/calendar/new';
   static const editProfile = '/you/profile';
+  static const profileStyle = '/you/profile/style';
   static const account = '/you/account';
   static const changeNumber = '/you/account/change-number';
   static const privacy = '/you/privacy';
   static const blocked = '/you/privacy/blocked';
+  static const encryption = '/you/privacy/encryption';
+  static const dataPermissions = '/you/privacy/data';
+  static const securityActivity = '/you/security-activity';
+  static const twoStep = '/you/account/two-step';
+  static const recovery = '/you/account/recovery';
+  static const businessVerification = '/business/verification';
   static const notifications = '/you/notifications';
   static const appearance = '/you/appearance';
+  static const themeGallery = '/you/appearance/themes';
+  static const chatStyle = '/you/appearance/chat-style';
+  static const chatBackgrounds = '/you/appearance/backgrounds';
+  static const appIcon = '/you/appearance/app-icon';
+  static const notificationSounds = '/you/notifications/sounds';
+  static String chatTheme(String chatId) => '/chat/$chatId/theme';
+  static String chatBackground(String chatId) => '/chat/$chatId/background';
+  static String chatSound(String chatId) => '/chat/$chatId/sound';
   static const storage = '/you/storage';
+  static const usage = '/you/usage';
   static const chatHistory = '/you/chat-history';
+  static const starred = '/you/starred';
+
+  /// Starred messages of one chat only (from its info screen).
+  static String starredIn(String chatId) => '/you/starred?chat=$chatId';
   static const about = '/you/about';
+  static const whatsNew = '/you/whats-new';
   static const linkedDevices = '/you/linked-devices';
   static const appSecurity = '/you/security';
   static const subscription = '/you/subscription';

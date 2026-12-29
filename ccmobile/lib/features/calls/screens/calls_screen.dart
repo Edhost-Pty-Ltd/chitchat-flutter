@@ -18,6 +18,7 @@ import '../../../core/widgets/ios_chrome.dart';
 import '../../../app/brand_config.dart';
 import '../../../core/data/countries.dart';
 import '../../../core/firebase/functions_api.dart';
+import 'call_link_screen.dart';
 import '../../../core/platform/platform_info.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/call_repository.dart';
@@ -35,6 +36,47 @@ class CallsScreen extends ConsumerStatefulWidget {
 }
 
 class _CallsScreenState extends ConsumerState<CallsScreen> {
+  Future<void> _createCallLink(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool video,
+  }) async {
+    final type = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Create call link'),
+        content: const Text('Anyone with the link can join this call.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Voice'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Video'),
+          ),
+        ],
+      ),
+    );
+    if (type == null || !context.mounted) return;
+    try {
+      final r = await runWithProgress<({String code, String url})>(
+        context,
+        () => ref.read(functionsApiProvider).createCallLink(video: type),
+        label: 'Creating link...',
+      );
+      if (r == null || !context.mounted) return;
+      await showAppSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => CallLinkSheet(code: r.code),
+      );
+    } catch (e) {
+      if (context.mounted) showError(context, e);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -73,7 +115,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           slivers: [
             SliverToBoxAdapter(
               child: TopButtonsBar(
-                    title: 'Calls',
+                title: 'Calls',
                 leading: [
                   RoundIconButton(
                     icon: Icons.more_horiz_rounded,
@@ -95,45 +137,47 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
             const SliverToBoxAdapter(child: LargeTitle('Calls')),
             // Desktop: these actions are in the pane beside the list.
             if (!ResponsiveLayout.isDesktop(context))
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _QuickAction(
-                      icon: Icons.call_outlined,
-                      label: 'Call',
-                      onTap: () => context.push(Routes.contacts, extra: 'call'),
-                    ),
-                    _QuickAction(
-                      icon: Icons.dialpad_rounded,
-                      label: 'Keypad',
-                      onTap: () => showDialPad(context),
-                    ),
-                    if (brand.features.videoCalls)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
                       _QuickAction(
-                        icon: Icons.videocam_outlined,
-                        label: 'Video',
+                        icon: Icons.call_outlined,
+                        label: 'Call',
                         onTap: () =>
                             context.push(Routes.contacts, extra: 'call'),
                       ),
-                    if (brand.features.calendar)
                       _QuickAction(
-                        icon: Icons.calendar_month_outlined,
-                        label: 'Schedule',
-                        onTap: () => context.push(Routes.newMeeting),
+                        icon: Icons.dialpad_rounded,
+                        label: 'Keypad',
+                        onTap: () => showDialPad(context),
                       ),
-                    if (brand.features.meetingRooms)
-                      _QuickAction(
-                        icon: Icons.link_rounded,
-                        label: 'Call link',
-                        onTap: () => context.push(Routes.newMeeting),
-                      ),
-                  ],
+                      if (brand.features.videoCalls)
+                        _QuickAction(
+                          icon: Icons.videocam_outlined,
+                          label: 'Video',
+                          onTap: () =>
+                              context.push(Routes.contacts, extra: 'call'),
+                        ),
+                      if (brand.features.calendar)
+                        _QuickAction(
+                          icon: Icons.calendar_month_outlined,
+                          label: 'Schedule',
+                          onTap: () => context.push(Routes.newMeeting),
+                        ),
+                      if (brand.features.meetingRooms)
+                        _QuickAction(
+                          icon: Icons.link_rounded,
+                          label: 'Call link',
+                          onTap: () =>
+                              _createCallLink(context, ref, video: false),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             ...history.when(
               loading: () => [
                 const SliverFillRemaining(
@@ -752,7 +796,6 @@ class _DialPadState extends ConsumerState<_DialPad> {
   }
 }
 
-
 /// Desktop: the pane beside the call list (WhatsApp for Mac).
 class _CallsDetail extends ConsumerWidget {
   const _CallsDetail();
@@ -761,31 +804,40 @@ class _CallsDetail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final brand = ref.watch(brandProvider);
     final accent = Theme.of(context).colorScheme.primary;
-    return Column(children: [
-      Expanded(
-        child: Center(
-          child: Wrap(spacing: 14, runSpacing: 14, alignment: WrapAlignment.center, children: [
-            DesktopActionTile(
-              icon: Icons.videocam_outlined,
-              label: 'Start call',
-              accent: accent,
-              onTap: () => context.push(Routes.contacts, extra: 'call'),
+    return Column(
+      children: [
+        Expanded(
+          child: Center(
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 14,
+              alignment: WrapAlignment.center,
+              children: [
+                DesktopActionTile(
+                  icon: Icons.videocam_outlined,
+                  label: 'Start call',
+                  accent: accent,
+                  onTap: () => context.push(Routes.contacts, extra: 'call'),
+                ),
+                if (brand.features.meetingRooms)
+                  DesktopActionTile(
+                    icon: Icons.add_link_rounded,
+                    label: 'New call link',
+                    onTap: () => context.push(Routes.newMeeting),
+                  ),
+                DesktopActionTile(
+                  icon: Icons.dialpad_rounded,
+                  label: 'Call a number',
+                  onTap: () => showDialPad(context),
+                ),
+              ],
             ),
-            if (brand.features.meetingRooms)
-              DesktopActionTile(
-                icon: Icons.add_link_rounded,
-                label: 'New call link',
-                onTap: () => context.push(Routes.newMeeting),
-              ),
-            DesktopActionTile(
-              icon: Icons.dialpad_rounded,
-              label: 'Call a number',
-              onTap: () => showDialPad(context),
-            ),
-          ]),
+          ),
         ),
-      ),
-      const DesktopPaneFooter('Your calls are private between you and the people you call'),
-    ]);
+        const DesktopPaneFooter(
+          'Your calls are private between you and the people you call',
+        ),
+      ],
+    );
   }
 }

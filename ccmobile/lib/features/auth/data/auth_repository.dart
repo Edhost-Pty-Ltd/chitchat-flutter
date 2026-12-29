@@ -19,6 +19,13 @@ class OtpChallenge {
   final Duration resendAfter;
 }
 
+/// The code was right but this account asks for its two-step PIN too.
+class PinRequired implements Exception {
+  const PinRequired(this.ticket, this.phone);
+  final String ticket;
+  final String phone;
+}
+
 /// Phone sign-in through our own OTP functions + Firebase custom tokens.
 class AuthRepository {
   AuthRepository(this._auth, this._api, this._media, this._prefs, this._brand);
@@ -34,13 +41,29 @@ class AuthRepository {
   }
 
   /// Verifies the code and signs in. Returns whether the account already has a profile.
+  /// Throws [PinRequired] when the account has two-step verification on: the
+  /// caller asks for the PIN and finishes with [completePinSignIn].
   Future<bool> verifyOtp(OtpChallenge challenge, String code) async {
     final r = await _api.verifyOtp(challenge.id, code);
+    final phone = r.phone.isNotEmpty ? r.phone : challenge.phone;
+    final ticket = r.pinTicket;
+    if (ticket != null) throw PinRequired(ticket, phone);
+    await _signInWithToken(r.customToken!, phone);
+    return r.hasProfile;
+  }
+
+  /// Second step of a sign-in on a new phone: the PIN trades the ticket for the token.
+  Future<void> completePinSignIn(PinRequired pending, String pin) async {
+    final r = await _api.verifyTwoStepPin(pending.ticket, pin);
+    await _signInWithToken(r.customToken, r.phone.isNotEmpty ? r.phone : pending.phone);
+  }
+
+  Future<void> _signInWithToken(String customToken, String phone) async {
     // A number can only be active in one app at a time. If this phone
     // previously signed into the other app with the same number, sign out
     // first so the new session cleanly takes over (like WhatsApp Business /
     // WhatsApp: they share one phone number, one session at a time).
-    final prevApp = _prefs.lastAppForNumber(r.phone.isNotEmpty ? r.phone : challenge.phone);
+    final prevApp = _prefs.lastAppForNumber(phone);
     if (prevApp != null && prevApp != _brand.appKey) {
       // Sign out the existing session before signing into the new one.
       try {
@@ -48,14 +71,12 @@ class AuthRepository {
       } catch (_) {}
     }
     try {
-      await _auth.signInWithCustomToken(r.customToken);
+      await _auth.signInWithCustomToken(customToken);
     } on FirebaseAuthException catch (e) {
       throw AppException(e.message ?? 'Sign-in failed. Please try again.', code: e.code, cause: e);
     }
-    final phone = r.phone.isNotEmpty ? r.phone : challenge.phone;
     await _prefs.rememberNumber(phone);
     await _prefs.setLastAppForNumber(phone, _brand.appKey);
-    return r.hasProfile;
   }
 
   Future<void> completeRegistration({

@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../personalisation/domain/profile_look.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/firebase/firebase_providers.dart';
@@ -15,6 +16,7 @@ class PrivacySettings {
     this.about = PrivacyLevel.everyone,
     this.groups = PrivacyLevel.contacts,
     this.calls = PrivacyLevel.everyone,
+    this.messages = PrivacyLevel.everyone,
     this.readReceipts = true,
     this.statusAudience = 'contacts',
     this.statusExcludedUsers = const [],
@@ -22,17 +24,25 @@ class PrivacySettings {
     this.statusAllowReshare = false,
     this.lastSeenExcept = const [],
     this.onlineSameAsLastSeen = false,
+    this.defaultDisappearSec = 0,
   });
   /// "My contacts except...": these people never see my last seen.
   final List<String> lastSeenExcept;
   /// Who sees when I am online: everyone (false) or the last-seen audience.
   final bool onlineSameAsLastSeen;
 
+  /// Disappearing-messages timer new chats start with, in seconds (0 = off).
+  /// Read by createDirectChat / createGroup (functions).
+  final int defaultDisappearSec;
+
   final PrivacyLevel lastSeen;
   final PrivacyLevel profilePhoto;
   final PrivacyLevel about;
   final PrivacyLevel groups;
   final PrivacyLevel calls;
+
+  /// Who may start a NEW chat with me (createDirectChat). Existing chats keep working.
+  final PrivacyLevel messages;
   final bool readReceipts;
 
   /// contacts | except | only (RN Status privacy).
@@ -47,6 +57,7 @@ class PrivacySettings {
     about: PrivacyLevel.parse(m['about'], PrivacyLevel.everyone),
     groups: PrivacyLevel.parse(m['groups']),
     calls: PrivacyLevel.parse(m['calls'], PrivacyLevel.everyone),
+    messages: PrivacyLevel.parse(m['messages'], PrivacyLevel.everyone),
     readReceipts: m['readReceipts'] != false,
     statusAudience: (m['statusAudience'] as String?) ?? 'contacts',
     statusExcludedUsers: List<String>.from(
@@ -58,6 +69,7 @@ class PrivacySettings {
     statusAllowReshare: m['statusAllowReshare'] == true,
     lastSeenExcept: List<String>.from(m['lastSeenExcept'] ?? const []),
     onlineSameAsLastSeen: m['online'] == 'SameAsLastSeen',
+    defaultDisappearSec: m['defaultDisappearSec'] is num ? (m['defaultDisappearSec'] as num).toInt() : 0,
   );
 
   Map<String, dynamic> toMap() => {
@@ -66,6 +78,7 @@ class PrivacySettings {
     'about': about.wire,
     'groups': groups.wire,
     'calls': calls.wire,
+    'messages': messages.wire,
     'readReceipts': readReceipts,
     'statusAudience': statusAudience,
     'statusExcludedUsers': statusExcludedUsers,
@@ -73,6 +86,7 @@ class PrivacySettings {
     'statusAllowReshare': statusAllowReshare,
     'lastSeenExcept': lastSeenExcept,
     'online': onlineSameAsLastSeen ? 'SameAsLastSeen' : 'Everyone',
+    'defaultDisappearSec': defaultDisappearSec,
   };
 
   PrivacySettings copyWith({
@@ -81,6 +95,7 @@ class PrivacySettings {
     PrivacyLevel? about,
     PrivacyLevel? groups,
     PrivacyLevel? calls,
+    PrivacyLevel? messages,
     bool? readReceipts,
     String? statusAudience,
     List<String>? statusExcludedUsers,
@@ -88,12 +103,14 @@ class PrivacySettings {
     bool? statusAllowReshare,
     List<String>? lastSeenExcept,
     bool? onlineSameAsLastSeen,
+    int? defaultDisappearSec,
   }) => PrivacySettings(
     lastSeen: lastSeen ?? this.lastSeen,
     profilePhoto: profilePhoto ?? this.profilePhoto,
     about: about ?? this.about,
     groups: groups ?? this.groups,
     calls: calls ?? this.calls,
+    messages: messages ?? this.messages,
     readReceipts: readReceipts ?? this.readReceipts,
     statusAudience: statusAudience ?? this.statusAudience,
     statusExcludedUsers: statusExcludedUsers ?? this.statusExcludedUsers,
@@ -101,6 +118,7 @@ class PrivacySettings {
     statusAllowReshare: statusAllowReshare ?? this.statusAllowReshare,
     lastSeenExcept: lastSeenExcept ?? this.lastSeenExcept,
     onlineSameAsLastSeen: onlineSameAsLastSeen ?? this.onlineSameAsLastSeen,
+    defaultDisappearSec: defaultDisappearSec ?? this.defaultDisappearSec,
   );
 }
 
@@ -111,6 +129,10 @@ class NotificationPrefs {
     this.calls = true,
     this.statusReactions = true,
     this.showPreview = true,
+    this.messageSound,
+    this.groupSound,
+    this.callSound,
+    this.chatSounds = const {},
   });
   final bool messages;
   final bool groups;
@@ -118,6 +140,34 @@ class NotificationPrefs {
   final bool statusReactions;
   final bool showPreview;
 
+  /// Chosen sound ids (null = the phone's default). The server reads
+  /// [messageSound], [groupSound] and [chatSounds] to pick the push sound;
+  /// [callSound] is used by this phone's incoming-call screen.
+  final String? messageSound;
+  final String? groupSound;
+  final String? callSound;
+  final Map<String, String> chatSounds;
+  NotificationPrefs copyWith({
+    bool? messages,
+    bool? groups,
+    bool? statusReactions,
+    bool? showPreview,
+    Object? messageSound = _keep,
+    Object? groupSound = _keep,
+    Object? callSound = _keep,
+    Map<String, String>? chatSounds,
+  }) => NotificationPrefs(
+    messages: messages ?? this.messages,
+    groups: groups ?? this.groups,
+    calls: calls,
+    statusReactions: statusReactions ?? this.statusReactions,
+    showPreview: showPreview ?? this.showPreview,
+    messageSound: identical(messageSound, _keep) ? this.messageSound : messageSound as String?,
+    groupSound: identical(groupSound, _keep) ? this.groupSound : groupSound as String?,
+    callSound: identical(callSound, _keep) ? this.callSound : callSound as String?,
+    chatSounds: chatSounds ?? this.chatSounds,
+  );
+  static const _keep = Object();
   factory NotificationPrefs.fromMap(Map<String, dynamic> m) =>
       NotificationPrefs(
         messages: m['messages'] != false,
@@ -125,6 +175,13 @@ class NotificationPrefs {
         calls: m['calls'] != false,
         statusReactions: m['statusReactions'] != false,
         showPreview: m['showPreview'] != false,
+        messageSound: m['messageSound'] as String?,
+        groupSound: m['groupSound'] as String?,
+        callSound: m['callSound'] as String?,
+        chatSounds: {
+          for (final e in ((m['chatSounds'] as Map?) ?? const {}).entries)
+            if (e.value is String) e.key as String: e.value as String,
+        },
       );
   Map<String, dynamic> toMap() => {
     'messages': messages,
@@ -132,9 +189,12 @@ class NotificationPrefs {
     'calls': calls,
     'statusReactions': statusReactions,
     'showPreview': showPreview,
+    if (messageSound != null) 'messageSound': messageSound,
+    if (groupSound != null) 'groupSound': groupSound,
+    if (callSound != null) 'callSound': callSound,
+    if (chatSounds.isNotEmpty) 'chatSounds': chatSounds,
   };
 }
-
 class BlockedUser {
   const BlockedUser({
     required this.uid,
@@ -249,6 +309,12 @@ class ProfileRepository {
     });
   }
 
+  /// Profile effect, header theme and animated photo (users/{uid}.look).
+  Future<void> updateLook(String uid, ProfileLook look) => _user(uid).update({
+        'look': look.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
   Stream<({PrivacySettings privacy, NotificationPrefs notifications})>
   watchSettings(String uid) =>
       _user(uid).collection('private').doc('settings').snapshots().map((s) {
@@ -276,6 +342,7 @@ class ProfileRepository {
         'about': p.about.wire,
         'groups': p.groups.wire,
         'calls': p.calls.wire,
+        'messages': p.messages.wire,
         'readReceipts': p.readReceipts,
       },
       'updatedAt': FieldValue.serverTimestamp(),
@@ -287,7 +354,7 @@ class ProfileRepository {
       _user(uid)
           .collection('private')
           .doc('settings')
-          .set({'notifications': n.toMap()}, SetOptions(merge: true));
+          .set({'notifications': n.toMap()}, SetOptions(mergeFields: ['notifications']));
 
   Stream<List<BlockedUser>> watchBlocked(String uid) =>
       _user(uid)

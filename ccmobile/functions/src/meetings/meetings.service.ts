@@ -28,7 +28,8 @@ import { parse, requirePrimaryDevice, requireSignedIn, requireUid, idSchema } fr
 import { assertSessionAllowed, forgetCompanion } from '../auth/session_gate';
 import { consumeRateLimit, sha256 } from '../security/security.service';
 import { firstNoticeAt } from '../calendar/calendar_bot';
-import { ensureDirectChat } from '../chats/chats.service';
+import { directChatId, ensureDirectChat } from '../chats/chats.service';
+import { canStartChat } from '../chats/message_privacy';
 import { log } from '../utils/logger';
 
 export type MeetingStatus = 'scheduled' | 'active' | 'ended' | 'cancelled' | 'expired';
@@ -204,6 +205,8 @@ export const createMeeting = onCall({ region: REGION }, async (request) => {
   // Invitation card in each invitee's direct chat (RN: sendMeetingInvites),
   // starting that chat if they never talked (they passed the privacy check).
   for (const p of allowed) {
+    // Who can message me: no new chat for someone who does not accept it.
+    if (!(await db.collection('chats').doc(directChatId(uid, p)).get()).exists && !(await canStartChat(uid, p)).ok) continue;
     const chatId = await ensureDirectChat(uid, p);
     await db.collection(`chats/${chatId}/messages`).add(message({
       ...card, organizerId: uid, organizerName, people: allowed.length + 1,

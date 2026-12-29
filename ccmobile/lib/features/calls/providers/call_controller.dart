@@ -13,6 +13,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:uuid/uuid.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../../core/data_saver/data_saver.dart';
+import '../../../core/data_saver/usage_meter.dart';
 import '../../../app/brand_config.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/firebase/firebase_providers.dart';
@@ -23,6 +25,7 @@ import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/reaction_overlay.dart';
 import '../../auth/providers/session.dart';
 import '../../contacts/widgets/contact_picker.dart';
+import '../data/call_data_mode.dart';
 import '../data/call_repository.dart';
 import '../domain/call_models.dart';
 import '../services/caller_label.dart';
@@ -72,12 +75,15 @@ class CallSession {
     this.reached = false,
     this.reconnecting = false,
   });
+
   /// Outgoing, before the server took the call: "Connecting...".
   final bool signaling;
+
   /// Outgoing: the other phone has the invitation (ackCall), so it rings:
   /// "Ringing...". Until then "Calling..." (a push accepted by FCM or APNs
   /// is not proof that a phone is ringing).
   final bool reached;
+
   /// The media connection dropped and is being restored: "Reconnecting...".
   final bool reconnecting;
   final String callId;
@@ -113,7 +119,10 @@ class CallSession {
   final String? error;
 
   bool get isVideo => type == CallType.video;
-  bool get live => phase == CallPhase.ringing || phase == CallPhase.connecting || phase == CallPhase.connected;
+  bool get live =>
+      phase == CallPhase.ringing ||
+      phase == CallPhase.connecting ||
+      phase == CallPhase.connected;
 
   CallSession copyWith({
     CallPhase? phase,
@@ -185,6 +194,7 @@ class CallController extends Notifier<CallSession?> {
   /// call alive on the other phone (any app version sees me still there, just
   /// muted), and makes Resume instant.
   Room? _heldRoom;
+
   /// The caller's "ring-ring" while waiting (loops).
   final _ringback = AudioPlayer();
 
@@ -235,6 +245,12 @@ class CallController extends Notifier<CallSession?> {
 
   FunctionsApi get _api => ref.read(functionsApiProvider);
 
+  /// This call saves data (callDataModeProvider, set when it connects).
+  bool _saveData = false;
+
+  /// The master data switch kept the audio bitrate low on this call.
+  bool _lowAudio = false;
+
   void _pushCallRoute(String callId) {
     final router = ref.read(goRouterProvider);
     final config = router.routerDelegate.currentConfiguration;
@@ -282,7 +298,11 @@ class CallController extends Notifier<CallSession?> {
         .get();
     // The name I saved them under (else their number), not the one they chose.
     final saved = ref.read(displayNameProvider(otherUid));
-    final name = title ?? (saved.isNotEmpty ? saved : (profile.data()?['displayName'] as String?) ?? 'Calling...');
+    final name =
+        title ??
+        (saved.isNotEmpty
+            ? saved
+            : (profile.data()?['displayName'] as String?) ?? 'Calling...');
     state = CallSession(
       callId: callId,
       room: 'call_$callId',
@@ -290,7 +310,9 @@ class CallController extends Notifier<CallSession?> {
       isOutgoing: true,
       otherUid: otherUid,
       otherName: name,
-      otherPhotoPath: title != null ? photoPath : profile.data()?['photoPath'] as String?,
+      otherPhotoPath: title != null
+          ? photoPath
+          : profile.data()?['photoPath'] as String?,
       cameraEnabled: video,
       speakerOn: video,
       signaling: true,
@@ -301,14 +323,19 @@ class CallController extends Notifier<CallSession?> {
     // CallKit then owns the audio session (services/call_audio.dart).
     if (PlatformInfo.isIOS) {
       try {
-        await NativeCallUi.startOutgoing(_callKitParams(
-          id: callId,
-          name: name,
-          handle: (profile.data()?['phoneNumber'] as String?) ?? name,
-          video: video,
-          room: 'call_$callId',
-        ));
-        await CallAudio.instance.beginCallKitCall().timeout(const Duration(seconds: 5), onTimeout: () {});
+        await NativeCallUi.startOutgoing(
+          _callKitParams(
+            id: callId,
+            name: name,
+            handle: (profile.data()?['phoneNumber'] as String?) ?? name,
+            video: video,
+            room: 'call_$callId',
+          ),
+        );
+        await CallAudio.instance.beginCallKitCall().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {},
+        );
       } catch (e) {
         debugPrint('[call] CallKit start failed: $e');
         await CallAudio.instance.useAutomatic();
@@ -333,7 +360,8 @@ class CallController extends Notifier<CallSession?> {
       // The no-answer deadline begins when signaling starts, not only after
       // LiveKit connects. A slow TURN/ICE connection cannot ring forever.
       _ringTimeout = Timer(const Duration(seconds: 65), () {
-        if (state?.phase == CallPhase.ringing) unawaited(hangUp(reason: CallEndReason.missed));
+        if (state?.phase == CallPhase.ringing)
+          unawaited(hangUp(reason: CallEndReason.missed));
       });
       await _connectMedia(started.room);
     } catch (e) {
@@ -349,7 +377,11 @@ class CallController extends Notifier<CallSession?> {
 
   /// Join a call that is still going, from call history (I was added to it
   /// and missed the ringing). [title] is the people on it ("A, B & C").
-  Future<void> joinOngoing(BuildContext context, String callId, {required String title}) async {
+  Future<void> joinOngoing(
+    BuildContext context,
+    String callId, {
+    required String title,
+  }) async {
     if (state?.live ?? false) {
       showSnack(context, 'You are already on a call.');
       return;
@@ -359,13 +391,19 @@ class CallController extends Notifier<CallSession?> {
     try {
       joined = await _api.joinCall(callId).timeout(const Duration(seconds: 15));
     } catch (e) {
-      if (context.mounted) showSnack(context, AppException.from(e).message, error: true);
+      if (context.mounted)
+        showSnack(context, AppException.from(e).message, error: true);
       return;
     }
     final video = joined.type == 'video';
     if (!await _ensurePermissions(video: video)) {
       unawaited(_api.endCall(callId).catchError((_) {}));
-      if (context.mounted) showSnack(context, 'Allow microphone access to join the call.', error: true);
+      if (context.mounted)
+        showSnack(
+          context,
+          'Allow microphone access to join the call.',
+          error: true,
+        );
       return;
     }
     CallDoc? doc;
@@ -373,7 +411,9 @@ class CallController extends Notifier<CallSession?> {
       doc = await ref.read(callRepositoryProvider).getCall(callId);
     } catch (_) {}
     final me = ref.read(currentUidProvider);
-    final other = doc == null ? '' : (doc.callerId != me ? doc.callerId : doc.calleeId);
+    final other = doc == null
+        ? ''
+        : (doc.callerId != me ? doc.callerId : doc.calleeId);
     // Joined from here like a call I make: in CallKit on iOS (hold works).
     state = CallSession(
       callId: callId,
@@ -390,8 +430,19 @@ class CallController extends Notifier<CallSession?> {
     if (context.mounted) _pushCallRoute(callId);
     if (PlatformInfo.isIOS) {
       try {
-        await NativeCallUi.startOutgoing(_callKitParams(id: callId, name: title, handle: title, video: video, room: joined.room));
-        await CallAudio.instance.beginCallKitCall().timeout(const Duration(seconds: 5), onTimeout: () {});
+        await NativeCallUi.startOutgoing(
+          _callKitParams(
+            id: callId,
+            name: title,
+            handle: title,
+            video: video,
+            room: joined.room,
+          ),
+        );
+        await CallAudio.instance.beginCallKitCall().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {},
+        );
       } catch (_) {
         await CallAudio.instance.useAutomatic();
       }
@@ -412,10 +463,20 @@ class CallController extends Notifier<CallSession?> {
     if (uids.isEmpty) return;
     // Up to [maxCallParticipants] people, me included (the server enforces it too).
     final invite = uids.take(maxCallParticipants - 1).toList();
-    await startCall(context, invite.first, video: video, title: title, photoPath: photoPath);
+    await startCall(
+      context,
+      invite.first,
+      video: video,
+      title: title,
+      photoPath: photoPath,
+    );
     final s = state;
     if (s == null || s.phase == CallPhase.ended || invite.length == 1) return;
-    await Future.wait(invite.skip(1).map((u) => _api.addCallParticipant(s.callId, u).catchError((_) {})));
+    await Future.wait(
+      invite
+          .skip(1)
+          .map((u) => _api.addCallParticipant(s.callId, u).catchError((_) {})),
+    );
   }
 
   // ── Incoming ──
@@ -473,12 +534,16 @@ class CallController extends Notifier<CallSession?> {
     if (s == null || !s.live || s.phase == CallPhase.ringing) return;
     if (ref.read(heldCallProvider) != null) return; // one call on hold at most
     try {
-      await _api.holdCall(s.callId, held: true).timeout(const Duration(seconds: 5));
+      await _api
+          .holdCall(s.callId, held: true)
+          .timeout(const Duration(seconds: 5));
     } catch (e) {
       debugPrint('[call] holdCall failed: $e');
     }
     if (!fromCallKit && _inCallKit(s)) {
-      unawaited(NativeCallUi.holdCall(s.nativeId, onHold: true).catchError((_) {}));
+      unawaited(
+        NativeCallUi.holdCall(s.nativeId, onHold: true).catchError((_) {}),
+      );
     }
     ref.read(heldCallProvider.notifier).set(s.copyWith(minimized: false));
     _watchHeld(s.callId);
@@ -537,7 +602,9 @@ class CallController extends Notifier<CallSession?> {
     if (room == null) return;
     try {
       final local = room.localParticipant;
-      await local?.setMicrophoneEnabled(false).timeout(const Duration(seconds: 2));
+      await local
+          ?.setMicrophoneEnabled(false)
+          .timeout(const Duration(seconds: 2));
       await local?.setCameraEnabled(false).timeout(const Duration(seconds: 2));
     } catch (_) {}
     try {
@@ -550,13 +617,17 @@ class CallController extends Notifier<CallSession?> {
 
   void _watchHeld(String callId) {
     _heldDocSub?.cancel();
-    _heldDocSub = ref.read(callRepositoryProvider).watchCall(callId).listen((doc) {
+    _heldDocSub = ref.read(callRepositoryProvider).watchCall(callId).listen((
+      doc,
+    ) {
       final h = ref.read(heldCallProvider);
       if (h == null || h.callId != callId) return;
       if (doc == null || !doc.isLive) {
         unawaited(_dropHeld());
       } else if (doc.participants.isNotEmpty) {
-        ref.read(heldCallProvider.notifier).set(h.copyWith(participants: doc.participants));
+        ref
+            .read(heldCallProvider.notifier)
+            .set(h.copyWith(participants: doc.participants));
       }
     }, onError: (_) {});
   }
@@ -588,7 +659,9 @@ class CallController extends Notifier<CallSession?> {
       return 'Both calls must be connected to merge them.';
     }
     try {
-      await _api.mergeCalls(s.callId, h.callId).timeout(const Duration(seconds: 15));
+      await _api
+          .mergeCalls(s.callId, h.callId)
+          .timeout(const Duration(seconds: 15));
     } catch (e) {
       return AppException.from(e).message;
     }
@@ -640,7 +713,10 @@ class CallController extends Notifier<CallSession?> {
     _listenDoc(callId);
     try {
       if (_inCallKit(s)) {
-        await CallAudio.instance.beginCallKitCall().timeout(const Duration(seconds: 5), onTimeout: () {});
+        await CallAudio.instance.beginCallKitCall().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {},
+        );
       }
       await _connectMedia(doc.room);
     } catch (e, st) {
@@ -657,7 +733,8 @@ class CallController extends Notifier<CallSession?> {
     final h = ref.read(heldCallProvider);
     if (h == null) return;
     final current = state;
-    if (current != null && current.live && current.phase == CallPhase.ringing) return;
+    if (current != null && current.live && current.phase == CallPhase.ringing)
+      return;
     ref.read(heldCallProvider.notifier).set(null);
     final sub = _heldDocSub;
     _heldDocSub = null;
@@ -666,21 +743,31 @@ class CallController extends Notifier<CallSession?> {
     final heldRoom = _heldRoom;
     _heldRoom = null;
     if (current != null && current.live) await _parkActive();
-    state = h.copyWith(phase: CallPhase.connecting, minimized: false, remoteOnHold: false);
+    state = h.copyWith(
+      phase: CallPhase.connecting,
+      minimized: false,
+      remoteOnHold: false,
+    );
     _pushCallRoute(h.callId);
     unawaited(_api.holdCall(h.callId, held: false).catchError((_) {}));
     if (!fromCallKit && _inCallKit(h)) {
-      unawaited(NativeCallUi.holdCall(h.nativeId, onHold: false).catchError((_) {}));
+      unawaited(
+        NativeCallUi.holdCall(h.nativeId, onHold: false).catchError((_) {}),
+      );
     }
     await _teardown();
     _listenDoc(h.callId);
     try {
       if (_inCallKit(h)) {
-        await CallAudio.instance.beginCallKitCall().timeout(const Duration(seconds: 5), onTimeout: () {});
+        await CallAudio.instance.beginCallKitCall().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {},
+        );
       } else {
         await CallAudio.instance.useAutomatic();
       }
-      if (heldRoom != null && heldRoom.connectionState == ConnectionState.connected) {
+      if (heldRoom != null &&
+          heldRoom.connectionState == ConnectionState.connected) {
         await _resumeRoom(heldRoom);
       } else {
         // The held room dropped meanwhile (network): join again.
@@ -695,16 +782,25 @@ class CallController extends Notifier<CallSession?> {
 
   Future<void> _answer(String callId) async {
     final t0 = DateTime.now();
-    void step(String what) => debugPrint('[call] answer $callId +${DateTime.now().difference(t0).inMilliseconds}ms: $what');
+    void step(String what) => debugPrint(
+      '[call] answer $callId +${DateTime.now().difference(t0).inMilliseconds}ms: $what',
+    );
     step('start');
     // An answer that cannot go ahead must still reach the server, or the
     // caller keeps hearing it ring. The reason goes to Crashlytics.
     Future<void> giveUp(String why, [Object? error, StackTrace? st]) async {
       step(why);
-      unawaited(reportError(error ?? StateError('answer failed: $why'), st, reason: 'answer failed: $why'));
+      unawaited(
+        reportError(
+          error ?? StateError('answer failed: $why'),
+          st,
+          reason: 'answer failed: $why',
+        ),
+      );
       await NativeCallUi.endCall(callId);
       unawaited(_api.endCall(callId).catchError((_) {}));
     }
+
     // Woken by CallKit from a cold start, the sign-in may still be restoring.
     final me = await _signedInUid(timeout: const Duration(seconds: 20));
     step(me == null ? 'not signed in' : 'signed in');
@@ -717,17 +813,23 @@ class CallController extends Notifier<CallSession?> {
         await Future<void>.delayed(const Duration(seconds: 1));
         doc = await ref.read(callRepositoryProvider).getCall(callId);
       } catch (_) {
-        await giveUp('could not read the call (signed in: ${me != null})', e, st);
+        await giveUp(
+          'could not read the call (signed in: ${me != null})',
+          e,
+          st,
+        );
         return;
       }
     }
     // The original callee answers a ringing call; someone added to a group
     // call answers while the call is live (it may be answered already).
-    final canAnswer = doc != null &&
+    final canAnswer =
+        doc != null &&
         ((doc.calleeId == me && doc.status == CallDocStatus.ringing) ||
             (me != null && doc.ringingFor.contains(me) && doc.isLive));
     if (!canAnswer) {
-      final why = 'not answerable (status ${doc?.status}, signed in ${me != null}, callee ${doc?.calleeId == me})';
+      final why =
+          'not answerable (status ${doc?.status}, signed in ${me != null}, callee ${doc?.calleeId == me})';
       // Already ended or answered elsewhere: nothing to tell the server.
       if (doc != null && !doc.isLive) {
         step(why);
@@ -787,25 +889,49 @@ class CallController extends Notifier<CallSession?> {
     _listenDoc(callId);
     unawaited(_stopTones());
     // The caller's saved name (contacts) for the call screen; best effort.
-    unawaited(callerLabel(phone: doc.caller.phoneNumber, uid: doc.callerId, fallback: doc.caller.displayName)
-        .then((name) {
-      final s = state;
-      if (s != null && s.callId == callId && s.otherName != name) {
-        state = CallSession(
-          callId: s.callId, room: s.room, type: s.type, isOutgoing: s.isOutgoing,
-          otherUid: s.otherUid, otherName: name, otherPhotoPath: s.otherPhotoPath,
-          phase: s.phase, connectedAt: s.connectedAt, micEnabled: s.micEnabled,
-          cameraEnabled: s.cameraEnabled, speakerOn: s.speakerOn, frontCamera: s.frontCamera,
-          screenShare: s.screenShare, minimized: s.minimized, micMode: s.micMode,
-          participants: s.participants, remoteOnHold: s.remoteOnHold,
-          nativeCallId: s.nativeCallId, endReason: s.endReason, error: s.error,
-        );
-      }
-    }).catchError((_) {}));
+    unawaited(
+      callerLabel(
+            phone: doc.caller.phoneNumber,
+            uid: doc.callerId,
+            fallback: doc.caller.displayName,
+          )
+          .then((name) {
+            final s = state;
+            if (s != null && s.callId == callId && s.otherName != name) {
+              state = CallSession(
+                callId: s.callId,
+                room: s.room,
+                type: s.type,
+                isOutgoing: s.isOutgoing,
+                otherUid: s.otherUid,
+                otherName: name,
+                otherPhotoPath: s.otherPhotoPath,
+                phase: s.phase,
+                connectedAt: s.connectedAt,
+                micEnabled: s.micEnabled,
+                cameraEnabled: s.cameraEnabled,
+                speakerOn: s.speakerOn,
+                frontCamera: s.frontCamera,
+                screenShare: s.screenShare,
+                minimized: s.minimized,
+                micMode: s.micMode,
+                participants: s.participants,
+                remoteOnHold: s.remoteOnHold,
+                nativeCallId: s.nativeCallId,
+                endReason: s.endReason,
+                error: s.error,
+              );
+            }
+          })
+          .catchError((_) {}),
+    );
     try {
       // iOS answers every incoming call through CallKit, which activates the
       // audio session; LiveKit waits for it (services/call_audio.dart).
-      await CallAudio.instance.beginCallKitCall().timeout(const Duration(seconds: 5), onTimeout: () {});
+      await CallAudio.instance.beginCallKitCall().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {},
+      );
       step('audio handed to CallKit');
       await _connectMedia(doc.room);
       step('media connected (phase ${state?.phase})');
@@ -821,7 +947,9 @@ class CallController extends Notifier<CallSession?> {
   }
 
   /// The signed-in uid, waiting up to [timeout] while the session restores.
-  Future<String?> _signedInUid({Duration timeout = const Duration(seconds: 10)}) async {
+  Future<String?> _signedInUid({
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
     final end = DateTime.now().add(timeout);
     while (true) {
       final uid = ref.read(currentUidProvider);
@@ -844,7 +972,8 @@ class CallController extends Notifier<CallSession?> {
     unawaited(_api.ackCall(doc.id).catchError((_) {}));
     // Call waiting: one call may already be going (it goes on hold when this
     // one is answered); with one on hold as well there is no room for more.
-    if (state?.callId == doc.id || ref.read(heldCallProvider)?.callId == doc.id) return;
+    if (state?.callId == doc.id || ref.read(heldCallProvider)?.callId == doc.id)
+      return;
     if ((state?.live ?? false) && ref.read(heldCallProvider) != null) return;
 
     // Resolve the caller's photo to a download URL for the Android call screen.
@@ -865,8 +994,13 @@ class CallController extends Notifier<CallSession?> {
     );
     if (PlatformInfo.ringsInApp) {
       // No native call screen in a browser or on macOS: ring in the app.
-      final ctx = ref.read(goRouterProvider).routerDelegate.navigatorKey.currentContext;
-      if (ctx != null && ctx.mounted) unawaited(showWebIncomingCall(ctx, doc, label));
+      final ctx = ref
+          .read(goRouterProvider)
+          .routerDelegate
+          .navigatorKey
+          .currentContext;
+      if (ctx != null && ctx.mounted)
+        unawaited(showWebIncomingCall(ctx, doc, label));
       return;
     }
     final params = _callKitParams(
@@ -889,49 +1023,48 @@ class CallController extends Notifier<CallSession?> {
     required bool video,
     required String room,
     String? avatar,
-  }) =>
-      CallKitParams(
-        id: id,
-        nameCaller: name,
-        appName: ref.read(brandProvider).appName,
-        handle: CallKitHandle.valueOf(handle),
-        type: video ? 1 : 0,
-        duration: 60000,
-        // Show the caller's photo on the Android full-screen incoming-call UI.
-        avatar: avatar,
-        extra: {'callId': id, 'room': room},
-        android: const AndroidParams(
-          isCustomNotification: true,
-          isShowLogo: false,
-          // ic_notification.png ships per flavor (drawable-*/ic_notification.png)
-          // and is used by the plugin as the status-bar small icon.
-          ringtonePath: 'system_ringtone_default',
-          backgroundColor: '#0A2463',
-          actionColor: '#3E92CC',
-          textColor: '#ffffff',
-          incomingCallNotificationChannelName: 'Incoming calls',
-          missedCallNotificationChannelName: 'Missed calls',
-          isShowFullLockedScreen: true,
-          textAccept: 'Answer',
-          textDecline: 'Decline',
-        ),
-        ios: IOSParams(
-          // The plain number or name in the Phone app's Recents, not the
-          // plugin's encoded blob (see CallKitHandle).
-          handleType: CallKitHandle.typeOf(handle),
-          normalHandle: 1,
-          supportsVideo: true,
-          maximumCallGroups: 2,
-          maximumCallsPerCallGroup: 1,
-          audioSessionMode: video ? 'videoChat' : 'voiceChat',
-          audioSessionActive: true,
-          supportsDTMF: false,
-          supportsHolding: true,
-          supportsGrouping: false,
-          supportsUngrouping: false,
-          ringtonePath: 'system_ringtone_default',
-        ),
-      );
+  }) => CallKitParams(
+    id: id,
+    nameCaller: name,
+    appName: ref.read(brandProvider).appName,
+    handle: CallKitHandle.valueOf(handle),
+    type: video ? 1 : 0,
+    duration: 60000,
+    // Show the caller's photo on the Android full-screen incoming-call UI.
+    avatar: avatar,
+    extra: {'callId': id, 'room': room},
+    android: const AndroidParams(
+      isCustomNotification: true,
+      isShowLogo: false,
+      // ic_notification.png ships per flavor (drawable-*/ic_notification.png)
+      // and is used by the plugin as the status-bar small icon.
+      ringtonePath: 'system_ringtone_default',
+      backgroundColor: '#0A2463',
+      actionColor: '#3E92CC',
+      textColor: '#ffffff',
+      incomingCallNotificationChannelName: 'Incoming calls',
+      missedCallNotificationChannelName: 'Missed calls',
+      isShowFullLockedScreen: true,
+      textAccept: 'Answer',
+      textDecline: 'Decline',
+    ),
+    ios: IOSParams(
+      // The plain number or name in the Phone app's Recents, not the
+      // plugin's encoded blob (see CallKitHandle).
+      handleType: CallKitHandle.typeOf(handle),
+      normalHandle: 1,
+      supportsVideo: true,
+      maximumCallGroups: 2,
+      maximumCallsPerCallGroup: 1,
+      audioSessionMode: video ? 'videoChat' : 'voiceChat',
+      audioSessionActive: true,
+      supportsDTMF: false,
+      supportsHolding: true,
+      supportsGrouping: false,
+      supportsUngrouping: false,
+      ringtonePath: 'system_ringtone_default',
+    ),
+  );
 
   /// In the phone's call system: answered calls everywhere, outgoing ones on
   /// iOS (startCall).
@@ -975,7 +1108,8 @@ class CallController extends Notifier<CallSession?> {
           // Some platforms report "ended" for the ringer as it hands over to
           // the in-app call. That is not the user hanging up.
           final started = _answerStartedAt;
-          final handingOver = state?.phase == CallPhase.connecting &&
+          final handingOver =
+              state?.phase == CallPhase.connecting &&
               started != null &&
               DateTime.now().difference(started) < const Duration(seconds: 5);
           if (state?.nativeId == callKitParams.id &&
@@ -1107,7 +1241,8 @@ class CallController extends Notifier<CallSession?> {
     _zoomTimer = Timer(const Duration(milliseconds: 60), () async {
       final want = cameraZoom.value;
       if ((want - _zoomSent).abs() < 0.01) return;
-      final track = _room?.localParticipant?.videoTrackPublications.firstOrNull?.track;
+      final track =
+          _room?.localParticipant?.videoTrackPublications.firstOrNull?.track;
       if (track is! LocalVideoTrack) return;
       try {
         await Helper.setZoom(track.mediaStreamTrack, want);
@@ -1153,9 +1288,11 @@ class CallController extends Notifier<CallSession?> {
   void _setScreenShareState(bool on) {
     // Read state again: the capture prompt may have been open for a while.
     final now = state;
-    if (now != null && now.screenShare != on) state = now.copyWith(screenShare: on);
+    if (now != null && now.screenShare != on)
+      state = now.copyWith(screenShare: on);
     roomVersion.value++;
   }
+
   static const _screenShareChannel = MethodChannel('chitchat/screen_share');
 
   /// Android allows screen capture only while a foreground service of type
@@ -1227,7 +1364,11 @@ class CallController extends Notifier<CallSession?> {
     if (now == null || !now.live) return;
     final free = maxCallParticipants - now.participants.length;
     if (free <= 0) {
-      showSnack(context, 'A call can have up to $maxCallParticipants people.', error: true);
+      showSnack(
+        context,
+        'A call can have up to $maxCallParticipants people.',
+        error: true,
+      );
       return;
     }
     final invite = picked.take(free).toList();
@@ -1236,25 +1377,31 @@ class CallController extends Notifier<CallSession?> {
     var added = 0;
     await runWithProgress(
       context,
-      () => Future.wait(invite.map((uid) async {
-        try {
-          await _api.addCallParticipant(now.callId, uid);
-          added++;
-        } catch (e) {
-          errors.add(AppException.from(e).message);
-        }
-      })),
+      () => Future.wait(
+        invite.map((uid) async {
+          try {
+            await _api.addCallParticipant(now.callId, uid);
+            added++;
+          } catch (e) {
+            errors.add(AppException.from(e).message);
+          }
+        }),
+      ),
       label: 'Adding to the call...',
     );
     if (!context.mounted) return;
     final skipped = picked.length - invite.length;
     if (errors.isEmpty && skipped == 0) {
-      showSnack(context, added == 1 ? 'Ringing 1 person' : 'Ringing $added people');
+      showSnack(
+        context,
+        added == 1 ? 'Ringing 1 person' : 'Ringing $added people',
+      );
     } else {
       final parts = [
         if (added > 0) 'Ringing $added',
         if (errors.isNotEmpty) errors.first,
-        if (skipped > 0) '$skipped not added: the limit is $maxCallParticipants people',
+        if (skipped > 0)
+          '$skipped not added: the limit is $maxCallParticipants people',
       ];
       showSnack(context, parts.join(' · '), error: added == 0);
     }
@@ -1280,20 +1427,43 @@ class CallController extends Notifier<CallSession?> {
     return true;
   }
 
+
+  /// Join a call link room (link_<code>). No call doc; LiveKit tracks who is in.
+  Future<void> joinCallLink(String code, {required String myName, required bool video}) async {
+    await _teardown();
+    if (!await _ensurePermissions(video: video)) {
+      throw Exception('Allow microphone\${video ? \' and camera\' : \'\'} access to join.');
+    }
+    final roomName = 'link_\$code';
+    state = CallSession(
+      callId: code,
+      room: roomName,
+      type: video ? CallType.video : CallType.audio,
+      isOutgoing: true,
+      phase: CallPhase.connecting,
+      otherUid: '',
+      otherName: myName,
+      micEnabled: true,
+      cameraEnabled: video,
+      speakerOn: video,
+    );
+    _pushCallRoute(code);
+    await _connectMedia(roomName);
+  }
+
   Future<void> _connectMedia(String roomName) async {
     final s = state;
     if (s == null) return;
     final token = await _api.liveKitToken(roomName);
+    // Settings > Storage and data > Video calls: lower quality to save data
+    // (always, or on mobile data only).
+    _saveData = await ref.read(callDataModeProvider.notifier).saveDataNow();
+    _lowAudio = DataSaver.instance.ultra;
     final room = Room(
-      roomOptions: const RoomOptions(
-        adaptiveStream: true,
-        dynacast: true,
-        // iOS: LiveKit publishes the screen track itself once the ReplayKit
-        // broadcast starts, using these defaults. The BroadcastExtension
-        // captures the whole device (other apps, home screen), not only ChitChat.
-        defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
-          useiOSBroadcastExtension: true,
-        ),
+      roomOptions: callRoomOptions(
+        saveData: _saveData,
+        lowAudio: _lowAudio,
+        noise: ref.read(callNoiseSettingsProvider),
       ),
     );
     _room = room;
@@ -1310,9 +1480,11 @@ class CallController extends Notifier<CallSession?> {
       // State may have changed to connecting while ICE was negotiating.
       final current = state ?? s;
       await participant.setMicrophoneEnabled(
-        !(current.isOutgoing && current.phase == CallPhase.ringing) && current.micEnabled,
+        !(current.isOutgoing && current.phase == CallPhase.ringing) &&
+            current.micEnabled,
       );
-      if (current.isVideo) await participant.setCameraEnabled(current.cameraEnabled);
+      if (current.isVideo)
+        await participant.setCameraEnabled(current.cameraEnabled);
       await AudioManager.instance.setSpeakerOutputPreferred(
         current.speakerOn,
         force: true,
@@ -1322,11 +1494,7 @@ class CallController extends Notifier<CallSession?> {
       roomVersion.value++;
     } catch (e, stack) {
       debugPrint('[call] LiveKit connection failed: $e');
-      reportError(
-        e,
-        stack,
-        reason: 'LiveKit room.connect failed',
-      );
+      reportError(e, stack, reason: 'LiveKit room.connect failed');
       await _finish(CallEndReason.failed);
     }
   }
@@ -1343,7 +1511,10 @@ class CallController extends Notifier<CallSession?> {
     try {
       await local?.setMicrophoneEnabled(s.micEnabled);
       if (s.isVideo && s.cameraEnabled) await local?.setCameraEnabled(true);
-      await AudioManager.instance.setSpeakerOutputPreferred(s.speakerOn, force: true);
+      await AudioManager.instance.setSpeakerOutputPreferred(
+        s.speakerOn,
+        force: true,
+      );
       await WakelockPlus.enable();
     } catch (_) {}
     if (room.remoteParticipants.isNotEmpty) _onRemoteJoined();
@@ -1353,10 +1524,18 @@ class CallController extends Notifier<CallSession?> {
   EventsListener<RoomEvent> _listenRoom(Room room) {
     return room.createListener()
       ..on<ParticipantConnectedEvent>((_) {
-        if (state?.reconnecting ?? false) state = state!.copyWith(reconnecting: false);
+        if (state?.reconnecting ?? false)
+          state = state!.copyWith(reconnecting: false);
         _onRemoteJoined();
       })
-      ..on<TrackSubscribedEvent>((_) {
+      ..on<TrackSubscribedEvent>((e) {
+        // Saving data: receive the others' smallest video too (when they
+        // send more than one size).
+        if (_saveData && e.publication.kind == TrackType.VIDEO) {
+          unawaited(
+            e.publication.setVideoQuality(VideoQuality.LOW).catchError((_) {}),
+          );
+        }
         _onRemoteJoined();
         roomVersion.value++;
       })
@@ -1378,10 +1557,9 @@ class CallController extends Notifier<CallSession?> {
       ..on<TrackUnmutedEvent>((_) => roomVersion.value++)
       ..on<ParticipantConnectionQualityUpdatedEvent>((e) {
         connectionQuality.value = switch (e.connectionQuality) {
-          ConnectionQuality.excellent || ConnectionQuality.good =>
-            'Good connection',
-          ConnectionQuality.poor || ConnectionQuality.lost =>
-            'Poor connection',
+          ConnectionQuality.excellent ||
+          ConnectionQuality.good => 'Good connection',
+          ConnectionQuality.poor || ConnectionQuality.lost => 'Poor connection',
           _ => 'Connecting...',
         };
         roomVersion.value++;
@@ -1391,7 +1569,10 @@ class CallController extends Notifier<CallSession?> {
           final m = jsonDecode(utf8.decode(e.data));
           if (m is Map && m['emoji'] is String) {
             _reactions.add(
-              CallReaction(emoji: m['emoji'] as String, name: m['name'] as String?),
+              CallReaction(
+                emoji: m['emoji'] as String,
+                name: m['name'] as String?,
+              ),
             );
           }
         } catch (_) {}
@@ -1401,7 +1582,9 @@ class CallController extends Notifier<CallSession?> {
         // The other side left the room: the call is over once everyone has,
         // unless they only put it on hold (call waiting). Their app marks the
         // hold just before leaving; the doc may arrive a moment after this.
-        if (state?.phase != CallPhase.connected || room.remoteParticipants.isNotEmpty) return;
+        if (state?.phase != CallPhase.connected ||
+            room.remoteParticipants.isNotEmpty)
+          return;
         if (state?.remoteOnHold ?? false) return;
         // Their connection may be dropping (network change, tunnel): show
         // "Reconnecting..." and wait for them to come back before ending.
@@ -1422,7 +1605,8 @@ class CallController extends Notifier<CallSession?> {
         if (state?.live ?? false) state = state!.copyWith(reconnecting: true);
       })
       ..on<RoomReconnectedEvent>((_) {
-        if (state?.reconnecting ?? false) state = state!.copyWith(reconnecting: false);
+        if (state?.reconnecting ?? false)
+          state = state!.copyWith(reconnecting: false);
       })
       ..on<RoomDisconnectedEvent>((e) {
         if (state != null &&
@@ -1445,7 +1629,10 @@ class CallController extends Notifier<CallSession?> {
     _stopTones();
     _ringTimeout?.cancel();
     // A call back from hold keeps its timer.
-    state = s.copyWith(phase: CallPhase.connected, connectedAt: s.connectedAt ?? DateTime.now());
+    state = s.copyWith(
+      phase: CallPhase.connected,
+      connectedAt: s.connectedAt ?? DateTime.now(),
+    );
     if (s.isOutgoing && s.connectedAt == null && PlatformInfo.isIOS) {
       unawaited(NativeCallUi.setCallConnected(s.nativeId).catchError((_) {}));
     }
@@ -1453,59 +1640,84 @@ class CallController extends Notifier<CallSession?> {
 
   void _listenDoc(String callId) {
     _docSub?.cancel();
-    _docSub = ref.read(callRepositoryProvider).watchCall(callId).listen((doc) {
-      final s = state;
-      if (doc == null || s == null || s.callId != callId) return;
-      if (doc.participants.isNotEmpty) {
-        state = state!.copyWith(participants: doc.participants);
-      }
-      // The other side merged this call into another one: move there.
-      final merged = doc.mergedInto;
-      if (merged != null && merged != callId) {
-        unawaited(_moveToMerged(merged));
-        return;
-      }
-      // Their phone has the invitation: "Calling..." becomes "Ringing...".
-      if (s.isOutgoing && !s.reached && doc.reachedAt != null && s.phase == CallPhase.ringing) {
-        state = state!.copyWith(reached: true);
-        unawaited(_playLoop('ringback.wav'));
-      }
-      final me = ref.read(currentUidProvider);
-      final heldByOther = doc.heldBy.any((u) => u != me);
-      if (heldByOther != state!.remoteOnHold) {
-        state = state!.copyWith(remoteOnHold: heldByOther);
-        unawaited(_setHoldTone(heldByOther && doc.status == CallDocStatus.accepted));
-      }
-      switch (doc.status) {
-        case CallDocStatus.accepted:
-          if (s.phase == CallPhase.ringing) {
-            unawaited(_stopTones());
-            state = s.copyWith(phase: CallPhase.connecting);
-            final mic = state?.micEnabled ?? true;
-            unawaited(_room?.localParticipant?.setMicrophoneEnabled(mic) ?? Future.value());
-            if (_room?.remoteParticipants.isNotEmpty ?? false) {
-              state = state!.copyWith(
-                phase: CallPhase.connected,
-                connectedAt: DateTime.now(),
+    _docSub = ref
+        .read(callRepositoryProvider)
+        .watchCall(callId)
+        .listen(
+          (doc) {
+            final s = state;
+            if (doc == null || s == null || s.callId != callId) return;
+            if (doc.participants.isNotEmpty) {
+              state = state!.copyWith(participants: doc.participants);
+            }
+            // The other side merged this call into another one: move there.
+            final merged = doc.mergedInto;
+            if (merged != null && merged != callId) {
+              unawaited(_moveToMerged(merged));
+              return;
+            }
+            // Their phone has the invitation: "Calling..." becomes "Ringing...".
+            if (s.isOutgoing &&
+                !s.reached &&
+                doc.reachedAt != null &&
+                s.phase == CallPhase.ringing) {
+              state = state!.copyWith(reached: true);
+              unawaited(_playLoop('ringback.wav'));
+            }
+            final me = ref.read(currentUidProvider);
+            final heldByOther = doc.heldBy.any((u) => u != me);
+            if (heldByOther != state!.remoteOnHold) {
+              state = state!.copyWith(remoteOnHold: heldByOther);
+              unawaited(
+                _setHoldTone(
+                  heldByOther && doc.status == CallDocStatus.accepted,
+                ),
               );
             }
-          }
-        case CallDocStatus.rejected:
-          unawaited(_finish(CallEndReason.rejected, playTone: 'call-rejected.wav'));
-        case CallDocStatus.missed:
-          unawaited(_finish(CallEndReason.missed));
-        case CallDocStatus.ended:
-          if (s.phase != CallPhase.ended) {
-            unawaited(_finish(CallEndReason.remote, playTone: 'call-ended.wav'));
-          }
-        case CallDocStatus.busy:
-          unawaited(_finish(CallEndReason.busy, playTone: 'call-busy.wav'));
-        default:
-          break;
-      }
-    }, onError: (_) {
-      // After leaving a group call this device can no longer read the doc.
-    });
+            switch (doc.status) {
+              case CallDocStatus.accepted:
+                if (s.phase == CallPhase.ringing) {
+                  unawaited(_stopTones());
+                  state = s.copyWith(phase: CallPhase.connecting);
+                  final mic = state?.micEnabled ?? true;
+                  unawaited(
+                    _room?.localParticipant?.setMicrophoneEnabled(mic) ??
+                        Future.value(),
+                  );
+                  if (_room?.remoteParticipants.isNotEmpty ?? false) {
+                    state = state!.copyWith(
+                      phase: CallPhase.connected,
+                      connectedAt: DateTime.now(),
+                    );
+                  }
+                }
+              case CallDocStatus.rejected:
+                unawaited(
+                  _finish(
+                    CallEndReason.rejected,
+                    playTone: 'call-rejected.wav',
+                  ),
+                );
+              case CallDocStatus.missed:
+                unawaited(_finish(CallEndReason.missed));
+              case CallDocStatus.ended:
+                if (s.phase != CallPhase.ended) {
+                  unawaited(
+                    _finish(CallEndReason.remote, playTone: 'call-ended.wav'),
+                  );
+                }
+              case CallDocStatus.busy:
+                unawaited(
+                  _finish(CallEndReason.busy, playTone: 'call-busy.wav'),
+                );
+              default:
+                break;
+            }
+          },
+          onError: (_) {
+            // After leaving a group call this device can no longer read the doc.
+          },
+        );
   }
 
   Future<void> _finish(CallEndReason reason, {String? playTone}) async {
@@ -1516,10 +1728,36 @@ class CallController extends Notifier<CallSession?> {
     }
     // Change state first so simultaneous CallKit/doc/room callbacks collapse
     // into this single cleanup run.
-    state = s.copyWith(phase: CallPhase.ended, endReason: reason, minimized: false);
+    state = s.copyWith(
+      phase: CallPhase.ended,
+      endReason: reason,
+      minimized: false,
+    );
+    // My ChitChat usage: minutes, and an estimate of the data used and saved.
+    final connected = s.connectedAt;
+    if (connected != null) {
+      final length = DateTime.now().difference(connected);
+      UsageMeter.instance.recordCall(
+        duration: length,
+        video: s.isVideo,
+        usedBytes: callBytesUsed(
+          duration: length,
+          video: s.isVideo,
+          saverVideo: _saveData,
+          lowAudio: _lowAudio,
+        ),
+        savedBytes: callBytesSaved(
+          duration: length,
+          video: s.isVideo,
+          saverVideo: _saveData,
+          lowAudio: _lowAudio,
+        ),
+      );
+    }
     // Media failed on this side: end it for the other person too, instead of
     // leaving them on a call that looks connected but is silent.
-    if (reason == CallEndReason.failed) unawaited(_api.endCall(s.callId).catchError((_) {}));
+    if (reason == CallEndReason.failed)
+      unawaited(_api.endCall(s.callId).catchError((_) {}));
     await _stopTones();
     // Stop native capture before ending CallKit. This makes iOS remove the
     // orange microphone indicator immediately when End is tapped.
@@ -1531,10 +1769,12 @@ class CallController extends Notifier<CallSession?> {
     // Call waiting: the call on hold comes back once this one has ended
     // (after a moment on "Call ended").
     if (ref.read(heldCallProvider) != null) {
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 900), () async {
-        final now = state;
-        if (now == null || !now.live) await resumeHeld();
-      }));
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 900), () async {
+          final now = state;
+          if (now == null || !now.live) await resumeHeld();
+        }),
+      );
     }
   }
 
@@ -1549,9 +1789,11 @@ class CallController extends Notifier<CallSession?> {
     _zoomSent = 1.0;
     final future = _performTeardown();
     _teardownInFlight = future;
-    unawaited(future.whenComplete(() {
-      if (identical(_teardownInFlight, future)) _teardownInFlight = null;
-    }));
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_teardownInFlight, future)) _teardownInFlight = null;
+      }),
+    );
     return future;
   }
 
@@ -1583,15 +1825,24 @@ class CallController extends Notifier<CallSession?> {
         // Mute first, then stop every native MediaStreamTrack. We do not rely
         // solely on ICE/TURN disconnect to release the microphone.
         try {
-          await local.setMicrophoneEnabled(false).timeout(const Duration(seconds: 2));
+          await local
+              .setMicrophoneEnabled(false)
+              .timeout(const Duration(seconds: 2));
         } catch (_) {}
         try {
-          await local.setCameraEnabled(false).timeout(const Duration(seconds: 2));
+          await local
+              .setCameraEnabled(false)
+              .timeout(const Duration(seconds: 2));
         } catch (_) {}
         try {
-          await local.setScreenShareEnabled(false).timeout(const Duration(seconds: 2));
+          await local
+              .setScreenShareEnabled(false)
+              .timeout(const Duration(seconds: 2));
         } catch (_) {}
-        final tracks = local.trackPublications.values.map((p) => p.track).whereType<LocalTrack>().toList();
+        final tracks = local.trackPublications.values
+            .map((p) => p.track)
+            .whereType<LocalTrack>()
+            .toList();
         for (final track in tracks) {
           try {
             await track.stop().timeout(const Duration(seconds: 2));

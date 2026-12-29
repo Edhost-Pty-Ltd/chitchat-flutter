@@ -16,8 +16,16 @@ class LocalDb {
   void clearOwner(String owner) {}
   List<CachedDoc> listBefore(String owner, String coll, int before, {int limit = 50}) => const [];
   void putAll(String owner, String coll, List<({String id, Map<String, dynamic> data, int sort})> rows) {}
+  List<({String coll, String id, Map<String, dynamic> data, int sort})> searchText(
+    String owner,
+    List<String> prefixes,
+    String text, {
+    int limit = 200,
+  }) =>
+      const [];
   int countPrefix(String owner, String prefix) => 0;
   List<({String coll, String id, Map<String, dynamic> data, int sort})> listPrefix(String owner, String prefix) => const [];
+  Map<String, ({int rows, int bytes})> sizeByColl(String owner, String prefix) => const {};
   void clearPrefix(String owner, String prefix) {}
   ({String value, int savedAt})? kvGet(String key) => null;
   void kvSet(String key, String value) {}

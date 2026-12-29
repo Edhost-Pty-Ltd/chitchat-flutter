@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
+import '../../../core/data_saver/usage_meter.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/platform/platform_info.dart';
 import '../../../core/storage/media_service.dart';
@@ -275,6 +276,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
           final tmp = File('${file.path}.part');
           await res.pipe(tmp.openWrite());
           await tmp.rename(file.path);
+          UsageMeter.instance.recordReceived(UsageKind.voice, await file.length(), chatId: chatIdOfStoragePath(storagePath));
         }
         client.close();
       }
@@ -322,6 +324,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
       final tmp = File('${file.path}.part');
       await res.pipe(tmp.openWrite());
       await tmp.rename(file.path);
+      UsageMeter.instance.recordReceived(UsageKind.voice, await file.length(), chatId: chatIdOfStoragePath(storagePath));
     } finally {
       client.close();
     }

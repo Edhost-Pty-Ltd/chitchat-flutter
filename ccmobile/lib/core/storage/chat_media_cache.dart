@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import '../data_saver/usage_meter.dart';
 
 /// Chat videos kept on the phone (WhatsApp style): downloaded the first time
 /// they are opened, then played from the file every time after, also after
@@ -80,6 +81,55 @@ class ChatMediaCache {
     } catch (_) {}
   }
 
+  static String _prefix(String chatId) => 'chats_${chatId}_media_';
+
+  /// Bytes of kept videos and files per chat (usage screen).
+  Future<Map<String, int>> sizeByChat() async {
+    final out = <String, int>{};
+    if (kIsWeb) return out;
+    try {
+      await for (final e in (await _folder()).list()) {
+        if (e is! File || e.path.endsWith('.part')) continue;
+        final name = e.uri.pathSegments.last;
+        if (!name.startsWith('chats_')) continue;
+        final i = name.lastIndexOf('_media_');
+        if (i <= 6) continue;
+        final chatId = name.substring(6, i);
+        out[chatId] = (out[chatId] ?? 0) + await e.length();
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// Remove what was kept from one chat. Returns the bytes freed.
+  Future<int> clearChat(String chatId) async {
+    var freed = 0;
+    if (kIsWeb) return freed;
+    try {
+      final prefix = _prefix(chatId);
+      await for (final e in (await _folder()).list()) {
+        if (e is File && e.uri.pathSegments.last.startsWith(prefix)) {
+          final n = await e.length();
+          await e.delete();
+          freed += n;
+        }
+      }
+    } catch (_) {}
+    return freed;
+  }
+
+  /// Total bytes kept.
+  Future<int> totalBytes() async {
+    var total = 0;
+    if (kIsWeb) return total;
+    try {
+      await for (final e in (await _folder()).list()) {
+        if (e is File) total += await e.length();
+      }
+    } catch (_) {}
+    return total;
+  }
+
   Future<File?> _download(String path, Future<String> Function() url) async {
     final file = await _fileFor(path);
     if (await file.exists()) return file;
@@ -100,6 +150,7 @@ class ChatMediaCache {
       }
       await sink.close();
       final done = await partial.rename(file.path);
+      UsageMeter.instance.recordReceived(UsageKind.video, got, chatId: chatIdOfStoragePath(path));
       unawaited(_trim());
       return done;
     } catch (e) {

@@ -43,6 +43,9 @@ import flutter_webrtc
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatVideoEdit") {
       VideoEditChannel.register(messenger: registrar.messenger())
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatAppIcon") {
+      AppIconChannel.register(messenger: registrar.messenger())
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatCallAudio") {
       CallAudioChannel.shared.attach(messenger: registrar.messenger())
     }
@@ -152,7 +155,15 @@ import flutter_webrtc
     // (normalHandle; same as CallKitHandle in native_call_ui.dart).
     data.normalHandle = 1
     data.handleType = phone.isEmpty ? "generic" : "number"
-    data.ringtonePath = "system_ringtone_default"
+    // The ringtone picked in Settings > Sounds (shared_preferences keeps it in
+    // UserDefaults under "flutter.sound_call"); the bundled files are cc_<id>.wav.
+    if let id = UserDefaults.standard.string(forKey: "flutter.sound_call"),
+       id.hasPrefix("ring_"),
+       Bundle.main.url(forResource: "cc_\(id)", withExtension: "wav") != nil {
+      data.ringtonePath = "cc_\(id).wav"
+    } else {
+      data.ringtonePath = "system_ringtone_default"
+    }
     data.supportsDTMF = false
     data.supportsHolding = true
     data.supportsGrouping = false
@@ -221,6 +232,54 @@ enum AckCallService {
       let body: [String: Any] = ["data": ["callId": callId]]
       req.httpBody = try? JSONSerialization.data(withJSONObject: body)
       URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
+    }
+  }
+}
+
+/// Alternate app icons (Settings > Appearance > App icon):
+///   supported() -> Bool
+///   current()   -> String   ("default" or "dark" / "gradient" / "mono" / "classic")
+///   set(id)     -> nil      ("default" restores the main icon)
+/// The icon sets are named AppIcon-<id>-<flavor> in Assets.xcassets and
+/// listed in ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES (project.pbxproj).
+enum AppIconChannel {
+  private static var flavor: String {
+    (Bundle.main.bundleIdentifier ?? "").lowercased().contains("business") ? "business" : "messenger"
+  }
+
+  static func register(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "chitchat/app_icon", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      let app = UIApplication.shared
+      switch call.method {
+      case "supported":
+        result(app.supportsAlternateIcons)
+      case "current":
+        let suffix = "-\(flavor)"
+        if let name = app.alternateIconName, name.hasPrefix("AppIcon-"), name.hasSuffix(suffix) {
+          result(String(name.dropFirst("AppIcon-".count).dropLast(suffix.count)))
+        } else {
+          result("default")
+        }
+      case "set":
+        let args = call.arguments as? [String: Any] ?? [:]
+        guard let id = args["id"] as? String, id.range(of: "^[a-z]+$", options: .regularExpression) != nil else {
+          result(FlutterError(code: "bad_args", message: "id is required", details: nil))
+          return
+        }
+        let name: String? = id == "default" ? nil : "AppIcon-\(id)-\(flavor)"
+        DispatchQueue.main.async {
+          app.setAlternateIconName(name) { error in
+            if let error = error {
+              result(FlutterError(code: "icon_failed", message: error.localizedDescription, details: nil))
+            } else {
+              result(nil)
+            }
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
   }
 }
@@ -295,8 +354,19 @@ enum VideoEditChannel {
       case "trim":
         let startMs = args["startMs"] as? Int ?? 0
         let endMs = args["endMs"] as? Int ?? 0
+        // Stickers: a silent copy (only the video track).
+        var source: AVAsset = asset
+        if args["mute"] as? Bool == true {
+          let silent = AVMutableComposition()
+          if let v = asset.tracks(withMediaType: .video).first,
+             let t = silent.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            try? t.insertTimeRange(CMTimeRange(start: .zero, duration: asset.duration), of: v, at: .zero)
+            t.preferredTransform = v.preferredTransform
+          }
+          source = silent
+        }
         guard endMs > startMs,
-              let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+              let export = AVAssetExportSession(asset: source, presetName: AVAssetExportPresetPassthrough) else {
           result(FlutterError(code: "bad_range", message: "Invalid trim range", details: nil))
           return
         }
@@ -313,6 +383,40 @@ enum VideoEditChannel {
               result(out.path)
             } else {
               result(FlutterError(code: "trim_failed", message: export.error?.localizedDescription ?? "Trim failed", details: nil))
+            }
+          }
+        }
+      case "compress":
+        // Smaller copy for uploading (Settings > Storage and data). The built-in
+        // presets pick the size: short edge 480 -> 640x480, else 1280x720.
+        let height = args["height"] as? Int ?? 720
+        guard let track = asset.tracks(withMediaType: .video).first else {
+          result(FlutterError(code: "compress_failed", message: "No video track", details: nil))
+          return
+        }
+        let natural = track.naturalSize.applying(track.preferredTransform)
+        let shortEdge = min(abs(natural.width), abs(natural.height))
+        // Already small: send as it is.
+        if Int(shortEdge) <= height {
+          result(path)
+          return
+        }
+        let wanted = height <= 480 ? AVAssetExportPreset640x480 : AVAssetExportPreset1280x720
+        let preset = AVAssetExportSession.exportPresets(compatibleWith: asset).contains(wanted) ? wanted : AVAssetExportPresetMediumQuality
+        guard let export = AVAssetExportSession(asset: asset, presetName: preset) else {
+          result(FlutterError(code: "compress_failed", message: "Could not compress the video", details: nil))
+          return
+        }
+        let out = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cmp_\(UUID().uuidString).mp4")
+        export.outputURL = out
+        export.outputFileType = .mp4
+        export.shouldOptimizeForNetworkUse = true
+        export.exportAsynchronously {
+          DispatchQueue.main.async {
+            if export.status == .completed {
+              result(out.path)
+            } else {
+              result(FlutterError(code: "compress_failed", message: export.error?.localizedDescription ?? "Could not compress the video", details: nil))
             }
           }
         }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../../security/widgets/security_widgets.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -110,10 +111,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!companion)
         const _Item(
           Icons.lock_outline_rounded,
-          'Privacy',
+          'Privacy centre',
           Routes.privacy,
-          keywords: 'blocked last seen',
+          keywords: 'privacy blocked last seen encryption data permissions who can message two-step security',
         ),
+      const _Item(
+        Icons.star_outline_rounded,
+        'Starred messages',
+        Routes.starred,
+        keywords: 'saved bookmark favourite',
+      ),
       const _Item(
         Icons.chat_outlined,
         'Chats',
@@ -134,10 +141,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           keywords: 'keep save messages backup 72 hours',
         ),
       const _Item(
+        Icons.auto_awesome_outlined,
+        "What's new",
+        Routes.whatsNew,
+        keywords: 'new features updates release',
+      ),
+      const _Item(
         Icons.swap_vert_rounded,
         'Storage and data',
         Routes.storage,
-        keywords: 'cache',
+        keywords: 'cache data video calls quality',
+      ),
+      const _Item(
+        Icons.data_usage_rounded,
+        'My ChitChat usage',
+        Routes.usage,
+        keywords: 'data used saved storage messages calls minutes statistics',
       ),
     ];
 
@@ -198,6 +217,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       setState(() => _query = v.trim().toLowerCase()),
                 ),
               ),
+            if (_query.isEmpty && !companion) const SliverToBoxAdapter(child: SecurityAlertBanner()),
             if (_query.isEmpty)
               SliverToBoxAdapter(
                 child: Padding(

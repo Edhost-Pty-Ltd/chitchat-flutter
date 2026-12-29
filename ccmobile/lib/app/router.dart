@@ -1,3 +1,13 @@
+import '../features/settings/screens/usage_screen.dart';
+import '../features/personalisation/screens/app_icon_screen.dart';
+import '../features/personalisation/screens/profile_style_screen.dart';
+import '../features/personalisation/screens/chat_background_screen.dart';
+import '../features/personalisation/screens/chat_style_screen.dart';
+import '../features/personalisation/screens/notification_sounds_screen.dart';
+import '../features/personalisation/screens/theme_gallery_screen.dart';
+import '../core/whats_new/whats_new_sheet.dart';
+
+import 'package:cloud_firestore/cloud_firestore.dart' hide Order;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,8 +32,11 @@ import '../features/calls/screens/call_screen.dart';
 import '../features/calls/screens/calls_screen.dart';
 import '../features/chats/screens/chat_info_screen.dart';
 import '../features/chats/screens/chat_media_screen.dart';
+import '../features/chats/screens/message_import_screen.dart';
 import '../features/chats/screens/chat_screen.dart';
+import '../features/chats/domain/chat_models.dart';
 import '../features/chats/screens/chats_screen.dart';
+import '../features/calls/screens/call_link_screen.dart';
 import '../features/chats/screens/join_group_screen.dart';
 import '../features/chats/screens/new_group_screen.dart';
 import '../features/contacts/screens/new_chat_screen.dart';
@@ -36,8 +49,14 @@ import '../features/settings/screens/account_screen.dart';
 import '../features/settings/screens/preferences_screens.dart';
 import '../features/settings/screens/privacy_screen.dart';
 import '../features/settings/screens/chat_history_screen.dart';
+import '../features/chats/screens/starred_messages_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
 import '../features/security/screens/pin_settings_screen.dart';
+import '../features/security/screens/two_step_screen.dart';
+import '../features/security/screens/security_activity_screen.dart';
+import '../features/security/screens/account_recovery_screen.dart';
+import '../features/settings/screens/encryption_screen.dart';
+import '../features/settings/screens/data_permissions_screen.dart';
 import '../features/business/screens/subscription_screen.dart';
 import '../features/business/screens/checkout_screen.dart';
 import '../features/business/screens/order_tracking_screen.dart';
@@ -79,8 +98,11 @@ String? _deepLink(Uri uri) {
   ];
   if (segments.length == 2 && segments[0] == 'join')
     return Routes.joinGroup(segments[1]);
+  if (segments.length == 2 && segments[0] == 'call')
+    return Routes.callLink(segments[1]);
   // meet/<id> (app links) and meeting/<id> (meet.mychitchat.co.za invitations).
-  if (segments.length == 2 && (segments[0] == 'meet' || segments[0] == 'meeting'))
+  if (segments.length == 2 &&
+      (segments[0] == 'meet' || segments[0] == 'meeting'))
     return Routes.meeting(segments[1]);
   if (segments.length == 2 && segments[0] == 'user')
     return Routes.user(segments[1]);
@@ -167,7 +189,19 @@ GoRouter buildAppRouter(Ref ref) {
         GoRoute(
           path: Routes.chats,
           builder: (_, _) => const ChatsScreen(),
-          routes: [modal('archived', (_) => const ChatsScreen(archived: true))],
+          routes: [
+            modal('archived', (_) => const ChatsScreen(archived: true)),
+            // A group invite link: a sheet over the chat list.
+            GoRoute(
+              path: 'join/:code',
+              parentNavigatorKey: _rootKey,
+              pageBuilder: (c, s) => adaptiveSheetPage(
+                c,
+                s,
+                JoinGroupSheet(code: s.pathParameters['code']!),
+              ),
+            ),
+          ],
         ),
       ],
     ),
@@ -186,15 +220,39 @@ GoRouter buildAppRouter(Ref ref) {
           builder: (_, _) => const SettingsScreen(),
           routes: [
             modal('profile', (_) => const EditProfileScreen()),
+            modal('profile/style', (_) => const ProfileStyleScreen()),
             modal('account', (_) => const AccountScreen()),
             modal('account/change-number', (_) => const ChangeNumberScreen()),
             modal('privacy', (_) => const PrivacyScreen()),
             modal('privacy/blocked', (_) => const BlockedScreen()),
+            modal('privacy/encryption', (_) => const EncryptionScreen()),
+            modal('privacy/data', (_) => const DataPermissionsScreen()),
+            modal('security-activity', (_) => const SecurityActivityScreen()),
+            modal('account/two-step', (_) => const TwoStepScreen()),
+            modal('account/recovery', (_) => const AccountRecoveryScreen()),
             modal('notifications', (_) => const NotificationsScreen()),
             modal('appearance', (_) => const AppearanceScreen()),
+            modal('appearance/themes', (_) => const ThemeGalleryScreen()),
+            modal('appearance/chat-style', (_) => const ChatStyleScreen()),
+            modal(
+              'appearance/backgrounds',
+              (_) => const ChatBackgroundScreen(),
+            ),
+            modal('appearance/app-icon', (_) => const AppIconScreen()),
+            modal(
+              'notifications/sounds',
+              (_) => const NotificationSoundsScreen(),
+            ),
             modal('storage', (_) => const StorageScreen()),
+            modal('usage', (_) => const MyUsageScreen()),
             modal('chat-history', (_) => const ChatHistoryScreen()),
+            modal(
+              'starred',
+              (s) =>
+                  StarredMessagesScreen(chatId: s.uri.queryParameters['chat']),
+            ),
             modal('about', (_) => const AboutScreen()),
+            modal('whats-new', (_) => const WhatsNewScreen()),
             modal('linked-devices', (_) => const LinkedDevicesScreen()),
             modal('security', (_) => const PinSettingsScreen()),
             modal('subscription', (_) => const SubscriptionScreen()),
@@ -307,19 +365,69 @@ GoRouter buildAppRouter(Ref ref) {
                 ChatInfoScreen(chatId: s.pathParameters['chatId']!),
           ),
           GoRoute(
+            path: 'theme',
+            builder: (_, s) =>
+                ChatStyleScreen(chatId: s.pathParameters['chatId']!),
+          ),
+          GoRoute(
+            path: 'background',
+            builder: (_, s) =>
+                ChatBackgroundScreen(chatId: s.pathParameters['chatId']!),
+          ),
+          GoRoute(
+            path: 'sound',
+            builder: (_, s) =>
+                NotificationSoundsScreen(chatId: s.pathParameters['chatId']!),
+          ),
+          GoRoute(
             path: 'media',
             builder: (_, s) =>
                 ChatMediaScreen(chatId: s.pathParameters['chatId']!),
+          ),
+          GoRoute(
+            path: 'import',
+            builder: (_, s) {
+              final chatId = s.pathParameters['chatId']!;
+              final chat = s.extra as ChatInfo?;
+              return chat != null
+                  ? MessageImportScreen(chat: chat)
+                  : FutureBuilder<ChatInfo?>(
+                      future: FirebaseFirestore.instance
+                          .doc('chats/$chatId')
+                          .get()
+                          .then((d) => d.exists ? ChatInfo.fromDoc(d) : null),
+                      builder: (_, snap) => snap.hasData && snap.data != null
+                          ? MessageImportScreen(chat: snap.data!)
+                          : const Scaffold(
+                              body: Center(child: CircularProgressIndicator()),
+                            ),
+                    );
+            },
           ),
         ],
       ),
       GoRoute(
         path: '/user/:uid',
-        pageBuilder: (c, s) => adaptiveModalPage(c, s, UserProfileScreen(uid: s.pathParameters['uid']!)),
+        pageBuilder: (c, s) => adaptiveModalPage(
+          c,
+          s,
+          UserProfileScreen(uid: s.pathParameters['uid']!),
+        ),
       ),
       GoRoute(
         path: '/join/:code',
-        builder: (_, s) => JoinGroupScreen(code: s.pathParameters['code']!),
+        // Links (https://mychitchat.co.za/join/<code>, chitchat://join/<code>)
+        // open the invite sheet over the chat list.
+        redirect: (_, s) => '${Routes.chats}/join/${s.pathParameters['code']!}',
+      ),
+      GoRoute(
+        path: '/calllink/:code',
+        parentNavigatorKey: _rootKey,
+        pageBuilder: (c, s) => adaptiveSheetPage(
+          c,
+          s,
+          CallLinkSheet(code: s.pathParameters['code']!),
+        ),
       ),
       GoRoute(
         path: '/meet/:id',
@@ -335,7 +443,8 @@ GoRouter buildAppRouter(Ref ref) {
         // that can be dragged around; phones: the full-screen call.
         pageBuilder: (c, s) {
           final call = CallScreen(callId: s.pathParameters['callId']!);
-          if (!usesModalSheets(c)) return MaterialPage(key: s.pageKey, child: call);
+          if (!usesModalSheets(c))
+            return MaterialPage(key: s.pageKey, child: call);
           return CustomTransitionPage(
             key: s.pageKey,
             opaque: false,
@@ -345,7 +454,9 @@ GoRouter buildAppRouter(Ref ref) {
             transitionsBuilder: (_, a, _, child) => FadeTransition(
               opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
               child: ScaleTransition(
-                scale: Tween(begin: 0.96, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+                scale: Tween(begin: 0.96, end: 1.0).animate(
+                  CurvedAnimation(parent: a, curve: Curves.easeOutCubic),
+                ),
                 child: child,
               ),
             ),
@@ -359,7 +470,8 @@ GoRouter buildAppRouter(Ref ref) {
       ),
       GoRoute(
         path: Routes.contacts,
-        pageBuilder: (c, s) => adaptiveModalPage(c, s, NewChatScreen(callMode: s.extra == 'call')),
+        pageBuilder: (c, s) =>
+            adaptiveModalPage(c, s, NewChatScreen(callMode: s.extra == 'call')),
       ),
       GoRoute(
         path: Routes.newGroup,

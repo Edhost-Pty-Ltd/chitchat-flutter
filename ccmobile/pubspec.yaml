@@ -168,3 +168,5 @@ flutter:
     - assets/branding/messenger/
     - assets/clients/client-a/
     - assets/images/
+    - assets/sounds/
+    - assets/icons/

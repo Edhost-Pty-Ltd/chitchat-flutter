@@ -84,8 +84,21 @@ void showSnack(BuildContext context, String message, {bool error = false}) {
     );
 }
 
-void showError(BuildContext context, Object error) =>
-    showSnack(context, AppException.from(error).message, error: true);
+void showError(BuildContext context, Object error) {
+  final e = AppException.from(error);
+  // Privacy > Who can message me refused a new chat: say so plainly, not as a glitch.
+  if (e.detailCode == 'MESSAGES_CONTACTS_ONLY' || e.detailCode == 'MESSAGES_NOBODY') {
+    showAlert(
+      context,
+      title: "Can't start this chat",
+      message: e.detailCode == 'MESSAGES_NOBODY'
+          ? '${e.message}. Their privacy settings do not allow new chats right now.'
+          : '${e.message}. Ask them to add your number to their contacts, then try again.',
+    );
+    return;
+  }
+  showSnack(context, e.message, error: true);
+}
 
 /// Run an async action with a blocking progress dialog; shows the error if it fails.
 Future<T?> runWithProgress<T>(

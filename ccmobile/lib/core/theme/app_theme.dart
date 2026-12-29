@@ -4,23 +4,28 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/brand_config.dart';
+import 'accent_palettes.dart';
 import 'app_colors.dart';
 import 'app_spacing.dart';
 
 /// Light (primary) and dark themes built from the brand colours.
 abstract final class AppTheme {
-  static ThemeData light(BrandConfig brand) => _build(brand, Brightness.light);
-  static ThemeData dark(BrandConfig brand) => _build(brand, Brightness.dark);
+  static ThemeData light(BrandConfig brand, {AccentPalette? palette}) => _build(brand, Brightness.light, palette);
+  static ThemeData dark(BrandConfig brand, {AccentPalette? palette}) => _build(brand, Brightness.dark, palette);
 
-  static ThemeData _build(BrandConfig brand, Brightness brightness) {
+  static ThemeData _build(BrandConfig brand, Brightness brightness, AccentPalette? palette) {
     final dark = brightness == Brightness.dark;
+    // An accent theme (Settings > Appearance) replaces the brand colours.
+    final primary = palette?.primary ?? brand.primary;
+    final accent = palette?.accent ?? brand.accent;
+    final onBrand = palette == null ? Colors.white : readableOn(dark ? accent : primary);
     final scheme = ColorScheme.fromSeed(
-      seedColor: brand.primary,
+      seedColor: primary,
       brightness: brightness,
-      primary: dark ? brand.accent : brand.primary,
-      onPrimary: Colors.white,
-      secondary: brand.accent,
-      onSecondary: Colors.white,
+      primary: dark ? accent : primary,
+      onPrimary: onBrand,
+      secondary: accent,
+      onSecondary: palette == null ? Colors.white : readableOn(accent),
       surface: dark ? AppColors.surfaceDark : AppColors.surface,
       onSurface: dark ? AppColors.textDark : AppColors.text,
       onSurfaceVariant: dark
@@ -42,6 +47,7 @@ abstract final class AppTheme {
       useMaterial3: true,
       colorScheme: scheme,
       brightness: brightness,
+      extensions: [BrandColors(primary: primary, accent: accent)],
       // Each platform's own navigation motion: iOS slide with edge swipe-back,
       // Android predictive back.
       pageTransitionsTheme: const PageTransitionsTheme(
@@ -54,7 +60,7 @@ abstract final class AppTheme {
       // Cupertino widgets (switches, pickers, action sheets) follow the brand.
       cupertinoOverrideTheme: CupertinoThemeData(
         brightness: brightness,
-        primaryColor: dark ? brand.accent : brand.primary,
+        primaryColor: dark ? accent : primary,
       ),
     );
     final ios = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
@@ -187,8 +193,8 @@ abstract final class AppTheme {
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         // Navy disappears on the dark background, so dark mode uses the accent.
-        backgroundColor: dark ? brand.accent : brand.primary,
-        foregroundColor: Colors.white,
+        backgroundColor: dark ? accent : primary,
+        foregroundColor: onBrand,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.lg),
         ),

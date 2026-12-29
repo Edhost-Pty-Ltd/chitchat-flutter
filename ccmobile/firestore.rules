@@ -28,11 +28,35 @@ service cloud.firestore {
     function isCompanion() { return signedIn() && request.auth.token.get('companion', false) == true; }
     function registered() { return signedIn() && exists(/databases/$(database)/documents/users/$(me())); }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    // users/{uid}.look: profile effect, header theme and animated photo.
+    function validLook(l, uid) {
+      return l is map
+        && l.keys().hasOnly(['effect', 'theme', 'video'])
+        && l.get('effect', 'none') in ['none', 'aurora', 'pulse', 'orbit', 'sparkle']
+        && (l.get('theme', null) == null || l.theme in ['ocean', 'emerald', 'sunset', 'rose', 'violet', 'graphite', 'gold', 'midnight'])
+        && (l.get('video', null) == null || (l.video is string && l.video.matches('^avatars/' + uid + '/[^/]+$')));
+    }
     function onlyChanged(keys) { return changed().hasOnly(keys); }
     function chatDoc(chatId) { return get(/databases/$(database)/documents/chats/$(chatId)).data; }
     function isMember(chatId) { return signedIn() && me() in chatDoc(chatId).members; }
     function str(v, max) { return v is string && v.size() <= max; }
     function optStr(v, max) { return v == null || str(v, max); }
+
+    // A poll as a member may create it (a message's `poll`, or a scheduled
+    // one). `from` is the time it opens: voting closes after it, 30 days at most.
+    // Results are not written here: functions keep `pollTally` on the message.
+    function validPoll(p, from) {
+      return p is map
+        && p.keys().hasOnly(['question', 'multiple', 'options', 'anonymous', 'ranked', 'closesAt'])
+        && p.keys().hasAll(['question', 'options'])
+        && str(p.question, 300) && p.question.size() > 0
+        && p.options is list && p.options.size() >= 2 && p.options.size() <= 12
+        && p.get('multiple', false) is bool && p.get('anonymous', false) is bool && p.get('ranked', false) is bool
+        // Ranking replaces ticking several.
+        && !(p.get('ranked', false) == true && p.get('multiple', false) == true)
+        && (p.get('closesAt', null) == null
+            || (p.closesAt is timestamp && p.closesAt > from && p.closesAt <= from + duration.value(30, 'd')));
+    }
 
     // ── App configuration (maintenance, minimum versions) ──
     match /appConfig/{doc} {
@@ -45,7 +69,8 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create, delete: if false; // completeRegistration / deleteAccount
       allow update: if isMe(uid) && !isCompanion()
-        && onlyChanged(['displayName', 'displayNameLower', 'firstName', 'lastName', 'about', 'photoPath', 'business', 'privacyPublic', 'updatedAt'])
+        && onlyChanged(['displayName', 'displayNameLower', 'firstName', 'lastName', 'about', 'photoPath', 'business', 'privacyPublic', 'look', 'updatedAt'])
+        && (!('look' in changed()) || validLook(request.resource.data.look, uid))
         && str(request.resource.data.displayName, 100) && request.resource.data.displayName.size() > 0
         && optStr(request.resource.data.get('about', null), 500)
         && (request.resource.data.get('photoPath', null) == null || request.resource.data.photoPath.matches('^avatars/' + uid + '/.+'))
@@ -64,11 +89,82 @@ service cloud.firestore {
           && request.resource.data.noticesSent == [];
       }
 
+      // Starred messages: a private copy of the message text, kept after the
+      // server deletes the original (72 hours). Only I read or change it.
+      match /starred/{messageId} {
+        allow read, delete: if isMe(uid);
+        allow create, update: if isMe(uid)
+          && request.resource.data.keys().hasOnly(['chatId', 'messageId', 'senderId', 'type', 'text', 'media', 'createdAt', 'starredAt'])
+          && request.resource.data.keys().hasAll(['chatId', 'messageId', 'senderId', 'type', 'starredAt'])
+          && str(request.resource.data.chatId, 128) && request.resource.data.messageId == messageId
+          && str(request.resource.data.senderId, 128) && str(request.resource.data.type, 32)
+          && optStr(request.resource.data.get('text', null), 8192)
+          && (request.resource.data.get('media', null) == null
+              || (request.resource.data.media is map
+                  && request.resource.data.media.keys().hasOnly(['fileName', 'mimeType', 'size', 'durationMs'])))
+          && (request.resource.data.get('createdAt', null) == null || request.resource.data.createdAt is timestamp)
+          && request.resource.data.starredAt == request.time;
+      }
+      // My sticker collection (files in Storage at stickers/{uid}/). Only I
+      // read or change it; chat members read the files through the message.
+      match /stickers/{stickerId} {
+        allow read, delete: if isMe(uid);
+        allow create: if isMe(uid) && !isCompanion()
+          && request.resource.data.keys().hasOnly(['path', 'kind', 'width', 'height', 'startMs', 'endMs', 'createdAt'])
+          && str(request.resource.data.path, 300) && request.resource.data.path.matches('^stickers/' + uid + '/[^/]+$')
+          && request.resource.data.kind in ['image', 'video']
+          && request.resource.data.width is int && request.resource.data.width > 0 && request.resource.data.width <= 4096
+          && request.resource.data.height is int && request.resource.data.height > 0 && request.resource.data.height <= 4096
+          && request.resource.data.get('startMs', 0) is int && request.resource.data.get('endMs', 0) is int
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+      }
+
       match /private/{doc} {
         allow read: if isMe(uid);
         // private/face is written by confirmFaceVerification only, and
         // private/plan by setBusinessPlan (plans.service.ts).
-        allow write: if isMe(uid) && !isCompanion() && doc != 'face' && doc != 'plan';
+        allow write: if isMe(uid) && !isCompanion() && doc != 'face' && doc != 'plan' && doc != 'closeFriends';
+      }
+      // Close friends: a named list for statuses, kept apart from the status
+      // privacy lists. Statuses posted to it are checked against it below.
+      match /private/closeFriends {
+        allow read: if isMe(uid);
+        allow write: if isMe(uid) && !isCompanion()
+          && request.resource.data.keys().hasOnly(['uids', 'updatedAt'])
+          && request.resource.data.uids is list && request.resource.data.uids.size() <= 500
+          && request.resource.data.updatedAt == request.time;
+      }
+      // Statuses to post later (media is already uploaded). functions
+      // publishScheduledStatuses creates the real status at publishAt.
+      match /scheduledStatuses/{schedId} {
+        allow read, delete: if isMe(uid);
+        allow create: if isMe(uid) && !isCompanion()
+          && request.resource.data.keys().hasOnly(['ownerId', 'ownerName', 'type', 'text', 'mediaPath', 'thumbPath', 'overlayPath', 'caption',
+                                                   'backgroundColor', 'textColor', 'durationMs', 'muted', 'mentions', 'mentionNames',
+                                                   'viewers', 'audience', 'closeFriends', 'allowReshare', 'interactives',
+                                                   'audioPath', 'audioName', 'audioStartMs', 'audioMs', 'publishAt', 'createdAt'])
+          && request.resource.data.keys().hasAll(['ownerId', 'type', 'viewers', 'publishAt', 'createdAt'])
+          && request.resource.data.ownerId == uid
+          && request.resource.data.type in ['image', 'video', 'text', 'voice']
+          && request.resource.data.viewers is list && request.resource.data.viewers.size() <= 5000
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.publishAt is timestamp
+          && request.resource.data.publishAt > request.time
+          && request.resource.data.publishAt <= request.time + duration.value(30, 'd')
+          && (request.resource.data.get('mediaPath', null) == null
+              || request.resource.data.mediaPath.matches('^statuses/' + uid + '/.+'))
+          && (request.resource.data.get('audioPath', null) == null
+              || request.resource.data.audioPath.matches('^statuses/' + uid + '/.+'))
+          && (request.resource.data.get('interactives', null) == null
+              || (request.resource.data.interactives is list && request.resource.data.interactives.size() <= 8))
+          && optStr(request.resource.data.get('caption', null), 700)
+          && optStr(request.resource.data.get('text', null), 700);
+        // Only the time can change (edit time); the content stays.
+        allow update: if isMe(uid) && !isCompanion() && onlyChanged(['publishAt'])
+          && request.resource.data.publishAt is timestamp
+          && request.resource.data.publishAt > request.time
+          && request.resource.data.publishAt <= request.time + duration.value(30, 'd');
       }
 
       match /devices/{deviceId} {
@@ -112,6 +208,12 @@ service cloud.firestore {
       match /linkedDevices/{deviceId} { allow read: if isMe(uid); allow write: if false; }
 
       match /peers/{otherUid} { allow read: if isMe(uid); allow write: if false; }
+      // Who has me in their phone book (matchContacts writes it): decides who may start a chat under
+      // Privacy > Who can message me. Never readable from the app.
+      match /phoneContacts/{otherUid} { allow read, write: if false; }
+      // Two-step verification state and the security log (functions write both).
+      match /security/{doc} { allow read: if isMe(uid); allow write: if false; }
+      match /securityEvents/{eventId} { allow read: if isMe(uid); allow write: if false; }
       match /stats/{doc} { allow read: if isMe(uid); allow write: if false; }
       match /profileViews/{id} { allow read, write: if false; }
 
@@ -290,10 +392,45 @@ service cloud.firestore {
         function validPayload() {
           return newMsg().keys().hasOnly(['senderId', 'type', 'subtype', 'text', 'media', 'replyTo', 'forwarded',
                                           'location', 'contact', 'poll', 'catalogItem', 'order', 'statusReply',
-                                          'mentions', 'createdAt', 'deliveredTo', 'readBy', 'reactions', 'viewOnce', 'albumId', 'tasks', 'reminder'])
+                                          'mentions', 'createdAt', 'deliveredTo', 'readBy', 'reactions', 'viewOnce', 'albumId', 'tasks', 'reminder', 'sticker', 'gif'])
             && optStr(newMsg().get('albumId', null), 64)
-            && (newMsg().get('viewOnce', null) == null || (newMsg().viewOnce == true && newMsg().type == 'voice'))
-            && newMsg().type in ['text', 'image', 'video', 'voice', 'file', 'location', 'contact', 'poll', 'catalog', 'order', 'tasks', 'reminder']
+            && (newMsg().get('viewOnce', null) == null
+                || (newMsg().viewOnce == true
+                    // Voice notes, and a single photo or video (never part of an album).
+                    && (newMsg().type == 'voice'
+                        || (newMsg().type in ['image', 'video'] && newMsg().get('albumId', null) == null))))
+            && newMsg().type in ['text', 'image', 'video', 'voice', 'file', 'location', 'contact', 'poll', 'catalog', 'order', 'tasks', 'reminder', 'sticker', 'gif']
+            // Sticker: a file from someone's stickers/ folder, shown without a
+            // bubble. Nothing else rides along.
+            && (newMsg().get('sticker', null) == null || newMsg().type == 'sticker')
+            && (newMsg().type != 'sticker' || (newMsg().get('subtype', null) == null
+                && newMsg().get('media', null) == null && newMsg().get('text', null) == null
+                && newMsg().sticker is map
+                && (
+                  // A built-in pack sticker: drawn on each phone from {pack, id}.
+                  (newMsg().sticker.keys().hasOnly(['pack', 'id']) && newMsg().sticker.keys().hasAll(['pack', 'id'])
+                    && str(newMsg().sticker.get('pack', null), 24) && newMsg().sticker.pack.matches('^[a-z0-9_]+$')
+                    && str(newMsg().sticker.get('id', null), 24) && newMsg().sticker.id.matches('^[a-z0-9_]+$'))
+                  || (newMsg().sticker.keys().hasOnly(['path', 'kind', 'w', 'h', 'startMs', 'endMs'])
+                    && str(newMsg().sticker.get('path', null), 300) && newMsg().sticker.path.matches('^stickers/[^/]+/[^/]+$')
+                    && newMsg().sticker.get('kind', null) in ['image', 'video']
+                    && newMsg().sticker.get('w', null) is int && newMsg().sticker.w > 0 && newMsg().sticker.w <= 4096
+                    && newMsg().sticker.get('h', null) is int && newMsg().sticker.h > 0 && newMsg().sticker.h <= 4096
+                    && newMsg().sticker.get('startMs', 0) is int && newMsg().sticker.get('endMs', 0) is int)
+                )))
+            // GIF: a Tenor file (https, Tenor's media hosts only), shown without a bubble.
+            && (newMsg().get('gif', null) == null || newMsg().type == 'gif')
+            && (newMsg().type != 'gif' || (newMsg().get('subtype', null) == null
+                && newMsg().get('media', null) == null && newMsg().get('text', null) == null
+                && newMsg().gif is map
+                && newMsg().gif.keys().hasOnly(['url', 'previewUrl', 'w', 'h', 'provider', 'id'])
+                && newMsg().gif.keys().hasAll(['url', 'previewUrl', 'w', 'h', 'provider'])
+                && newMsg().gif.provider == 'tenor'
+                && str(newMsg().gif.url, 500) && newMsg().gif.url.matches('^https://(media|media1|c)[.]tenor[.]com/[^ ]+$')
+                && str(newMsg().gif.previewUrl, 500) && newMsg().gif.previewUrl.matches('^https://(media|media1|c)[.]tenor[.]com/[^ ]+$')
+                && newMsg().gif.w is int && newMsg().gif.w > 0 && newMsg().gif.w <= 4096
+                && newMsg().gif.h is int && newMsg().gif.h > 0 && newMsg().gif.h <= 4096
+                && optStr(newMsg().gif.get('id', null), 100)))
             // Shared reminder: a title, an optional note, a time within a year
             // (functions add it to everyone's reminders).
             && (newMsg().get('reminder', null) == null || newMsg().type == 'reminder')
@@ -316,8 +453,7 @@ service cloud.firestore {
             && (newMsg().get('media', null) == null
                 || (newMsg().media.path is string && newMsg().media.path.matches('^chats/' + chatId + '/.+')))
             && (newMsg().type != 'text' || (newMsg().text is string && newMsg().text.size() > 0))
-            && (newMsg().get('poll', null) == null
-                || (newMsg().poll.options is list && newMsg().poll.options.size() >= 2 && newMsg().poll.options.size() <= 12))
+            && (newMsg().get('poll', null) == null || (newMsg().type == 'poll' && validPoll(newMsg().poll, request.time)))
             && (newMsg().get('mentions', null) == null || (newMsg().mentions is list && newMsg().mentions.size() <= 50));
         }
         function maySend() {
@@ -357,7 +493,7 @@ service cloud.firestore {
           // receipts setting, WhatsApp).
           || (onlyChanged(['playedBy']) && resource.data.type == 'voice' && resource.data.senderId != me()
             && newReceipt('playedBy'))
-          // A recipient played a view-once voice note (once: the key is new).
+          // A recipient opened a view-once voice note, photo or video (once: the key is new).
           || (onlyChanged(['openedBy']) && resource.data.get('viewOnce', false) == true
             && resource.data.senderId != me() && ownKeyOnly('openedBy')
             && !(me() in resource.data.get('openedBy', {}))
@@ -379,22 +515,54 @@ service cloud.firestore {
             && request.resource.data.edited == true && request.resource.data.editedAt == request.time)
           // Sender deletes for everyone: content is wiped, the row stays as a tombstone.
           || (resource.data.senderId == me()
-            && onlyChanged(['deletedForEveryone', 'deletedAt', 'text', 'media', 'location', 'contact', 'poll', 'catalogItem', 'order', 'replyTo', 'reminder'])
+            && onlyChanged(['deletedForEveryone', 'deletedAt', 'text', 'media', 'sticker', 'gif', 'location', 'contact', 'poll', 'catalogItem', 'order', 'replyTo', 'reminder'])
             && request.resource.data.deletedForEveryone == true && request.resource.data.deletedAt == request.time
             && request.resource.data.get('text', null) == null && request.resource.data.get('media', null) == null)
         );
 
+        // Votes. Anonymous polls: each member reads only their own vote; the
+        // counts come from `pollTally` on the message (onPollVoteWritten).
+        // Voting stops at poll.closesAt; ranked polls store the order chosen.
         match /votes/{voterUid} {
-          allow read: if isMember(chatId);
+          function pollMsg() { return get(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId)).data; }
+          function pollOf() { return pollMsg().get('poll', {}); }
+          function voteOpen() {
+            return pollOf().get('closesAt', null) == null || request.time < pollOf().closesAt;
+          }
+          function validBallot() {
+            return request.resource.data.keys().hasOnly(['optionIds', 'votedAt'])
+              && request.resource.data.optionIds is list
+              && request.resource.data.optionIds.size() <= pollOf().options.size()
+              && request.resource.data.optionIds.toSet().size() == request.resource.data.optionIds.size()
+              && request.resource.data.optionIds.hasOnly(['o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8', 'o9', 'o10', 'o11'])
+              && (request.resource.data.optionIds.size() <= 1 || pollOf().get('multiple', false) == true || pollOf().get('ranked', false) == true)
+              && request.resource.data.votedAt == request.time;
+          }
+          allow read: if isMember(chatId) && (voterUid == me() || pollOf().get('anonymous', false) != true);
           allow write: if isMember(chatId) && voterUid == me()
-            && (request.resource == null
-              || (request.resource.data.keys().hasOnly(['optionIds', 'votedAt'])
-                && request.resource.data.optionIds is list && request.resource.data.optionIds.size() <= 12
-                && request.resource.data.votedAt == request.time));
+            && pollMsg().get('poll', null) != null && pollMsg().get('deletedForEveryone', false) != true
+            && voteOpen()
+            && (request.resource == null || validBallot());
         }
       }
+      // Polls waiting to be posted (functions publishScheduledPolls). Only the
+      // person who scheduled one sees it, and they can cancel it.
+      match /scheduled/{scheduledId} {
+        allow read, delete: if isMember(chatId) && resource.data.senderId == me();
+        allow create: if isMember(chatId) && registered() && !isCompanion()
+          && request.resource.data.keys().hasOnly(['senderId', 'type', 'poll', 'sendAt', 'createdAt'])
+          && request.resource.data.senderId == me() && request.resource.data.type == 'poll'
+          && request.resource.data.sendAt is timestamp
+          && request.resource.data.sendAt > request.time + duration.value(30, 's')
+          && request.resource.data.sendAt <= request.time + duration.value(30, 'd')
+          && validPoll(request.resource.data.poll, request.resource.data.sendAt)
+          && request.resource.data.createdAt == request.time
+          && (chatDoc(chatId).type != 'group'
+              || chatDoc(chatId).get('settings', {}).get('onlyAdminsCanSend', false) == false
+              || me() in chatDoc(chatId).admins);
+        allow update: if false;
+      }
     }
-
     // ── Statuses (24 h). The owner lists who may see each one. ──
     match /statuses/{statusId} {
       function canView() {
@@ -411,8 +579,18 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['ownerId', 'ownerName', 'type', 'text', 'mediaPath', 'thumbPath', 'caption',
                                                  'backgroundColor', 'textColor', 'durationMs', 'viewers', 'audience',
                                                  'allowReshare', 'resharedFrom', 'createdAt', 'expiresAt',
-                                                 'overlayPath', 'muted', 'mentions', 'mentionNames'])
+                                                 'overlayPath', 'muted', 'mentions', 'mentionNames',
+                                                 'closeFriends', 'interactives', 'audioPath', 'audioName', 'audioStartMs', 'audioMs'])
         && request.resource.data.type in ['image', 'video', 'text', 'voice']
+        // Close friends: everyone who can see it is on my private list.
+        && (request.resource.data.get('closeFriends', false) == false
+            || (request.resource.data.closeFriends == true
+                && request.resource.data.viewers.toSet().difference(
+                     get(/databases/$(database)/documents/users/$(me())/private/closeFriends).data.uids.toSet()).size() == 0))
+        && (request.resource.data.get('interactives', null) == null
+            || (request.resource.data.interactives is list && request.resource.data.interactives.size() <= 8))
+        && (request.resource.data.get('audioPath', null) == null
+            || request.resource.data.audioPath.matches('^statuses/' + me() + '/' + statusId + '/.+'))
         && (request.resource.data.get('overlayPath', null) == null
             || request.resource.data.overlayPath.matches('^statuses/' + me() + '/' + statusId + '/.+'))
         && (request.resource.data.get('mentions', null) == null
@@ -460,6 +638,50 @@ service cloud.firestore {
           && optStr(request.resource.data.get('emoji', null), 16)
           && request.resource.data.at == request.time;
       }
+      // Poll sticker: one vote each, never changed. Counts per option are kept
+      // on the status (pollCounts) by functions, so viewers see live results
+      // without reading each other's votes; the owner reads who voted.
+      match /pollVotes/{uid} {
+        allow read: if signedIn() && (status().ownerId == me() || uid == me());
+        allow create: if viewerOfStatus() && uid == me() && !isCompanion()
+          && request.resource.data.keys().hasOnly(['stickerId', 'option', 'at', 'voterName'])
+          && request.resource.data.keys().hasAll(['stickerId', 'option', 'at'])
+          && str(request.resource.data.stickerId, 40)
+          && request.resource.data.option is int && request.resource.data.option >= 0 && request.resource.data.option < 4
+          && optStr(request.resource.data.get('voterName', null), 80)
+          && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+      // Question sticker: a private answer to the owner (a viewer may reword it).
+      match /answers/{uid} {
+        allow read: if signedIn() && (status().ownerId == me() || uid == me());
+        allow create, update: if viewerOfStatus() && uid == me() && !isCompanion()
+          && request.resource.data.keys().hasOnly(['stickerId', 'text', 'at', 'name'])
+          && request.resource.data.keys().hasAll(['stickerId', 'text', 'at'])
+          && str(request.resource.data.stickerId, 40)
+          && str(request.resource.data.text, 500) && request.resource.data.text.size() > 0
+          && optStr(request.resource.data.get('name', null), 80)
+          && request.resource.data.at == request.time;
+        allow delete: if signedIn() && uid == me();
+      }
+      // Link sticker taps: one doc per viewer with a running count.
+      match /linkTaps/{uid} {
+        allow read: if signedIn() && (status().ownerId == me() || uid == me());
+        allow create: if viewerOfStatus() && uid == me() && !isCompanion()
+          && request.resource.data.keys().hasOnly(['stickerId', 'taps', 'at'])
+          && request.resource.data.taps == 1 && request.resource.data.at == request.time
+          && str(request.resource.data.stickerId, 40);
+        allow update: if viewerOfStatus() && uid == me() && !isCompanion()
+          && onlyChanged(['taps', 'at'])
+          && request.resource.data.taps == resource.data.taps + 1 && request.resource.data.taps <= 1000
+          && request.resource.data.at == request.time;
+        allow delete: if false;
+      }
+      // Counters kept by functions (views, reactions, replies, taps, votes).
+      match /meta/{doc} {
+        allow read: if signedIn() && status().ownerId == me();
+        allow write: if false;
+      }
     }
 
     // ── Calls and meetings: functions write, participants read ──
@@ -469,6 +691,46 @@ service cloud.firestore {
       allow read: if signedIn() && (me() in resource.data.participants
         || me() in resource.data.get('ringingFor', []));
       allow write: if false;
+    }
+    // Call links: anyone signed in can read active links; only functions write.
+    match /callLinks/{code} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+    // anonSenders: who sent an anonymous message in a chat. Only the server
+    // writes these; nobody can read them from the app (privacy).
+    match /chats/{chatId}/anonSenders/{messageId} {
+      allow read, write: if false;
+    }
+    // Two-step verification tickets: functions write, the client reads its own.
+    match /twoStepTickets/{ticketHash} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+    // Mass-message track: spam detection, server only.
+    match /massMessageTrack/{doc} {
+      allow read, write: if false;
+    }
+    // Business verification requests: functions and staff only.
+    match /verificationRequests/{uid} {
+      allow read: if isMe(uid);
+      allow write: if false;
+    }
+    // Message import jobs (message transfer feature).
+    match /importJobs/{jobId} {
+      allow read: if signedIn() && resource.data.uid == me();
+      allow create: if registered() && !isCompanion()
+        && request.resource.data.uid == me()
+        && request.resource.data.keys().hasOnly(['uid', 'source', 'status', 'createdAt', 'messages'])
+        && request.resource.data.source in ['chitchat', 'whatsapp_txt']
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.messages is list
+        && request.resource.data.messages.size() <= 50000;
+      allow update: if isMe(resource.data.uid) && !isCompanion()
+        && onlyChanged(['status'])
+        && request.resource.data.status == 'cancelled';
+      allow delete: if isMe(resource.data.uid);
     }
     // ── Business teams (functions write; agents.service.ts) ──
     // My own team row, and my business's doc so the dashboard knows when the
@@ -534,7 +796,7 @@ service cloud.firestore {
         && request.resource.data.reporterId == me()
         && request.resource.data.reportedId != me()
         && request.resource.data.keys().hasOnly(['reporterId', 'reportedId', 'reason', 'chatId', 'messageId', 'details', 'createdAt', 'status'])
-        && request.resource.data.reason in ['spam', 'harassment', 'inappropriate', 'impersonation', 'other']
+        && request.resource.data.reason in ['scam', 'spam', 'harassment', 'inappropriate', 'impersonation', 'other']
         && request.resource.data.status == 'open'
         && request.resource.data.createdAt == request.time
         && optStr(request.resource.data.get('details', null), 1000);

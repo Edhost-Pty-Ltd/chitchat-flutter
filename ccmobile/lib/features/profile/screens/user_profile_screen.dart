@@ -1,13 +1,14 @@
+import '../../safety/chat_safety_banner.dart';
+import '../../personalisation/domain/profile_look.dart';
+import '../../personalisation/widgets/profile_avatar_stage.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ionicons/ionicons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
-
 import '../../status/widgets/status_avatar.dart';
 import 'package:url_launcher/url_launcher.dart';
-
 import '../../../app/brand_config.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/routing/routes.dart';
@@ -26,6 +27,8 @@ import '../../chats/data/presence_service.dart';
 import '../../chats/domain/chat_models.dart';
 import '../../chats/providers/chat_providers.dart';
 import '../../chats/screens/chats_screen.dart' show pickMuteDuration;
+import '../../chats/domain/disappearing.dart' show disappearLabel;
+import '../../chats/widgets/disappearing_sheet.dart';
 import '../../chats/widgets/report_sheet.dart';
 import '../../contacts/data/contacts_repository.dart';
 import '../../media/widgets/storage_image.dart';
@@ -392,6 +395,16 @@ class _BusinessProfilePageState extends ConsumerState<_BusinessProfilePage> {
                     ),
                     if (inbox != null)
                       _NavRow(
+                        icon: Ionicons.starOutline,
+                        title: 'Starred messages',
+                        divider: dividerCol,
+                        showDivider: true,
+                        onTap: () => context.push(Routes.starredIn(chatId)),
+                      ),
+                    if (inbox != null)
+                      _DisappearingNavRow(chatId: chatId, divider: dividerCol),
+                    if (inbox != null)
+                      _NavRow(
                         icon: inbox.isMuted
                             ? Ionicons.notificationsOffOutline
                             : Ionicons.notificationsOutline,
@@ -681,24 +694,33 @@ class _PersonalProfilePage extends ConsumerWidget {
         children: [
           // Header
           Container(
-            color: surface,
+            color: profile.look.theme == null ? surface : null,
+            decoration: profile.look.theme == null ? null : BoxDecoration(gradient: profile.look.theme!.gradient),
             padding: const EdgeInsets.fromLTRB(0, 24, 0, 20),
             child: Column(
               children: [
                 // Unseen statuses: blue ring, tap plays them; otherwise
                 // tap shows the photo full screen (drag down to close).
-                StatusAvatar(
-                  uid: profile.uid,
-                  name: name.isEmpty ? prettyPhone(profile.phoneNumber) : name,
-                  photoPath: profile.photoPath,
+                ProfileAvatarStage(
+                  look: profile.photoPath == null ? ProfileLook(effect: profile.look.effect, themeId: profile.look.themeId) : profile.look,
                   size: 100,
-                  heroTag: 'avatar-${profile.uid}',
+                  photoSize: ref.watch(hasUnseenStatusProvider(profile.uid)) ? 100 - 2 * 4.4 : 100,
+                  child: StatusAvatar(
+                    uid: profile.uid,
+                    name: name.isEmpty ? prettyPhone(profile.phoneNumber) : name,
+                    photoPath: profile.photoPath,
+                    size: 100,
+                    heroTag: 'avatar-${profile.uid}',
+                  ),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  name.isEmpty ? prettyPhone(profile.phoneNumber) : name,
+                NameWithBadge(
+                  name: name.isEmpty ? prettyPhone(profile.phoneNumber) : name,
+                  verified: profile.verifiedBusiness,
+                  badgeSize: 22,
                   style: theme.textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w700,
+                    color: profile.look.theme == null ? null : Colors.white,
                   ),
                 ),
                 if (profile.phoneNumber != null) ...[
@@ -835,6 +857,16 @@ class _PersonalProfilePage extends ConsumerWidget {
                         ? null
                         : () => context.push(Routes.chatMedia(chatId)),
                   ),
+                  if (inbox != null)
+                    _NavRow(
+                      icon: Ionicons.starOutline,
+                      title: 'Starred messages',
+                      divider: dividerCol,
+                      showDivider: true,
+                      onTap: () => context.push(Routes.starredIn(chatId)),
+                    ),
+                  if (inbox != null)
+                    _DisappearingNavRow(chatId: chatId, divider: dividerCol),
                   if (inbox != null)
                     _NavRow(
                       icon: inbox.isMuted
@@ -1120,11 +1152,13 @@ class _BusinessHero extends ConsumerWidget {
           height: 180,
           width: double.infinity,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF1A1A2E), Color(0xFF16213E), Color(0xFF0F3460)],
-            ),
+            // The owner's chosen header colour (Profile style), else the default.
+            gradient: profile.look.theme?.gradient ??
+                const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF1A1A2E), Color(0xFF16213E), Color(0xFF0F3460)],
+                ),
           ),
           child: hasCover
               ? StorageImage(
@@ -1148,14 +1182,22 @@ class _BusinessHero extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(16, 60, 16, 16),
           child: Column(
             children: [
-              Text(
-                name.isEmpty ? 'Business' : name,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      name.isEmpty ? 'Business' : name,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                  ),
+                  if (profile.verifiedBusiness) const Padding(padding: EdgeInsets.only(left: 6), child: BusinessVerifiedBadge(size: 24)),
+                ],
               ),
               if (profile.phoneNumber != null) ...[
                 const SizedBox(height: 2),
@@ -1391,6 +1433,28 @@ class _InfoRow extends StatelessWidget {
         ),
         if (showDivider) Divider(height: 1, indent: 50, color: divider),
       ],
+    );
+  }
+}
+
+/// "Disappearing messages" in a direct chat's contact info: the current timer, opens the picker.
+class _DisappearingNavRow extends ConsumerWidget {
+  const _DisappearingNavRow({required this.chatId, required this.divider});
+  final String chatId;
+  final Color divider;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(chatInfoProvider(chatId)).value;
+    final me = ref.watch(currentUidProvider);
+    if (info == null || me == null) return const SizedBox.shrink();
+    return _NavRow(
+      icon: Ionicons.timerOutline,
+      title: 'Disappearing messages',
+      trailing: disappearLabel(info.disappearAfterSec),
+      divider: divider,
+      showDivider: true,
+      onTap: () => showDisappearingSheet(context, ref, info: info, me: me),
     );
   }
 }

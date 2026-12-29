@@ -7,6 +7,7 @@ import '../../../core/routing/routes.dart';
 import '../../../core/widgets/avatar.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
+import '../domain/chat_models.dart';
 import '../providers/voice_playback.dart';
 import 'voice_note.dart' show VoicePlayback;
 
@@ -64,7 +65,7 @@ class VoicePlaybackStrip extends ConsumerWidget {
                         Positioned(
                           right: 0,
                           bottom: -1,
-                          child: Icon(Ionicons.mic, size: 15, color: fg),
+                          child: Icon(m.type == MessageType.file ? Ionicons.musicalNotes : Ionicons.mic, size: 15, color: fg),
                         ),
                       ]),
                     ),

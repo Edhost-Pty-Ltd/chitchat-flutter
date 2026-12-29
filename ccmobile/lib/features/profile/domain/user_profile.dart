@@ -1,6 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../../core/utils/firestore_parsing.dart';
+import '../../personalisation/domain/profile_look.dart';
 
 part 'user_profile.freezed.dart';
 
@@ -141,6 +142,10 @@ abstract class UserProfile with _$UserProfile {
     BusinessInfo? business,
     @Default(PublicPrivacy()) PublicPrivacy privacy,
     @Default(true) bool identityVerified,
+    /// Verified business tick. Set by ChitChat staff only (never by the account).
+    @Default(false) bool verifiedBusiness,
+    /// Profile effect, header theme and animated photo (personalisation).
+    @Default(ProfileLook.none) ProfileLook look,
     DateTime? createdAt,
   }) = _UserProfile;
 
@@ -156,6 +161,8 @@ abstract class UserProfile with _$UserProfile {
         business: m['business'] is Map ? BusinessInfo.fromMap(readMap(m['business'])) : null,
         privacy: PublicPrivacy.fromMap(readMap(m['privacyPublic'])),
         identityVerified: readBool(m['identityVerified'], true),
+        verifiedBusiness: m['verifiedBusiness'] == true,
+        look: ProfileLook.fromMap(m['look']),
         createdAt: readTime(m['createdAt']),
       );
 

@@ -7,6 +7,7 @@ import { db } from '../config/firebase_admin';
 import { REGION } from '../config/environment';
 import { parse, requireUid } from '../utils/validators';
 import { directChatId, writePeers } from '../chats/chats.service';
+import { canStartChat } from '../chats/message_privacy';
 import { log } from '../utils/logger';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -139,6 +140,8 @@ export const sendBroadcast = onCall({ region: REGION, timeoutSeconds: 300 }, asy
     const chatId = directChatId(uid, target);
     const chatRef = db.collection('chats').doc(chatId);
     const exists = (await chatRef.get()).exists;
+    // Who can message me: a broadcast never opens a new chat the person refused.
+    if (!exists && !(await canStartChat(uid, target)).ok) { skipped.push(target); continue; }
     if (!exists) {
       await chatRef.set({
         type: 'direct', members: [uid, target].sort(), admins: [], createdBy: uid,

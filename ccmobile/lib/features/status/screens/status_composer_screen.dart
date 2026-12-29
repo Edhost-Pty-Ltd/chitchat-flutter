@@ -1,21 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
-
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
-
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
-
 import 'package:uuid/uuid.dart';
-
-import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/data_saver/data_saver.dart';
 import '../../chats/domain/chat_models.dart';
 import '../../chats/providers/chat_providers.dart';
 import '../../../core/media/video_edit.dart';
@@ -24,7 +21,19 @@ import '../../../core/widgets/dialogs.dart';
 import '../../../core/utils/formatters.dart';
 import '../../contacts/widgets/contact_picker.dart';
 import '../../profile/data/profile_repository.dart';
+import '../../gifs/domain/gif.dart';
+import '../../gifs/widgets/gif_picker.dart';
+import '../../stickers/domain/sticker.dart';
+import '../../stickers/widgets/sticker_panel.dart';
+import '../../stickers/widgets/sticker_view.dart';
+import '../data/status_drafts.dart';
+import '../data/status_repository.dart';
 import '../domain/status_models.dart';
+import '../domain/status_stickers.dart';
+import '../widgets/close_friends_sheet.dart';
+import '../widgets/schedule_sheet.dart';
+import '../widgets/status_audio.dart';
+import '../widgets/status_sticker_views.dart';
 import '../providers/status_upload.dart';
 import '../../profile/providers/display_name.dart';
 import '../widgets/status_privacy_sheet.dart';
@@ -50,26 +59,57 @@ bool closeEditor(BuildContext context, [Object? result]) {
   return false;
 }
 
-/// Text status (RN CreateStatusModal, sheet 'text').
+/// Text status (RN CreateStatusModal, sheet 'text'), with live stickers
+/// (poll, question, link, place), background audio, Close friends, "Post
+/// later" and drafts.
 class StatusComposerScreen extends ConsumerStatefulWidget {
-  const StatusComposerScreen({super.key, this.initialText, this.initialBackground, this.resharedFrom});
+  const StatusComposerScreen({super.key, this.initialText, this.initialBackground, this.resharedFrom, this.draft, this.draftFiles = const []});
 
   /// Reshare of a text status: its text and colour to start from.
   final String? initialText;
   final int? initialBackground;
   final String? resharedFrom;
 
+  /// Carry on with a saved draft ([draftFiles]: working copies of its files).
+  final StatusDraft? draft;
+  final List<File> draftFiles;
+
   @override
   ConsumerState<StatusComposerScreen> createState() => _StatusComposerScreenState();
 }
 
 class _StatusComposerScreenState extends ConsumerState<StatusComposerScreen> {
-  late final _text = TextEditingController(text: widget.initialText);
+  late final _text = TextEditingController(text: widget.initialText ?? (widget.draft?.data['text'] as String?));
   late int _colour = () {
+    final saved = (widget.draft?.data['colour'] as num?)?.toInt();
+    if (saved != null && saved >= 0 && saved < kStatusColours.length) return saved;
     final i = kStatusColours.indexWhere((c) => c.bg == widget.initialBackground);
     return i < 0 ? 0 : i;
   }();
   bool _posting = false;
+  bool _leaving = false;
+  late bool _closeFriends = widget.draft?.data['closeFriends'] == true;
+  DateTime? _publishAt;
+  String? get _draftId => widget.draft?.id;
+  late List<StatusSticker> _stickers = [
+    for (final m in (widget.draft?.data['stickers'] as List? ?? const [])) ?StatusSticker.tryParse(m),
+  ];
+  StatusAudioChoice? _audio;
+  final _area = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    final a = widget.draft?.data['audio'];
+    if (a is Map && a['file'] is int && (a['file'] as int) < widget.draftFiles.length) {
+      _audio = StatusAudioChoice(
+        file: widget.draftFiles[a['file'] as int],
+        name: a['name'] as String? ?? 'Audio',
+        startMs: (a['startMs'] as num?)?.toInt() ?? 0,
+        clipMs: (a['clipMs'] as num?)?.toInt() ?? 15000,
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -77,19 +117,42 @@ class _StatusComposerScreenState extends ConsumerState<StatusComposerScreen> {
     super.dispose();
   }
 
+  bool get _hasContent => _text.text.trim().isNotEmpty || _stickers.isNotEmpty || _audio != null;
+
+  StatusExtras get _extras => StatusExtras(
+        closeFriends: _closeFriends,
+        stickers: _stickers,
+        audio: _audio?.file,
+        audioName: _audio?.name,
+        audioStartMs: _audio?.startMs,
+        audioMs: _audio?.clipMs,
+        publishAt: _publishAt,
+      );
+
   Future<void> _post() async {
     final text = _text.text.trim();
     if (text.isEmpty) return;
     if (_posting) return;
+    final at = _publishAt;
+    final problem = at == null ? null : scheduleProblem(at);
+    if (problem != null) {
+      showSnack(context, problem);
+      return;
+    }
     setState(() => _posting = true);
     try {
       final c = kStatusColours[_colour];
       final uploads = ref.read(statusUploadsProvider.notifier);
+      final extras = _extras;
+      final draftId = _draftId;
       if (!closeEditor(context)) {
         throw StateError('The status editor could not close.');
       }
       // Queue only after the editor is visibly leaving.
-      uploads.postText(text: text, backgroundColor: c.bg, textColor: c.fg, resharedFrom: widget.resharedFrom);
+      uploads.postText(text: text, backgroundColor: c.bg, textColor: c.fg, resharedFrom: widget.resharedFrom, extras: extras);
+      if (draftId != null) {
+        unawaited(ref.read(statusDraftStoreProvider).delete(draftId).then((_) => ref.invalidate(statusDraftsProvider)));
+      }
       return;
     } catch (e) {
       if (mounted) showError(context, e);
@@ -98,100 +161,292 @@ class _StatusComposerScreenState extends ConsumerState<StatusComposerScreen> {
     }
   }
 
+  Future<bool> _saveDraft() async {
+    try {
+      final files = <File>[];
+      final a = _audio;
+      await ref.read(statusDraftStoreProvider).save(
+        id: _draftId,
+        kind: 'text',
+        files: files..addAll(a == null ? const [] : [a.file]),
+        data: {
+          'text': _text.text,
+          'colour': _colour,
+          'closeFriends': _closeFriends,
+          'stickers': [for (final s in _stickers) s.toMap()],
+          if (a != null) 'audio': {'file': 0, 'name': a.name, 'startMs': a.startMs, 'clipMs': a.clipMs},
+        },
+      );
+      ref.invalidate(statusDraftsProvider);
+      return true;
+    } catch (e) {
+      if (mounted) showError(context, e);
+      return false;
+    }
+  }
+
+  Future<void> _askLeave() async {
+    final v = await showChoiceSheet<String>(
+      context,
+      title: 'Save draft?',
+      message: 'Keep this status on your phone to finish later.',
+      choices: const [
+        Choice('save', 'Save draft', icon: Icons.bookmark_add_outlined),
+        Choice('discard', 'Discard', icon: Icons.delete_outline_rounded, destructive: true),
+      ],
+    );
+    if (v == null || !mounted) return;
+    if (v == 'save' && !await _saveDraft()) return;
+    if (!mounted) return;
+    if (v == 'save') showSnack(context, 'Draft saved. Find it in My status.');
+    setState(() => _leaving = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  Future<void> _addSticker(StatusStickerKind kind) async {
+    if (_stickers.any((s) => s.kind == kind)) {
+      showSnack(context, 'A status can have one ${kind.name}.');
+      return;
+    }
+    final s = kind == StatusStickerKind.location ? await pickLocationSticker(context) : await showCreateStickerSheet(context, kind);
+    if (s == null || !mounted) return;
+    final y = switch (kind) {
+      StatusStickerKind.poll || StatusStickerKind.question => 0.55,
+      StatusStickerKind.link => 0.8,
+      StatusStickerKind.location => 0.72,
+    };
+    setState(() => _stickers = [..._stickers, s.placed(x: 0.15, y: y, w: s.w, rotation: 0)]);
+  }
+
+  Future<void> _closeFriendsTap() async {
+    if (_closeFriends) {
+      setState(() => _closeFriends = false);
+      return;
+    }
+    var list = ref.read(closeFriendsProvider).value ?? const <String>[];
+    if (list.isEmpty) {
+      final picked = await editCloseFriends(context, ref);
+      if (picked == null || picked.isEmpty) return;
+      list = picked;
+    }
+    if (mounted) setState(() => _closeFriends = true);
+  }
+
+  Future<void> _schedule() async {
+    final at = await showScheduleSheet(context, initial: _publishAt);
+    if (at != null && mounted) setState(() => _publishAt = at);
+  }
+
+  Future<void> _pickAudio() async {
+    try {
+      final choice = await pickStatusAudio(context);
+      if (choice != null && mounted) setState(() => _audio = choice);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  /// Live stickers can be dragged around the status (x and y are kept as
+  /// fractions of the area).
+  Widget _stickerLayer(Color fg) => LayoutBuilder(builder: (context, box) {
+        return Stack(clipBehavior: Clip.none, children: [
+          for (final s in _stickers)
+            Positioned(
+              left: s.x * box.maxWidth,
+              top: s.y * box.maxHeight,
+              child: GestureDetector(
+                onPanUpdate: (d) => setState(() {
+                  final i = _stickers.indexOf(s);
+                  if (i < 0) return;
+                  final next = s.placed(
+                    x: (s.x + d.delta.dx / box.maxWidth).clamp(-0.1, 0.9),
+                    y: (s.y + d.delta.dy / box.maxHeight).clamp(0.0, 0.92),
+                    w: s.w,
+                    rotation: s.rotation,
+                  );
+                  _stickers = [..._stickers]..[i] = next;
+                }),
+                onLongPress: () => setState(() => _stickers = [..._stickers]..remove(s)),
+                // The same transform the viewer uses, so it lands in the same place.
+                child: Transform.rotate(
+                  angle: s.rotation,
+                  child: Transform.scale(
+                    scale: (s.w * box.maxWidth / kStickerBaseWidth).clamp(0.3, 4.0),
+                    child: StatusStickerCard(sticker: s),
+                  ),
+                ),
+              ),
+            ),
+        ]);
+      });
+
   @override
   Widget build(BuildContext context) {
     final c = kStatusColours[_colour];
     final fg = Color(c.fg);
     final privacy = ref.watch(mySettingsProvider).value?.privacy;
-    return Scaffold(
-      backgroundColor: Color(c.bg),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: fg,
-        title: const Text('Text status'),
-        actions: [
-          IconButton(tooltip: 'Status privacy', icon: const Icon(Icons.lock_outline), onPressed: () => showStatusPrivacySheet(context)),
-          TextButton(
-            onPressed: _posting || _text.text.trim().isEmpty ? null : _post,
-            style: TextButton.styleFrom(foregroundColor: fg),
-            child: _posting
-                ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(fg)))
-                : const Text('Post'),
+    final friends = ref.watch(closeFriendsProvider).value?.length ?? 0;
+    Widget tool(IconData icon, String label, VoidCallback onTap, {bool active = false}) => Padding(
+          padding: const EdgeInsets.only(right: Gap.sm),
+          child: ActionChip(
+            avatar: Icon(icon, size: 18, color: active ? Colors.black : fg),
+            label: Text(label, style: TextStyle(color: active ? Colors.black : fg, fontWeight: FontWeight.w600)),
+            backgroundColor: active ? Colors.white : Colors.white.withValues(alpha: 0.16),
+            side: BorderSide.none,
+            onPressed: onTap,
           ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(c.bg), const Color(0xFF0A1A2E)]),
-                ),
-                alignment: Alignment.center,
-                padding: const EdgeInsets.all(Gap.xl),
-                child: TextField(
-                  controller: _text,
-                  autofocus: true,
-                  maxLines: null,
-                  maxLength: 700,
-                  textAlign: TextAlign.center,
-                  onChanged: (_) => setState(() {}),
-                  style: TextStyle(color: fg, fontSize: 28, fontWeight: FontWeight.w600),
-                  cursorColor: fg,
-                  decoration: InputDecoration(
-                    hintText: 'Type your status…',
-                    hintStyle: TextStyle(color: fg.withValues(alpha: 0.6)),
-                    border: InputBorder.none,
-                    filled: false,
-                    counterStyle: TextStyle(color: fg.withValues(alpha: 0.7)),
+        );
+    return PopScope(
+      canPop: _posting || _leaving || !_hasContent,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_askLeave());
+      },
+      child: Scaffold(
+        backgroundColor: Color(c.bg),
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: fg,
+          title: const Text('Text status'),
+          actions: [
+            IconButton(tooltip: 'Save draft', icon: const Icon(Icons.bookmark_add_outlined), onPressed: _hasContent ? () async {
+              if (await _saveDraft() && context.mounted) showSnack(context, 'Draft saved. Find it in My status.');
+            } : null),
+            IconButton(tooltip: 'Status privacy', icon: const Icon(Icons.lock_outline), onPressed: () => showStatusPrivacySheet(context)),
+            TextButton(
+              onPressed: _posting || _text.text.trim().isEmpty ? null : _post,
+              style: TextButton.styleFrom(foregroundColor: fg),
+              child: _posting
+                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator.adaptive(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(fg)))
+                  : Text(_publishAt == null ? 'Post' : 'Schedule'),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: Container(
+                  key: _area,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(c.bg), const Color(0xFF0A1A2E)]),
                   ),
+                  child: Stack(children: [
+                    Container(
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.all(Gap.xl),
+                      child: TextField(
+                        controller: _text,
+                        autofocus: widget.draft == null,
+                        maxLines: null,
+                        maxLength: 700,
+                        textAlign: TextAlign.center,
+                        onChanged: (_) => setState(() {}),
+                        style: TextStyle(color: fg, fontSize: 28, fontWeight: FontWeight.w600),
+                        cursorColor: fg,
+                        decoration: InputDecoration(
+                          hintText: 'Type your status…',
+                          hintStyle: TextStyle(color: fg.withValues(alpha: 0.6)),
+                          border: InputBorder.none,
+                          filled: false,
+                          counterStyle: TextStyle(color: fg.withValues(alpha: 0.7)),
+                        ),
+                      ),
+                    ),
+                    Positioned.fill(child: _stickerLayer(fg)),
+                  ]),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.sm),
-              child: Row(children: [
-                Text('COLOUR', style: TextStyle(color: fg.withValues(alpha: 0.8), fontSize: 12, fontWeight: FontWeight.w700)),
-                Gap.w12,
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(children: [
-                      for (var i = 0; i < kStatusColours.length; i++)
-                        Padding(
-                          padding: const EdgeInsets.only(right: Gap.sm),
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () => setState(() => _colour = i),
-                            child: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: Color(kStatusColours[i].bg),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: i == _colour ? 3 : 1),
+              if (_stickers.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: Gap.xs),
+                  child: Text('Drag a sticker to move it · hold to remove', style: TextStyle(color: fg.withValues(alpha: 0.8), fontSize: 12)),
+                ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.sm),
+                child: Row(children: [
+                  tool(Icons.poll_rounded, 'Poll', () => _addSticker(StatusStickerKind.poll), active: _stickers.any((s) => s.kind == StatusStickerKind.poll)),
+                  tool(Icons.help_outline_rounded, 'Question', () => _addSticker(StatusStickerKind.question), active: _stickers.any((s) => s.kind == StatusStickerKind.question)),
+                  tool(Icons.link_rounded, 'Link', () => _addSticker(StatusStickerKind.link), active: _stickers.any((s) => s.kind == StatusStickerKind.link)),
+                  tool(Icons.location_on_outlined, 'Location', () => _addSticker(StatusStickerKind.location), active: _stickers.any((s) => s.kind == StatusStickerKind.location)),
+                  tool(Icons.music_note_rounded, _audio == null ? 'Audio' : _audio!.name, _pickAudio, active: _audio != null),
+                  if (_audio != null) tool(Icons.close_rounded, 'Remove audio', () => setState(() => _audio = null)),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Gap.lg),
+                child: Row(children: [
+                  Text('COLOUR', style: TextStyle(color: fg.withValues(alpha: 0.8), fontSize: 12, fontWeight: FontWeight.w700)),
+                  Gap.w12,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: [
+                        for (var i = 0; i < kStatusColours.length; i++)
+                          Padding(
+                            padding: const EdgeInsets.only(right: Gap.sm),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () => setState(() => _colour = i),
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: Color(kStatusColours[i].bg),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: i == _colour ? 3 : 1),
+                                ),
+                                child: i == _colour ? Icon(Icons.check, size: 18, color: Color(kStatusColours[i].fg)) : null,
                               ),
-                              child: i == _colour ? Icon(Icons.check, size: 18, color: Color(kStatusColours[i].fg)) : null,
                             ),
                           ),
-                        ),
-                    ]),
+                      ]),
+                    ),
                   ),
-                ),
-              ]),
-            ),
-            if (privacy != null)
-              ListTile(
-                textColor: fg,
-                iconColor: fg,
-                leading: const Icon(Icons.lock_outline),
-                title: const Text('Status privacy'),
-                subtitle: Text('${statusPrivacyLabel(privacy)} · ${privacy.statusAllowReshare ? 'Reshare on' : 'Reshare off'}'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => showStatusPrivacySheet(context),
+                ]),
               ),
-          ],
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.sm),
+                child: Row(children: [
+                  _AudienceChip(
+                    icon: Icons.lock_outline,
+                    label: privacy == null ? 'Status privacy' : 'Status (${statusPrivacyLabel(privacy)})',
+                    selected: !_closeFriends,
+                    onTap: () {
+                      if (_closeFriends) {
+                        setState(() => _closeFriends = false);
+                      } else {
+                        showStatusPrivacySheet(context);
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  _AudienceChip(
+                    icon: Icons.star_rounded,
+                    iconColor: kCloseFriendsGreen,
+                    label: _closeFriends && friends > 0 ? 'Close friends ($friends)' : 'Close friends',
+                    selected: _closeFriends,
+                    onTap: _closeFriendsTap,
+                    onLongPress: () async {
+                      final picked = await editCloseFriends(context, ref);
+                      if (picked != null && mounted) setState(() => _closeFriends = picked.isNotEmpty);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  _AudienceChip(
+                    icon: Icons.schedule_rounded,
+                    label: _publishAt == null ? 'Post later' : scheduleLabel(_publishAt!),
+                    selected: _publishAt != null,
+                    onTap: _schedule,
+                    onLongPress: _publishAt == null ? null : () => setState(() => _publishAt = null),
+                  ),
+                ]),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -222,12 +477,27 @@ class ChatMediaTarget {
 /// video edits upload as a transparent layer.
 class StatusMediaComposer extends ConsumerStatefulWidget {
   StatusMediaComposer({super.key, required File file, required bool isVideo, this.initialCaption, this.resharedFrom, this.chat})
-      : items = [(file: file, isVideo: isVideo, length: null)];
-
+      : items = [(file: file, isVideo: isVideo, length: null)],
+        draft = null,
+        draftFiles = const [];
   const StatusMediaComposer.many({super.key, required this.items, this.chat})
       : initialCaption = null,
-        resharedFrom = null;
+        resharedFrom = null,
+        draft = null,
+        draftFiles = const [];
 
+  /// Carry on with a saved draft; [files] are working copies of its files
+  /// (see StatusDraftStore.copyToTemp).
+  StatusMediaComposer.fromDraft({super.key, required StatusDraft this.draft, required this.draftFiles})
+      : items = [
+          for (final m in draft.data['items'] as List)
+            (file: draftFiles[(m as Map)['src'] as int], isVideo: m['isVideo'] == true, length: null),
+        ],
+        initialCaption = null,
+        resharedFrom = null,
+        chat = null;
+  final StatusDraft? draft;
+  final List<File> draftFiles;
   final List<StatusPick> items;
 
   /// Reshare: the original's caption, editable before posting.
@@ -251,11 +521,52 @@ class _Stroke {
 }
 
 class _TextLayer {
-  _TextLayer(this.text, this.color, this.offset, {this.sticker = false, this.mentionUid});
+  _TextLayer(this.text, this.color, this.offset, {this.sticker = false, this.mentionUid, this.gif, this.pic, this.iv});
   String text;
   Color color;
   Offset offset;
   final bool sticker;
+  /// A GIF or one of my stickers: a picture burned into the status (a still
+  /// frame; the clip itself does not animate in the posted image).
+  final Gif? gif;
+  final Sticker? pic;
+  /// A poll, question, link or place: stays live for viewers, so it is not
+  /// burned into the picture (see StatusInteractiveLayer).
+  final StatusSticker? iv;
+  /// Text that can be reworded by tapping it.
+  bool get editable => !sticker && mentionUid == null && gif == null && pic == null && iv == null;
+  Map<String, dynamic> toJson(Size box, {required bool fractions}) => {
+        'text': text,
+        'color': color.toARGB32(),
+        'x': fractions ? offset.dx : offset.dx / box.width,
+        'y': fractions ? offset.dy : offset.dy / box.height,
+        'scale': scale,
+        'rot': rotation,
+        'sticker': sticker,
+        'mention': mentionUid,
+        if (gif != null) 'gif': gif!.toMessageMap(),
+        if (pic != null) 'pic': pic!.toMessageMap(),
+        if (iv != null) 'iv': iv!.toMap(),
+      };
+  /// [offset] holds fractions of the picture until it is shown (see
+  /// _StatusMediaComposerState._denormalize).
+  static _TextLayer fromJson(Map<String, dynamic> m) {
+    double d(Object? v) => v is num ? v.toDouble() : 0;
+    final gifMap = m['gif'] is Map ? Map<String, dynamic>.from(m['gif'] as Map) : null;
+    final picMap = m['pic'] is Map ? Map<String, dynamic>.from(m['pic'] as Map) : null;
+    return _TextLayer(
+      m['text'] as String? ?? '',
+      Color((m['color'] as num?)?.toInt() ?? 0xFFFFFFFF),
+      Offset(d(m['x']), d(m['y'])),
+      sticker: m['sticker'] == true,
+      mentionUid: m['mention'] as String?,
+      gif: Gif.fromMessageMap(gifMap),
+      pic: Sticker.fromMessageMap(picMap),
+      iv: StatusSticker.tryParse(m['iv']),
+    )
+      ..scale = d(m['scale']) <= 0 ? 1 : d(m['scale'])
+      ..rotation = d(m['rot']);
+  }
 
   /// Set for an "@Name" tag; removing the layer removes the mention.
   final String? mentionUid;
@@ -286,11 +597,24 @@ class _EditItem {
   int? sizeBytes;
   String caption = '';
 
+  /// The picture's size on screen the last time it was shown; poll, link and
+  /// other live stickers are stored relative to it.
+  Size? boxSize;
+
+  /// Background audio for a photo (status only).
+  StatusAudioChoice? audio;
+
+  /// Restored from a draft: layer and stroke positions are still fractions of
+  /// the picture until it is shown and its size is known.
+  bool needsDenorm = false;
+
   /// Edits flattened when the user last left this item (photo PNG, or the
   /// video's transparent overlay). Re-captured whenever it is shown again.
   File? rendered;
 
-  bool get edited => strokes.isNotEmpty || texts.isNotEmpty;
+  /// Something burned into the picture (live stickers are kept apart).
+  bool get edited => strokes.isNotEmpty || texts.any((t) => t.iv == null);
+  bool get hasDraftContent => strokes.isNotEmpty || texts.isNotEmpty || audio != null || caption.trim().isNotEmpty;
 
   List<StatusMention> get mentions => [
         for (final t in texts)
@@ -304,7 +628,19 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
   final _overlayKey = GlobalKey();
   VideoPlayerController? _video;
   bool _posting = false;
+  /// Chat only: the one photo or video can be opened once by the recipient.
+  bool _viewOnce = false;
+
+  /// Chat only, one photo or video: send it sharper (HD) for this send.
+  bool _hd = false;
   bool _closeFriends = false;
+
+  /// "Post later": when it goes up (null: now).
+  DateTime? _publishAt;
+
+  /// The saved draft this started from, replaced when saved again.
+  String? _draftId;
+  bool _leaving = false;
   bool _drawing = false;
   Color _pen = Colors.white;
 
@@ -355,6 +691,8 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
     super.initState();
     final caption = widget.initialCaption;
     if (caption != null && caption.isNotEmpty) _items.first.caption = caption;
+    final draft = widget.draft;
+    if (draft != null) _restore(draft);
     _loadCurrent();
     _probe(_items.skip(1));
   }
@@ -372,6 +710,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
   void _loadCurrent() {
     final item = _cur;
     _caption.text = item.caption;
+    _denormalize(item);
     if (item.sizeBytes == null) {
       item.file.length().then((v) => mounted ? setState(() => item.sizeBytes = v) : null).catchError((_) {});
     }
@@ -437,6 +776,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
   Future<void> _capture() async {
     final item = _cur;
     item.caption = _caption.text;
+    _measure(item);
     if (!item.edited) {
       item.rendered = null;
       return;
@@ -447,8 +787,8 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
   }
 
   /// Show item [j] (thumbnail tap).
-  Future<void> _select(int j) async {
-    if (j == _i || _posting || j < 0 || j >= _items.length) return;
+  Future<void> _select(int j, {bool force = false}) async {
+    if (j == _i || (_posting && !force) || j < 0 || j >= _items.length) return;
     await _capture();
     final old = _video;
     _video = null;
@@ -525,6 +865,244 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
     return out;
   }
 
+  Size _boxSize() => (_isVideo ? _overlayKey : _canvasKey).currentContext?.size ?? const Size(300, 400);
+
+  /// Remember how big the shown picture is (live stickers are saved as
+  /// fractions of it).
+  void _measure(_EditItem item) {
+    if (!identical(item, _cur) || item.needsDenorm) return;
+    final s = (item.isVideo ? _overlayKey : _canvasKey).currentContext?.size;
+    if (s != null && !s.isEmpty) item.boxSize = s;
+  }
+
+  /// A position as a fraction of the picture (still one after a draft is
+  /// restored and before the picture was shown).
+  Offset _fraction(_EditItem item, Offset o) {
+    if (item.needsDenorm) return o;
+    final b = item.boxSize;
+    return b == null || b.isEmpty ? Offset.zero : Offset(o.dx / b.width, o.dy / b.height);
+  }
+
+  /// Restored layers hold fractions; turn them into pixels once the picture
+  /// is on screen and its size is known.
+  void _denormalize(_EditItem item, [int tries = 0]) {
+    if (!item.needsDenorm) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_cur, item) || !item.needsDenorm) return;
+      final s = (item.isVideo ? _overlayKey : _canvasKey).currentContext?.size;
+      if (s == null || s.isEmpty) {
+        if (tries < 60) Future<void>.delayed(const Duration(milliseconds: 100), () => _denormalize(item, tries + 1));
+        return;
+      }
+      setState(() {
+        for (final t in item.texts) {
+          t.offset = Offset(t.offset.dx * s.width, t.offset.dy * s.height);
+        }
+        for (final st in item.strokes) {
+          for (var i = 0; i < st.points.length; i++) {
+            st.points[i] = Offset(st.points[i].dx * s.width, st.points[i].dy * s.height);
+          }
+        }
+        item.boxSize = s;
+        item.needsDenorm = false;
+      });
+    });
+  }
+
+  /// Live stickers of [item] as stored on the status.
+  List<StatusSticker> _liveStickers(_EditItem item) => [
+        for (final t in item.texts)
+          if (t.iv != null)
+            () {
+              final o = _fraction(item, t.offset);
+              final b = item.boxSize;
+              final aspect = b == null || b.isEmpty ? null : b.width / b.height;
+              // Width as a fraction of the picture; before it was shown, the
+              // saved scale already is relative (see toJson).
+              final w = b == null || b.isEmpty ? t.scale * 0.7 : t.scale * kStickerBaseWidth / b.width;
+              return t.iv!.placed(x: o.dx, y: o.dy, w: w, rotation: t.rotation, aspect: aspect);
+            }(),
+      ];
+
+  // ── Draft ──
+
+  bool get _hasContent => _caption.text.trim().isNotEmpty || _items.any((i) => i.hasDraftContent);
+
+  Map<String, dynamic> _stateToJson(List<File> files) {
+    int add(File f) {
+      files.add(f);
+      return files.length - 1;
+    }
+
+    return {
+      'closeFriends': _closeFriends,
+      'items': [
+        for (final item in _items)
+          () {
+            final b = item.boxSize ?? const Size(1, 1);
+            final frac = item.needsDenorm;
+            return {
+              'src': add(item.source),
+              if (item.cropped) 'cur': add(item.file),
+              'isVideo': item.isVideo,
+              'cropped': item.cropped,
+              'caption': identical(item, _cur) ? _caption.text : item.caption,
+              'muted': item.muted,
+              'trimStartMs': item.trimStart.inMilliseconds,
+              'trimEndMs': item.trimEnd?.inMilliseconds,
+              'strokes': [
+                for (final s in item.strokes)
+                  {
+                    'c': s.color.toARGB32(),
+                    'w': s.width,
+                    'p': [
+                      for (final p in s.points) [frac ? p.dx : p.dx / b.width, frac ? p.dy : p.dy / b.height],
+                    ],
+                  },
+              ],
+              'layers': [for (final t in item.texts) t.toJson(b, fractions: frac)],
+              if (item.audio != null)
+                'audio': {'file': add(item.audio!.file), 'name': item.audio!.name, 'startMs': item.audio!.startMs, 'clipMs': item.audio!.clipMs},
+            };
+          }(),
+      ],
+    };
+  }
+
+  void _restore(StatusDraft draft) {
+    _draftId = draft.id;
+    _closeFriends = draft.data['closeFriends'] == true;
+    final list = draft.data['items'] as List;
+    for (var i = 0; i < list.length && i < _items.length; i++) {
+      final m = Map<String, dynamic>.from(list[i] as Map);
+      final item = _items[i];
+      if (m['cur'] is int) {
+        item.file = widget.draftFiles[m['cur'] as int];
+        item.cropped = true;
+      }
+      item.caption = m['caption'] as String? ?? '';
+      item.muted = m['muted'] == true;
+      item.trimStart = Duration(milliseconds: (m['trimStartMs'] as num?)?.toInt() ?? 0);
+      if (m['trimEndMs'] is num) item.trimEnd = Duration(milliseconds: (m['trimEndMs'] as num).toInt());
+      for (final s in (m['strokes'] as List? ?? const [])) {
+        final sm = Map<String, dynamic>.from(s as Map);
+        final stroke = _Stroke(Color((sm['c'] as num?)?.toInt() ?? 0xFFFFFFFF), (sm['w'] as num?)?.toDouble() ?? 6);
+        for (final p in (sm['p'] as List? ?? const [])) {
+          final xy = p as List;
+          stroke.points.add(Offset((xy[0] as num).toDouble(), (xy[1] as num).toDouble()));
+        }
+        item.strokes.add(stroke);
+      }
+      for (final l in (m['layers'] as List? ?? const [])) {
+        item.texts.add(_TextLayer.fromJson(Map<String, dynamic>.from(l as Map)));
+      }
+      final a = m['audio'];
+      if (a is Map && a['file'] is int) {
+        item.audio = StatusAudioChoice(
+          file: widget.draftFiles[a['file'] as int],
+          name: a['name'] as String? ?? 'Audio',
+          startMs: (a['startMs'] as num?)?.toInt() ?? 0,
+          clipMs: (a['clipMs'] as num?)?.toInt() ?? 15000,
+        );
+      }
+      item.needsDenorm = item.texts.isNotEmpty || item.strokes.isNotEmpty;
+    }
+  }
+
+  /// Save what is in the editor on this phone (not uploaded).
+  Future<bool> _saveDraft() async {
+    try {
+      _cur.caption = _caption.text;
+      _measure(_cur);
+      final files = <File>[];
+      final data = _stateToJson(files);
+      await ref.read(statusDraftStoreProvider).save(id: _draftId, kind: 'media', data: data, files: files);
+      ref.invalidate(statusDraftsProvider);
+      return true;
+    } catch (e) {
+      if (mounted) showError(context, e);
+      return false;
+    }
+  }
+
+  /// Back or close with something edited: keep it as a draft?
+  Future<void> _askLeave() async {
+    final v = await showChoiceSheet<String>(
+      context,
+      title: 'Save draft?',
+      message: 'Keep this status on your phone to finish later.',
+      choices: const [
+        Choice('save', 'Save draft', icon: Icons.bookmark_add_outlined),
+        Choice('discard', 'Discard', icon: Icons.delete_outline_rounded, destructive: true),
+      ],
+    );
+    if (v == null || !mounted) return;
+    if (v == 'save' && !await _saveDraft()) return;
+    if (!mounted) return;
+    if (v == 'save') showSnack(context, 'Draft saved. Find it in My status.');
+    setState(() => _leaving = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  Future<void> _saveDraftTap() async {
+    if (_posting || !await _saveDraft() || !mounted) return;
+    showSnack(context, 'Draft saved. Find it in My status.');
+  }
+
+  // ── Audio, schedule, live stickers ──
+
+  Future<void> _pickAudio() async {
+    setState(() => _drawing = false);
+    _video?.pause();
+    try {
+      final choice = await pickStatusAudio(context);
+      if (choice != null && mounted) setState(() => _cur.audio = choice);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _schedule() async {
+    if (_publishAt != null) {
+      final v = await showChoiceSheet<String>(
+        context,
+        title: 'Posting ${scheduleLabel(_publishAt!)}',
+        choices: const [
+          Choice('change', 'Change time', icon: Icons.schedule_rounded),
+          Choice('now', 'Post now instead', icon: Icons.send_rounded),
+        ],
+      );
+      if (v == 'now') setState(() => _publishAt = null);
+      if (v != 'change') return;
+    }
+    if (!mounted) return;
+    final at = await showScheduleSheet(context, initial: _publishAt);
+    if (at != null && mounted) setState(() => _publishAt = at);
+  }
+
+  Future<void> _addInteractive(StatusStickerKind kind) async {
+    if (_texts.any((t) => t.iv?.kind == kind)) {
+      showSnack(context, switch (kind) {
+        StatusStickerKind.poll => 'A status can have one poll.',
+        StatusStickerKind.question => 'A status can have one question.',
+        StatusStickerKind.link => 'A status can have one link.',
+        StatusStickerKind.location => 'A status can have one location.',
+      });
+      return;
+    }
+    final sticker = kind == StatusStickerKind.location ? await pickLocationSticker(context) : await showCreateStickerSheet(context, kind);
+    if (sticker == null || !mounted) return;
+    final box = _boxSize();
+    final y = switch (kind) {
+      StatusStickerKind.poll || StatusStickerKind.question => box.height * 0.4,
+      StatusStickerKind.link => box.height * 0.72,
+      StatusStickerKind.location => box.height * 0.8,
+    };
+    setState(() => _texts.add(_TextLayer('', Colors.white, Offset((box.width - kStickerBaseWidth) / 2, y), iv: sticker)));
+  }
+
   /// Upload settings for one item (its edits already flattened).
   StatusBatchItem _toUpload(_EditItem item) {
     final len = item.length;
@@ -541,6 +1119,13 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
       overlay: item.isVideo && item.edited ? item.rendered : null,
       muted: item.isVideo && item.muted,
       mentions: item.mentions,
+      extras: StatusExtras(
+        stickers: _liveStickers(item),
+        audio: item.isVideo ? null : item.audio?.file,
+        audioName: item.isVideo ? null : item.audio?.name,
+        audioStartMs: item.isVideo ? null : item.audio?.startMs,
+        audioMs: item.isVideo ? null : item.audio?.clipMs,
+      ),
     );
   }
 
@@ -555,6 +1140,23 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
     });
     final uploads = ref.read(statusUploadsProvider.notifier);
     try {
+      final at = _publishAt;
+      final problem = at == null ? null : scheduleProblem(at);
+      if (widget.chat == null && problem != null) {
+        setState(() => _posting = false);
+        showSnack(context, problem);
+        return;
+      }
+      // Items restored from a draft that were never shown still hold
+      // fractions: show each once so their layers get real positions.
+      for (var j = 0; j < _items.length; j++) {
+        if (j == _i || !_items[j].needsDenorm) continue;
+        await _select(j, force: true);
+        for (var n = 0; n < 40 && _items[j].needsDenorm && mounted; n++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+      if (!mounted) return;
       await _capture();
       if (!mounted) return;
       _video?.pause();
@@ -563,14 +1165,19 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
       if (target != null) {
         final queue = ref.read(uploadQueueProvider.notifier);
         if (!closeEditor(context, true)) throw StateError('The editor could not close.');
-        unawaited(_sendToChat(queue, target, batch));
+        unawaited(_sendToChat(queue, target, batch, viewOnce: _canViewOnce && _viewOnce, hd: _canHd && _hd));
         return;
       }
       final closeFriends = _closeFriends;
       if (!closeEditor(context)) {
         throw StateError('The status editor could not close.');
       }
-      uploads.postMediaBatch(batch, closeFriends: closeFriends, resharedFrom: widget.resharedFrom);
+      uploads.postMediaBatch(batch, closeFriends: closeFriends, publishAt: at, resharedFrom: widget.resharedFrom);
+      // The files the upload uses are working copies, so the draft can go.
+      final draftId = _draftId;
+      if (draftId != null) {
+        unawaited(ref.read(statusDraftStoreProvider).delete(draftId).then((_) => ref.invalidate(statusDraftsProvider)));
+      }
       return;
     } catch (e) {
       if (mounted) showError(context, e);
@@ -581,7 +1188,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
 
   /// Chat: every item as its own message, one album when there are several
   /// (one grid bubble). Video cuts are made first, in the background.
-  static Future<void> _sendToChat(UploadQueue queue, ChatMediaTarget target, List<StatusBatchItem> batch) async {
+  static Future<void> _sendToChat(UploadQueue queue, ChatMediaTarget target, List<StatusBatchItem> batch, {bool viewOnce = false, bool hd = false}) async {
     final album = batch.length > 1 ? const Uuid().v4() : null;
     for (var i = 0; i < batch.length; i++) {
       final item = batch[i];
@@ -600,10 +1207,88 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
         replyTo: i == 0 ? target.replyTo : null,
         statusReply: i == 0 ? target.statusReply : null,
         albumId: album,
+        // Only ever a single photo or video (rules refuse it in an album).
+        viewOnce: viewOnce && batch.length == 1,
+        hd: hd ? true : null,
       ));
     }
   }
 
+  /// "View once" is for one photo or video sent to a chat, not in a group's
+  /// hidden or anonymous mode and not as a status reply.
+  bool get _canViewOnce {
+    final chat = widget.chat;
+    if (chat == null || chat.statusReply != null || _items.length != 1) return false;
+    final mode = ref.read(chatSendModeProvider(chat.chatId));
+    return mode.audience == null && !mode.anonymous;
+  }
+  /// HD is offered for a single photo or video sent to a chat.
+  bool get _canHd => widget.chat != null && _items.length == 1;
+
+  /// The "HD" pill: this send keeps more detail (photos up to 4096 px, videos
+  /// as recorded) and uses more data.
+  Widget _hdButton() {
+    final on = _hd;
+    return Tooltip(
+      message: on ? 'HD is on' : 'Send in HD',
+      child: Semantics(
+        button: true,
+        toggled: on,
+        label: 'HD',
+        child: GestureDetector(
+          onTap: _posting
+              ? null
+              : () {
+                  setState(() => _hd = !_hd);
+                  showSnack(context, _hd ? 'HD: sharper, but uses more data.' : DataSaver.instance.ultra ? 'Using the least possible data.' : 'Standard quality.');
+                },
+          child: Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              color: on ? Colors.white : Colors.transparent,
+              border: Border.all(color: Colors.white, width: 1.8),
+            ),
+            child: Text('HD', style: TextStyle(color: on ? Colors.black : Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The "1" button: the recipient can open this once (WhatsApp).
+  Widget _viewOnceButton() {
+    final on = _viewOnce;
+    return Tooltip(
+      message: on ? 'View once is on' : 'View once',
+      child: Semantics(
+        button: true,
+        toggled: on,
+        label: 'View once',
+        child: GestureDetector(
+          onTap: _posting
+              ? null
+              : () {
+                  setState(() => _viewOnce = !_viewOnce);
+                  if (_viewOnce) showSnack(context, 'View once: ${widget.chat!.title} can open it one time.');
+                },
+          child: Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: on ? Colors.white : Colors.transparent,
+              border: Border.all(color: Colors.white, width: 1.8),
+            ),
+            child: Text('1', style: TextStyle(color: on ? Colors.black : Colors.white, fontWeight: FontWeight.w800, fontSize: 14)),
+          ),
+        ),
+      ),
+    );
+  }
   /// Gallery button / "+" tile: add more photos and videos to this post.
   /// They join the strip with the full editing tools; the first new one is
   /// shown.
@@ -644,7 +1329,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
             height: size,
             child: _posting
                 ? Padding(padding: EdgeInsets.all(size * 0.28), child: const CircularProgressIndicator(strokeWidth: 2.2, color: Colors.black))
-                : Icon(Icons.send_rounded, color: Colors.black, size: size * 0.48),
+                : Icon(_publishAt != null && widget.chat == null ? Icons.schedule_send_rounded : Icons.send_rounded, color: Colors.black, size: size * 0.48),
           ),
         ),
       );
@@ -728,56 +1413,52 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
     });
   }
 
+  /// The sticker tray: emoji, my stickers, GIFs, and (status only) live
+  /// stickers: poll, question, link and location.
   Future<void> _addSticker() async {
     setState(() => _drawing = false);
-    final emoji = await showAppSheet<String>(
+    final picked = await showAppSheet<_TrayPick>(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1E),
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: 340,
-          child: EmojiPicker(
-            onEmojiSelected: (_, e) => Navigator.pop(ctx, e.emoji),
-            config: const Config(
-              height: 340,
-              emojiViewConfig: EmojiViewConfig(backgroundColor: Color(0xFF1C1C1E), emojiSizeMax: 34),
-              categoryViewConfig: CategoryViewConfig(backgroundColor: Color(0xFF1C1C1E), iconColorSelected: Colors.white, indicatorColor: Colors.white),
-              bottomActionBarConfig: BottomActionBarConfig(enabled: false),
-              searchViewConfig: SearchViewConfig(backgroundColor: Color(0xFF1C1C1E)),
-            ),
-          ),
-        ),
-      ),
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => _StickerTray(live: widget.chat == null),
     );
-    if (emoji == null || !mounted) return;
-    final box = (_isVideo ? _overlayKey : _canvasKey).currentContext?.size ?? const Size(300, 400);
-    setState(() => _texts.add(_TextLayer(emoji, Colors.white, Offset(box.width / 2 - 40, box.height / 2 - 40), sticker: true)));
+    if (picked == null || !mounted) return;
+    final box = _boxSize();
+    final emoji = picked.emoji;
+    final sticker = picked.sticker;
+    final gif = picked.gif;
+    final kind = picked.kind;
+    if (emoji != null) {
+      setState(() => _texts.add(_TextLayer(emoji, Colors.white, Offset(box.width / 2 - 40, box.height / 2 - 40), sticker: true)));
+    } else if (sticker != null) {
+      setState(() => _texts.add(_TextLayer('', Colors.white, Offset(box.width / 2 - 75, box.height / 2 - 75), pic: sticker)));
+    } else if (gif != null) {
+      setState(() => _texts.add(_TextLayer('', Colors.white, Offset(box.width / 2 - 90, box.height / 2 - 90 / gif.aspectRatio / 2), gif: gif)));
+    } else if (kind != null) {
+      await _addInteractive(kind);
+    }
   }
 
+  /// Close friends: my own list (not a status privacy list). The first
+  /// time, the list is made right here.
   Future<void> _closeFriendsTap() async {
-    final privacy = ref.read(mySettingsProvider).value?.privacy;
-    if (privacy == null) return;
     if (_closeFriends) {
       setState(() => _closeFriends = false);
       return;
     }
-    var list = privacy.statusIncludedUsers;
+    var list = ref.read(closeFriendsProvider).value ?? const <String>[];
     if (list.isEmpty) {
-      final picked = await pickContacts(context, title: 'Close friends', initial: const [], minSelection: 1);
+      final picked = await editCloseFriends(context, ref);
       if (picked == null || picked.isEmpty) return;
-      await ref.read(profileRepositoryProvider).updatePrivacy(ref.read(currentUidProvider)!, privacy.copyWith(statusIncludedUsers: picked));
       list = picked;
     }
     if (mounted) setState(() => _closeFriends = true);
   }
 
   Future<void> _editCloseFriends() async {
-    final privacy = ref.read(mySettingsProvider).value?.privacy;
-    if (privacy == null) return;
-    final picked = await pickContacts(context, title: 'Close friends', initial: privacy.statusIncludedUsers, minSelection: 1);
-    if (picked == null) return;
-    await ref.read(profileRepositoryProvider).updatePrivacy(ref.read(currentUidProvider)!, privacy.copyWith(statusIncludedUsers: picked));
-    if (mounted) setState(() => _closeFriends = true);
+    final picked = await editCloseFriends(context, ref);
+    if (picked != null && mounted) setState(() => _closeFriends = picked.isNotEmpty);
   }
 
   String _sizeLabel(int bytes) => bytes >= 1024 * 1024 ? '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB' : '${(bytes / 1024).round()} KB';
@@ -787,19 +1468,11 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
     final video = _video;
     final privacy = ref.watch(mySettingsProvider).value?.privacy;
     final top = MediaQuery.paddingOf(context).top;
-    final friends = privacy?.statusIncludedUsers.length ?? 0;
+    final friends = ref.watch(closeFriendsProvider).value?.length ?? 0;
 
     // Drawing, text, stickers and @mentions: burned into photos, uploaded
     // as a transparent layer over videos.
-    final overlay = Stack(children: [
-      Positioned.fill(
-        child: IgnorePointer(ignoring: !_drawing, child: GestureDetector(
-          onPanStart: (d) => setState(() => _strokes.add(_Stroke(_pen, 6)..points.add(d.localPosition))),
-          onPanUpdate: (d) => setState(() => _strokes.last.points.add(d.localPosition)),
-          child: CustomPaint(painter: _StrokePainter(_strokes)),
-        )),
-      ),
-      for (final t in _texts)
+    Widget layerBox(_TextLayer t) =>
         Positioned(
           left: t.offset.dx,
           top: t.offset.dy,
@@ -819,7 +1492,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                       t.scale = (t._startScale * d.scale).clamp(0.4, 5.0);
                       t.rotation = t._startRotation + d.rotation;
                     }),
-            onTap: _drawing || t.sticker || t.mentionUid != null
+            onTap: _drawing || !t.editable
                 ? null
                 : () async {
                     final next = await _textEditor(context, initial: t.text, color: t.color);
@@ -832,7 +1505,19 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
               child: Transform.scale(scale: t.scale, child: _LayerText(layer: t)),
             ),
           ),
-        ),
+        );
+    // Live stickers (poll, question, link, place) stay out of the picture
+    // that is flattened and uploaded; viewers get them as live widgets.
+    final live = Stack(children: [for (final t in _texts.where((t) => t.iv != null)) layerBox(t)]);
+    final overlay = Stack(children: [
+      Positioned.fill(
+        child: IgnorePointer(ignoring: !_drawing, child: GestureDetector(
+          onPanStart: (d) => setState(() => _strokes.add(_Stroke(_pen, 6)..points.add(d.localPosition))),
+          onPanUpdate: (d) => setState(() => _strokes.last.points.add(d.localPosition)),
+          child: CustomPaint(painter: _StrokePainter(_strokes)),
+        )),
+      ),
+      for (final t in _texts.where((t) => t.iv == null)) layerBox(t),
     ]);
 
     Widget media;
@@ -858,22 +1543,32 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                   ]),
                 ),
                 RepaintBoundary(key: _overlayKey, child: overlay),
+                Positioned.fill(child: live),
               ]),
             )
           : const CircularProgressIndicator.adaptive(valueColor: AlwaysStoppedAnimation<Color>(Colors.white));
     } else {
-      media = RepaintBoundary(
-        key: _canvasKey,
-        child: Stack(children: [
-          Image.file(_file, key: ValueKey(_file.path), fit: BoxFit.contain),
-          Positioned.fill(child: overlay),
-        ]),
-      );
+      media = Stack(children: [
+        RepaintBoundary(
+          key: _canvasKey,
+          child: Stack(children: [
+            Image.file(_file, key: ValueKey(_file.path), fit: BoxFit.contain),
+            Positioned.fill(child: overlay),
+          ]),
+        ),
+        Positioned.fill(child: live),
+      ]);
     }
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
-      child: Scaffold(
+      child: PopScope(
+        // Leaving with edits asks "Save draft?" (status only).
+        canPop: widget.chat != null || _posting || _leaving || !_hasContent,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) unawaited(_askLeave());
+        },
+        child: Scaffold(
         backgroundColor: Colors.black,
         resizeToAvoidBottomInset: true,
         body: Column(children: [
@@ -882,9 +1577,12 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(children: [
-              _EditorButton(icon: Icons.close_rounded, tooltip: 'Discard', onTap: () => Navigator.pop(context)),
-              const Spacer(),
-              ...[
+              _EditorButton(icon: Icons.close_rounded, tooltip: 'Close', onTap: () => Navigator.maybePop(context)),
+              // Scrolls sideways when the buttons do not fit.
+              Expanded(child: Align(alignment: Alignment.centerRight, child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              reverse: true,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (_strokes.isNotEmpty || _texts.isNotEmpty)
                   _EditorButton(
                     icon: Icons.undo_rounded,
@@ -913,13 +1611,19 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                 // Tagging people is for statuses, not media sent in a chat.
                 if (widget.chat == null)
                   _EditorButton(icon: Icons.alternate_email_rounded, tooltip: 'Mention', active: _mentions.isNotEmpty, onTap: _mention),
+                if (widget.chat == null && !_isVideo)
+                  _EditorButton(icon: Icons.music_note_rounded, tooltip: 'Add audio from your phone', active: _cur.audio != null, onTap: _pickAudio),
+                if (widget.chat == null)
+                  _EditorButton(icon: Icons.schedule_rounded, tooltip: 'Post later', active: _publishAt != null, onTap: _schedule),
+                if (widget.chat == null) _EditorButton(icon: Icons.bookmark_add_outlined, tooltip: 'Save draft', onTap: _saveDraftTap),
                 _EditorButton(
                   icon: Icons.edit_outlined,
                   tooltip: _drawing ? 'Done drawing' : 'Draw',
                   active: _drawing,
                   onTap: () => setState(() => _drawing = !_drawing),
                 ),
-              ],
+              ]),
+              ))),
             ]),
           ),
           // Pen colours while drawing (also used for new text).
@@ -943,6 +1647,26 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                   )
                 : const SizedBox(width: double.infinity),
           ),
+          if (_cur.audio != null || _publishAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.center, children: [
+                if (_cur.audio != null) StatusAudioChip(name: _cur.audio!.name, onRemove: () => setState(() => _cur.audio = null)),
+                if (_publishAt != null)
+                  GestureDetector(
+                    onTap: _schedule,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.schedule_rounded, size: 15, color: Colors.white),
+                        const SizedBox(width: 6),
+                        Text('Posts ${scheduleLabel(_publishAt!)}', style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ),
+              ]),
+            ),
           if (_isVideo && video != null && video.value.isInitialized)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
@@ -1063,6 +1787,14 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
                     ),
                   ),
                 ),
+                if (_canHd) ...[
+                  const SizedBox(width: 6),
+                  _hdButton(),
+                ],
+                if (_canViewOnce) ...[
+                  const SizedBox(width: 6),
+                  _viewOnceButton(),
+                ],
                 if (widget.chat != null) ...[
                   const SizedBox(width: 6),
                   _sendButton(36),
@@ -1122,6 +1854,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
             ),
           ),
         ]),
+      ),
       ),
     );
   }
@@ -1295,6 +2028,24 @@ class _LayerText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final iv = layer.iv;
+    if (iv != null) return StatusStickerCard(sticker: iv);
+    final gif = layer.gif;
+    if (gif != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: 180,
+          child: AspectRatio(
+            aspectRatio: gif.aspectRatio,
+            child: CachedNetworkImage(imageUrl: gif.previewUrl, fit: BoxFit.cover, fadeInDuration: Duration.zero),
+          ),
+        ),
+      );
+    }
+    final pic = layer.pic;
+    // A still frame, so it can be burned into the picture.
+    if (pic != null) return StickerView(sticker: pic, size: 150, animate: false);
     if (layer.sticker) return Text(layer.text, style: const TextStyle(fontSize: 72));
     if (layer.mentionUid != null) {
       return Container(
@@ -1502,4 +2253,84 @@ class _TrimStripState extends State<_TrimStrip> {
           ]),
         );
       });
+}
+
+/// What the sticker tray returns: one of these is set.
+typedef _TrayPick = ({String? emoji, Sticker? sticker, Gif? gif, StatusStickerKind? kind});
+
+/// Emoji, my stickers, GIFs and live stickers (poll, question, link, place).
+class _StickerTray extends StatelessWidget {
+  const _StickerTray({required this.live});
+  final bool live;
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = ['Emoji', 'Stickers', 'GIFs', if (live) 'Poll and more'];
+    _TrayPick pick({String? emoji, Sticker? sticker, Gif? gif, StatusStickerKind? kind}) =>
+        (emoji: emoji, sticker: sticker, gif: gif, kind: kind);
+    return DefaultTabController(
+      length: tabs.length,
+      child: SizedBox(
+        height: 480,
+        child: Column(children: [
+          TabBar(tabs: [for (final t in tabs) Tab(text: t)]),
+          Expanded(
+            child: TabBarView(children: [
+              ColoredBox(
+                color: const Color(0xFF1C1C1E),
+                child: EmojiPicker(
+                  onEmojiSelected: (_, e) => Navigator.pop(context, pick(emoji: e.emoji)),
+                  config: const Config(
+                    emojiViewConfig: EmojiViewConfig(backgroundColor: Color(0xFF1C1C1E), emojiSizeMax: 34),
+                    categoryViewConfig: CategoryViewConfig(backgroundColor: Color(0xFF1C1C1E), iconColorSelected: Colors.white, indicatorColor: Colors.white),
+                    bottomActionBarConfig: BottomActionBarConfig(enabled: false),
+                    searchViewConfig: SearchViewConfig(backgroundColor: Color(0xFF1C1C1E)),
+                  ),
+                ),
+              ),
+              StickerPanel(showPacks: false, onPick: (s) => Navigator.pop(context, pick(sticker: s))),
+              GifPicker(onPick: (g) => Navigator.pop(context, pick(gif: g))),
+              if (live)
+                GridView.count(
+                  crossAxisCount: 2,
+                  padding: const EdgeInsets.all(16),
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.7,
+                  children: [
+                    _LiveTile(icon: Icons.poll_rounded, label: 'Poll', colour: const Color(0xFF7C3AED), onTap: () => Navigator.pop(context, pick(kind: StatusStickerKind.poll))),
+                    _LiveTile(icon: Icons.help_outline_rounded, label: 'Question', colour: const Color(0xFFDB2777), onTap: () => Navigator.pop(context, pick(kind: StatusStickerKind.question))),
+                    _LiveTile(icon: Icons.link_rounded, label: 'Link', colour: const Color(0xFF1A7FE8), onTap: () => Navigator.pop(context, pick(kind: StatusStickerKind.link))),
+                    _LiveTile(icon: Icons.location_on_rounded, label: 'Location', colour: const Color(0xFFE5484D), onTap: () => Navigator.pop(context, pick(kind: StatusStickerKind.location))),
+                  ],
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _LiveTile extends StatelessWidget {
+  const _LiveTile({required this.icon, required this.label, required this.colour, required this.onTap});
+  final IconData icon;
+  final String label;
+  final Color colour;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: colour.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, color: colour, size: 30),
+            const SizedBox(height: 6),
+            Text(label, style: TextStyle(color: colour, fontWeight: FontWeight.w800, fontSize: 15)),
+          ]),
+        ),
+      );
 }

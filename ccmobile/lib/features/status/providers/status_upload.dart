@@ -15,6 +15,7 @@ import '../../profile/data/profile_repository.dart';
 import '../../contacts/data/contacts_repository.dart';
 import '../data/status_repository.dart';
 import '../domain/status_models.dart';
+import '../widgets/schedule_sheet.dart';
 
 /// One status on its way to the server. The editor closes as soon as Send is
 /// tapped; this keeps uploading while the user carries on in the app.
@@ -75,13 +76,15 @@ typedef StatusBatchItem = ({
   File? overlay,
   bool muted,
   List<StatusMention> mentions,
+  // Interactive stickers and background audio of this item.
+  StatusExtras extras,
 });
 
 /// Who sees a status: the viewer list and the privacy it came from.
 typedef StatusAudience = ({List<String> viewers, PrivacySettings privacy});
 
 /// A job returns the new status id and whether anyone can see it.
-typedef _Job = Future<({String id, bool seen})> Function(void Function(double) onProgress);
+typedef _Job = Future<({String id, bool seen, DateTime? scheduledFor})> Function(void Function(double) onProgress);
 
 /// Background status uploads with app-wide toasts: "Uploading…", then
 /// "Status uploaded · View", or "Couldn't post · Retry".
@@ -97,9 +100,11 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
   /// Uses what is already loaded, waits a few seconds otherwise, and falls
   /// back to the contacts cached on this phone.
   Future<StatusAudience> _audience({bool closeFriends = false}) async {
-    var privacy = ref.read(mySettingsProvider).value?.privacy ??
+    final privacy = ref.read(mySettingsProvider).value?.privacy ??
         (await ref.read(mySettingsProvider.future).timeout(const Duration(seconds: 8), onTimeout: () => (privacy: const PrivacySettings(), notifications: const NotificationPrefs()))).privacy;
-    if (closeFriends) privacy = privacy.copyWith(statusAudience: 'only');
+    // Close friends: my own list (users/{me}/private/closeFriends), not a
+    // status privacy list; the rules check the viewers against it.
+    final friends = closeFriends ? await _repo.closeFriends(_uid) : null;
     final contacts = ref.read(contactsProvider).value ??
         await ref.read(contactsProvider.future).timeout(
               const Duration(seconds: 4),
@@ -112,6 +117,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       privacy,
       contacts.onApp.map((c) => c.uid!).toList(),
       ref.read(blockedIdsProvider),
+      closeFriends: friends,
     );
     return (viewers: viewers, privacy: privacy);
   }
@@ -124,8 +130,9 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
     required int backgroundColor,
     required int textColor,
     String? resharedFrom,
+    StatusExtras extras = const StatusExtras(),
   }) => _start(StatusType.text, (_) async {
-    final a = await _audience();
+    final a = await _audience(closeFriends: extras.closeFriends);
     final id = await _repo.postText(
       _uid,
       ownerName: _name,
@@ -135,8 +142,9 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       viewers: a.viewers,
       privacy: a.privacy,
       resharedFrom: resharedFrom,
+      extras: extras,
     );
-    return (id: id, seen: a.viewers.isNotEmpty);
+    return (id: id, seen: a.viewers.isNotEmpty, scheduledFor: extras.publishAt);
   });
 
   /// [prepare] runs in the background before the upload (video trim), so
@@ -170,7 +178,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       privacy: a.privacy,
       onProgress: onProgress,
     );
-    return (id: id, seen: a.viewers.isNotEmpty || mentions.isNotEmpty);
+    return (id: id, seen: a.viewers.isNotEmpty || mentions.isNotEmpty, scheduledFor: null);
   });
 
   void postVoice({
@@ -191,13 +199,13 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       onProgress: onProgress,
       resharedFrom: resharedFrom,
     );
-    return (id: id, seen: a.viewers.isNotEmpty);
+    return (id: id, seen: a.viewers.isNotEmpty, scheduledFor: null);
   });
 
   /// Everything from one Send: a single upload entry and one toast, posted
   /// in order. Each item becomes its own status.
   /// [resharedFrom]: the first item reshares that status.
-  void postMediaBatch(List<StatusBatchItem> items, {bool closeFriends = false, String? resharedFrom}) {
+  void postMediaBatch(List<StatusBatchItem> items, {bool closeFriends = false, DateTime? publishAt, String? resharedFrom}) {
     if (items.isEmpty) return;
     final type = items.first.isVideo ? StatusType.video : StatusType.image;
     _start(type, count: items.length, (onProgress) async {
@@ -224,11 +232,20 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
           privacy: a.privacy,
           onProgress: (p) => onProgress((i + p) / n),
           resharedFrom: i == 0 ? resharedFrom : null,
+          extras: StatusExtras(
+            closeFriends: closeFriends,
+            publishAt: publishAt,
+            stickers: item.extras.stickers,
+            audio: item.extras.audio,
+            audioName: item.extras.audioName,
+            audioStartMs: item.extras.audioStartMs,
+            audioMs: item.extras.audioMs,
+          ),
         );
         firstId ??= id;
         onProgress((i + 1) / n);
       }
-      return (id: firstId!, seen: a.viewers.isNotEmpty || items.any((i) => i.mentions.isNotEmpty));
+      return (id: firstId!, seen: a.viewers.isNotEmpty || items.any((i) => i.mentions.isNotEmpty), scheduledFor: publishAt);
     });
   }
 
@@ -268,6 +285,11 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
       _jobs.remove(id);
       state = [for (final u in state) if (u.id != id) u];
       final statusId = result.id;
+      final at = result.scheduledFor;
+      if (at != null) {
+        _toast('Scheduled for ${scheduleLabel(at)}', icon: Icons.schedule_rounded);
+        return;
+      }
       _toast(
         result.seen ? 'Status uploaded' : 'Status posted, but none of your contacts are in its audience',
         icon: result.seen ? Icons.check_circle_rounded : Icons.info_outline_rounded,

@@ -1,7 +1,9 @@
 package com.edhost.chitchat
 
 import android.app.PictureInPictureParams
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
@@ -13,8 +15,21 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -100,6 +115,39 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Launcher icon: one activity-alias per icon, exactly one enabled.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chitchat/app_icon").setMethodCallHandler { call, result ->
+            val aliases = mapOf(
+                "default" to "IconDefault", "dark" to "IconDark", "gradient" to "IconGradient",
+                "mono" to "IconMono", "classic" to "IconClassic",
+            )
+            fun component(alias: String) = ComponentName(this, "com.edhost.chitchat.$alias")
+            when (call.method) {
+                "supported" -> result.success(true)
+                "current" -> {
+                    val on = aliases.entries.firstOrNull {
+                        packageManager.getComponentEnabledSetting(component(it.value)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    }
+                    result.success(on?.key ?: "default")
+                }
+                "set" -> {
+                    val id = call.argument<String>("id")
+                    if (id == null || !aliases.containsKey(id)) {
+                        result.error("bad_args", "Unknown icon", null)
+                    } else {
+                        // Enable the new one first so there is always a launcher entry.
+                        for ((key, alias) in aliases) {
+                            if (key == id) packageManager.setComponentEnabledSetting(component(alias), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+                        }
+                        for ((key, alias) in aliases) {
+                            if (key != id) packageManager.setComponentEnabledSetting(component(alias), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                        }
+                        result.success(null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         // ── Picture-in-picture ────────────────────────────────────────────────
         pipChannel = MethodChannel(
@@ -176,6 +224,15 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "compress" -> {
+                    // Media3 Transformer must be started on the main thread (this one).
+                    compressVideo(
+                        path,
+                        call.argument<Int>("height") ?: 720,
+                        call.argument<Int>("bitrate") ?: 2_500_000,
+                        result,
+                    )
+                }
                 "trim" -> {
                     val start = (call.argument<Int>("startMs") ?: 0).toLong()
                     val end = (call.argument<Int>("endMs") ?: 0).toLong()
@@ -185,7 +242,7 @@ class MainActivity : FlutterActivity() {
                     }
                     worker.execute {
                         try {
-                            val out = trim(path, start * 1000, end * 1000)
+                            val out = trim(path, start * 1000, end * 1000, call.argument<Boolean>("mute") == true)
                             main.post { result.success(out) }
                         } catch (e: Exception) {
                             main.post { result.error("trim_failed", e.message ?: "Trim failed", null) }
@@ -316,8 +373,66 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Smaller copy for uploading (Settings > Storage and data): short edge
+     * [height] px, H.264 at [bitrate], AAC audio. A video already at or under
+     * that size is returned as the same path. Answers on the main thread.
+     */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    private fun compressVideo(path: String, height: Int, bitrate: Int, result: MethodChannel.Result) {
+        val out = File(cacheDir, "cmp_${UUID.randomUUID()}.mp4")
+        try {
+            var w = 0
+            var h = 0
+            var rotation = 0
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(path)
+                w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toInt() ?: 0
+                h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toInt() ?: 0
+                rotation = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toInt() ?: 0
+            } finally {
+                r.release()
+            }
+            if (rotation == 90 || rotation == 270) { val t = w; w = h; h = t }
+            val shortEdge = minOf(w, h)
+            if (shortEdge <= 0 || shortEdge <= height) {
+                result.success(path)
+                return
+            }
+            val scale = height.toDouble() / shortEdge
+            // Even sizes: H.264 encoders need them.
+            val outW = ((w * scale).toInt() / 2) * 2
+            val outH = ((h * scale).toInt() / 2) * 2
+            val encoder = DefaultEncoderFactory.Builder(this)
+                .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                .build()
+            val transformer = Transformer.Builder(this)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(encoder)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        result.success(out.path)
+                    }
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                        out.delete()
+                        result.error("compress_failed", exportException.message ?: "Could not compress the video", null)
+                    }
+                })
+                .build()
+            val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(File(path))))
+                .setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT))))
+                .build()
+            transformer.start(item, out.path)
+        } catch (e: Exception) {
+            out.delete()
+            result.error("compress_failed", e.message ?: "Could not compress the video", null)
+        }
+    }
+
     /** No re-encode passthrough trim using MediaExtractor + MediaMuxer. */
-    private fun trim(path: String, startUs: Long, endUs: Long): String {
+    private fun trim(path: String, startUs: Long, endUs: Long, mute: Boolean = false): String {
         val outFile = File(cacheDir, "trim_${UUID.randomUUID()}.mp4")
         val extractor = MediaExtractor()
         extractor.setDataSource(path)
@@ -328,7 +443,7 @@ class MainActivity : FlutterActivity() {
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
+                if (!mime.startsWith("video/") && !(mime.startsWith("audio/") && !mute)) continue
                 extractor.selectTrack(i)
                 trackMap[i] = muxer.addTrack(format)
                 if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {

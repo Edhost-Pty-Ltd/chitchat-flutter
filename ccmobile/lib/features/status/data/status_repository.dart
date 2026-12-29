@@ -1,12 +1,11 @@
 import 'dart:async';
 import 'dart:io';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/data_saver/usage_meter.dart';
 import '../../../core/media/video_edit.dart';
-
 import '../../../core/errors/app_exception.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/storage/local_prefs.dart';
@@ -16,6 +15,7 @@ import '../../../core/utils/firestore_parsing.dart';
 import '../../../app/brand_config.dart';
 import '../../profile/data/profile_repository.dart';
 import '../domain/status_models.dart';
+import '../domain/status_stickers.dart';
 
 /// Status updates (RN hooks/useStatus.ts). The owner computes who may see
 /// each status (`viewers`) from their status privacy when posting; the rules
@@ -50,25 +50,27 @@ class StatusRepository {
 
   /// Who sees a new status, from my privacy setting (RN StatusPrivacySheet):
   /// my ChitChat contacts, all except some, or only some.
-  List<String> audienceFor(PrivacySettings privacy, List<String> contactUids, Set<String> blocked) {
-    final List<String> base = switch (privacy.statusAudience) {
-      'only' => privacy.statusIncludedUsers,
-      'except' => contactUids.where((u) => !privacy.statusExcludedUsers.contains(u)).toList(),
-      _ => contactUids,
-    };
+  List<String> audienceFor(PrivacySettings privacy, List<String> contactUids, Set<String> blocked, {List<String>? closeFriends}) {
+    final List<String> base = closeFriends ?? switch (privacy.statusAudience) {
+            'only' => privacy.statusIncludedUsers,
+            'except' => contactUids.where((u) => !privacy.statusExcludedUsers.contains(u)).toList(),
+            _ => contactUids,
+          };
     return base.where((u) => !blocked.contains(u)).toSet().take(5000).toList();
   }
 
   String newId() => _statuses.doc().id;
 
-  Map<String, dynamic> _base(String uid, String ownerName, StatusType type, List<String> viewers, PrivacySettings privacy) {
+  Map<String, dynamic> _base(String uid, String ownerName, StatusType type, List<String> viewers, PrivacySettings privacy,
+      [StatusExtras extras = const StatusExtras()]) {
     final now = DateTime.now();
     return {
+      if (extras.closeFriends) 'closeFriends': true,
       'ownerId': uid,
       'ownerName': ownerName,
       'type': type.name,
       'viewers': viewers,
-      'audience': privacy.statusAudience,
+      'audience': extras.closeFriends ? 'closeFriends' : privacy.statusAudience,
       'allowReshare': privacy.statusAllowReshare,
       'createdAt': FieldValue.serverTimestamp(),
       // The rule caps this at request.time + 24 h 10 min; a slightly early
@@ -84,6 +86,27 @@ class StatusRepository {
     return _filter ? filterContent(t).text : t;
   }
 
+  /// The status now, or (with [StatusExtras.publishAt]) a scheduled one that
+  /// functions publishScheduledStatuses posts at that time: same fields,
+  /// but the 24 h clock starts when it is posted, not now.
+  Future<void> _write(String uid, String id, Map<String, dynamic> data, StatusExtras extras) {
+    final at = extras.publishAt;
+    if (at == null) return _statuses.doc(id).set(data);
+    final scheduled = {...data}
+      ..remove('expiresAt')
+      ..remove('resharedFrom')
+      ..['publishAt'] = Timestamp.fromDate(at);
+    return _scheduled(uid).doc(id).set(scheduled);
+  }
+
+  Map<String, dynamic> _extraFields(StatusExtras e, {String? audioPath}) => {
+        if (e.stickers.isNotEmpty) 'interactives': [for (final s in e.stickers) s.toMap()],
+        'audioPath': ?audioPath,
+        if (audioPath != null && e.audioName != null) 'audioName': e.audioName!.length > 80 ? e.audioName!.substring(0, 80) : e.audioName,
+        if (audioPath != null && e.audioStartMs != null) 'audioStartMs': e.audioStartMs,
+        if (audioPath != null && e.audioMs != null) 'audioMs': e.audioMs,
+      };
+
   /// Returns the new status id.
   Future<String> postText(
     String uid, {
@@ -94,17 +117,34 @@ class StatusRepository {
     required List<String> viewers,
     required PrivacySettings privacy,
     String? resharedFrom,
+    StatusExtras extras = const StatusExtras(),
   }) async {
     final id = newId();
-    await _statuses.doc(id).set({
-      ..._base(uid, ownerName, StatusType.text, viewers, privacy),
-      'resharedFrom': ?resharedFrom,
-      'text': _clean(text),
-      'backgroundColor': backgroundColor,
-      'textColor': textColor,
-      'durationMs': 5000,
-    });
+    String? audioPath;
+    try {
+      audioPath = await _uploadAudio(uid, id, extras);
+      await _write(uid, id, {
+        ..._base(uid, ownerName, StatusType.text, viewers, privacy, extras),
+        'resharedFrom': ?resharedFrom,
+        'text': _clean(text),
+        'backgroundColor': backgroundColor,
+        'textColor': textColor,
+        'durationMs': 5000,
+        ..._extraFields(extras, audioPath: audioPath),
+      }, extras);
+    } catch (e) {
+      if (audioPath != null) await _media.delete(audioPath);
+      throw AppException.from(e);
+    }
     return id;
+  }
+
+  /// The audio clip (a separate file next to the status), or null.
+  Future<String?> _uploadAudio(String uid, String id, StatusExtras e) async {
+    final f = e.audio;
+    if (f == null) return null;
+    final up = await _media.upload(f, folder: 'statuses/$uid/$id', maxBytes: 12 * 1024 * 1024);
+    return up.path;
   }
 
   /// Tagged people also get to see the status, whatever the privacy list says
@@ -136,11 +176,16 @@ class StatusRepository {
     required PrivacySettings privacy,
     void Function(double progress)? onProgress,
     String? resharedFrom,
+    StatusExtras extras = const StatusExtras(),
   }) async {
     final id = newId();
-    final source = isVideo ? file : await _media.compressImage(file, maxEdge: 1600);
+    // Smaller before sending (Settings > Storage and data).
+    final originalSize = await file.length();
+    final source = isVideo ? await _media.compressVideo(file) : await _media.compressPhoto(file);
     final upload = await _media.upload(source, folder: 'statuses/$uid/$id', maxBytes: MediaLimits.statusBytes, onProgress: onProgress);
+    UsageMeter.instance.recordSent(isVideo ? UsageKind.video : UsageKind.photo, upload.size, original: source == file ? null : originalSize);
     String? overlayPath;
+    String? audioPath;
     // Small preview for the Updates list (and reshares of it), so the list
     // never downloads the full photo or video. Best effort.
     final thumbPath = await _thumb(source, isVideo: isVideo, folder: 'statuses/$uid/$id');
@@ -148,8 +193,10 @@ class StatusRepository {
       if (overlay != null) {
         overlayPath = (await _media.upload(overlay, folder: 'statuses/$uid/$id', maxBytes: 8 * 1024 * 1024)).path;
       }
-      await _statuses.doc(id).set({
-        ..._base(uid, ownerName, isVideo ? StatusType.video : StatusType.image, _withMentions(viewers, mentions), privacy),
+      audioPath = await _uploadAudio(uid, id, extras);
+      await _write(uid, id, {
+        // Close friends: no extra viewers (the rules keep it to the list).
+        ..._base(uid, ownerName, isVideo ? StatusType.video : StatusType.image, extras.closeFriends ? viewers : _withMentions(viewers, mentions), privacy, extras),
         'mediaPath': upload.path,
         'resharedFrom': ?resharedFrom,
         'caption': _clean(caption),
@@ -158,10 +205,12 @@ class StatusRepository {
         'thumbPath': ?thumbPath,
         if (isVideo && muted) 'muted': true,
         ..._mentionFields(mentions),
-      });
+        ..._extraFields(extras, audioPath: audioPath),
+      }, extras);
       return id;
     } catch (e) {
       await _media.delete(upload.path);
+      if (audioPath != null) await _media.delete(audioPath);
       if (overlayPath != null) await _media.delete(overlayPath);
       if (thumbPath != null) await _media.delete(thumbPath);
       throw AppException.from(e);
@@ -199,18 +248,20 @@ class StatusRepository {
     required PrivacySettings privacy,
     void Function(double progress)? onProgress,
     String? resharedFrom,
+    StatusExtras extras = const StatusExtras(),
   }) async {
     final id = newId();
     final upload = await _media.upload(file, folder: 'statuses/$uid/$id', maxBytes: MediaLimits.statusBytes, onProgress: onProgress);
+    UsageMeter.instance.recordSent(UsageKind.voice, upload.size, duration: Duration(milliseconds: durationMs));
     try {
-      await _statuses.doc(id).set({
-        ..._base(uid, ownerName, StatusType.voice, viewers, privacy),
+      await _write(uid, id, {
+        ..._base(uid, ownerName, StatusType.voice, viewers, privacy, extras),
         'resharedFrom': ?resharedFrom,
         'mediaPath': upload.path,
         'durationMs': durationMs.clamp(1000, 60000),
         'backgroundColor': backgroundColor,
         'textColor': 0xFFFFFFFF,
-      });
+      }, extras);
       return id;
     } catch (e) {
       await _media.delete(upload.path);
@@ -230,7 +281,7 @@ class StatusRepository {
 
   Future<void> deleteArchived(String uid, StatusItem s) async {
     await _archive(uid).doc(s.id).delete();
-    for (final p in [s.mediaPath, s.thumbPath, s.overlayPath]) {
+    for (final p in [s.mediaPath, s.thumbPath, s.overlayPath, s.audioPath]) {
       if (p != null) await _media.delete(p).catchError((_) {});
     }
   }
@@ -240,6 +291,7 @@ class StatusRepository {
     if (s.mediaPath != null) await _media.delete(s.mediaPath!);
     if (s.thumbPath != null) await _media.delete(s.thumbPath!);
     if (s.overlayPath != null) await _media.delete(s.overlayPath!);
+    if (s.audioPath != null) await _media.delete(s.audioPath!);
   }
 
   Future<void> updateCaption(String statusId, String? caption) =>
@@ -336,6 +388,142 @@ class StatusRepository {
   Future<void> setMuted(String uid, String otherUid, bool muted) {
     final ref = _db.collection('users').doc(uid).collection('statusMutes').doc(otherUid);
     return muted ? ref.set({'at': FieldValue.serverTimestamp()}) : ref.delete();
+  }
+
+  // ── Close friends (users/{uid}/private/closeFriends) ──
+  DocumentReference<Map<String, dynamic>> _closeFriendsDoc(String uid) =>
+      _db.collection('users').doc(uid).collection('private').doc('closeFriends');
+
+  Stream<List<String>> watchCloseFriends(String uid) =>
+      _closeFriendsDoc(uid).snapshots().map((d) => readStringList(d.data()?['uids']));
+
+  Future<List<String>> closeFriends(String uid) async => readStringList((await _closeFriendsDoc(uid).get()).data()?['uids']);
+
+  /// Replace the list (people only I see; the rules cap it at 500).
+  Future<void> saveCloseFriends(String uid, List<String> uids) =>
+      _closeFriendsDoc(uid).set({'uids': uids.toSet().take(500).toList(), 'updatedAt': FieldValue.serverTimestamp()});
+
+  // ── Scheduled (users/{uid}/scheduledStatuses) ──
+  CollectionReference<Map<String, dynamic>> _scheduled(String uid) =>
+      _db.collection('users').doc(uid).collection('scheduledStatuses');
+
+  Stream<List<ScheduledStatus>> watchScheduled(String uid) => _scheduled(uid)
+      .orderBy('publishAt')
+      .snapshots()
+      .map((q) => q.docs.map(ScheduledStatus.fromDoc).toList());
+
+  Future<void> reschedule(String uid, String id, DateTime publishAt) =>
+      _scheduled(uid).doc(id).update({'publishAt': Timestamp.fromDate(publishAt)});
+
+  /// Cancel: the entry and the files uploaded for it go.
+  Future<void> cancelScheduled(String uid, String id) async {
+    final ref = _scheduled(uid).doc(id);
+    final data = (await ref.get()).data() ?? const {};
+    await ref.delete();
+    for (final k in const ['mediaPath', 'thumbPath', 'overlayPath', 'audioPath']) {
+      final path = readString(data[k]);
+      if (path != null) await _media.delete(path).catchError((_) {});
+    }
+  }
+
+  // ── Polls, questions and link taps ──
+  CollectionReference<Map<String, dynamic>> _sub(String statusId, String name) => _statuses.doc(statusId).collection(name);
+
+  /// My vote on a status (one per status, final), or null.
+  Stream<StatusPollVote?> watchMyVote(String statusId, String me) => _sub(statusId, 'pollVotes').doc(me).snapshots().map((d) {
+        final m = d.data();
+        if (m == null) return null;
+        return StatusPollVote(uid: d.id, stickerId: readString(m['stickerId']) ?? '', option: (m['option'] as num?)?.toInt() ?? 0);
+      });
+
+  Future<void> vote(String statusId, String me, String myName, String stickerId, int option) =>
+      _sub(statusId, 'pollVotes').doc(me).set({
+        'stickerId': stickerId,
+        'option': option,
+        'voterName': myName,
+        'at': FieldValue.serverTimestamp(),
+      });
+
+  /// Who voted for what (owner only).
+  Stream<List<StatusPollVote>> watchPollVotes(String statusId) => _sub(statusId, 'pollVotes').snapshots().map((q) => [
+        for (final d in q.docs)
+          StatusPollVote(
+            uid: d.id,
+            stickerId: readString(d.data()['stickerId']) ?? '',
+            option: (d.data()['option'] as num?)?.toInt() ?? 0,
+            name: readString(d.data()['voterName']),
+            at: readTime(d.data()['at']),
+          ),
+      ]);
+
+  Stream<String?> watchMyAnswer(String statusId, String me) =>
+      _sub(statusId, 'answers').doc(me).snapshots().map((d) => readString(d.data()?['text']));
+
+  Future<void> sendAnswer(String statusId, String me, String myName, String stickerId, String text) {
+    final t = text.trim();
+    if (t.isEmpty) return Future.value();
+    return _sub(statusId, 'answers').doc(me).set({
+      'stickerId': stickerId,
+      'text': _filter ? filterContent(t).text : t,
+      'name': myName,
+      'at': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Answers to my question sticker (owner only), newest first.
+  Stream<List<StatusAnswer>> watchAnswers(String statusId) => _sub(statusId, 'answers').orderBy('at', descending: true).snapshots().map((q) => [
+        for (final d in q.docs)
+          StatusAnswer(
+            uid: d.id,
+            stickerId: readString(d.data()['stickerId']) ?? '',
+            text: readString(d.data()['text']) ?? '',
+            name: readString(d.data()['name']),
+            at: readTime(d.data()['at']),
+          ),
+      ]);
+
+  /// Count a tap on the link sticker (one doc per viewer with a running count).
+  Future<void> recordLinkTap(String statusId, String me, String stickerId) async {
+    final ref = _sub(statusId, 'linkTaps').doc(me);
+    try {
+      if ((await ref.get()).exists) {
+        await ref.update({'taps': FieldValue.increment(1), 'at': FieldValue.serverTimestamp()});
+      } else {
+        await ref.set({'stickerId': stickerId, 'taps': 1, 'at': FieldValue.serverTimestamp()});
+      }
+    } catch (_) {
+      // Expired, or not a viewer: the link still opens.
+    }
+  }
+
+  // ── Insights (owner) ──
+  Stream<StatusStats> watchStats(String statusId) =>
+      _sub(statusId, 'meta').doc('stats').snapshots().map((d) => StatusStats.fromMap(d.data()));
+
+  /// Last 7 days: my live statuses (their meta/stats) plus archived ones.
+  Future<({StatusStats stats, int audience, int posts})> weekTotals(String uid) async {
+    final since = DateTime.now().subtract(const Duration(days: 7));
+    var stats = StatusStats.zero;
+    var audience = 0;
+    var posts = 0;
+    final live = await _statuses.where('ownerId', isEqualTo: uid).get();
+    for (final d in live.docs) {
+      final created = readTime(d.data()['createdAt']);
+      if (created == null || created.isBefore(since)) continue;
+      final s = StatusStats.fromMap((await d.reference.collection('meta').doc('stats').get()).data());
+      stats = stats + s;
+      audience += readStringList(d.data()['viewers']).length;
+      posts++;
+    }
+    final old = await _archive(uid).where('createdAt', isGreaterThan: Timestamp.fromDate(since)).get();
+    for (final d in old.docs) {
+      final m = d.data();
+      final s = StatusStats.fromMap(m['stats']);
+      stats = stats + (s.views == 0 ? StatusStats(views: (m['viewCount'] as num?)?.toInt() ?? 0) : s);
+      audience += (m['audienceSize'] as num?)?.toInt() ?? 0;
+      posts++;
+    }
+    return (stats: stats, audience: audience, posts: posts);
   }
 }
 
@@ -445,4 +633,28 @@ final statusAlertsProvider = StreamProvider.autoDispose.family<bool, String>((re
   final me = ref.watch(currentUidProvider);
   if (me == null) return Stream.value(false);
   return ref.watch(statusRepositoryProvider).watchStatusAlerts(ownerUid, me);
+});
+
+final closeFriendsProvider = StreamProvider<List<String>>((ref) {
+  final uid = ref.watch(currentUidProvider);
+  if (uid == null) return const Stream.empty();
+  return ref.watch(statusRepositoryProvider).watchCloseFriends(uid);
+});
+
+final scheduledStatusesProvider = StreamProvider<List<ScheduledStatus>>((ref) {
+  final uid = ref.watch(currentUidProvider);
+  if (uid == null) return const Stream.empty();
+  return ref.watch(statusRepositoryProvider).watchScheduled(uid);
+});
+
+final statusStatsProvider = StreamProvider.autoDispose.family<StatusStats, String>(
+  (ref, statusId) => ref.watch(statusRepositoryProvider).watchStats(statusId),
+);
+
+/// Totals for the last 7 days, shown on My status. Refreshes when my list changes.
+final statusWeekProvider = FutureProvider.autoDispose<({StatusStats stats, int audience, int posts})>((ref) {
+  final uid = ref.watch(currentUidProvider);
+  ref.watch(myStatusesProvider);
+  if (uid == null) return (stats: StatusStats.zero, audience: 0, posts: 0);
+  return ref.watch(statusRepositoryProvider).weekTotals(uid);
 });

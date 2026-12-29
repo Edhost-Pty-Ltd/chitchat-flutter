@@ -175,6 +175,18 @@ describe('chats and message fan-out', () => {
     await setDoc(doc(bob.db, `users/${bob.uid}/private/settings`), { privacy: { readReceipts: true } }, { merge: true });
   });
 
+  it('view once photo: preview says so, the recipient can open it once', async () => {
+    await setDoc(doc(alice.db, `chats/${chatId}/messages/vo1`), {
+      senderId: alice.uid, type: 'image', text: null, media: { path: `chats/${chatId}/media/vo1.jpg` }, viewOnce: true,
+      createdAt: serverTimestamp(), deliveredTo: {}, readBy: {}, reactions: {},
+    });
+    await waitFor(async () => {
+      const s = await getDoc(doc(bob.db, `users/${bob.uid}/inbox/${chatId}`));
+      return s.get('lastMessage.id') === 'vo1' && s.get('lastMessage.text') === '📷 View once photo' ? s : null;
+    });
+    await updateDoc(doc(bob.db, `chats/${chatId}/messages/vo1`), { [`openedBy.${bob.uid}`]: serverTimestamp() });
+    await expect(updateDoc(doc(bob.db, `chats/${chatId}/messages/vo1`), { [`openedBy.${bob.uid}`]: serverTimestamp() })).rejects.toBeTruthy();
+  });
   it('does not bump unread for someone who blocked the sender', async () => {
     const { chatId: cChat } = await carol.call<{ chatId: string }>('createDirectChat', { otherUid: alice.uid });
     await setDoc(doc(alice.db, `users/${alice.uid}/blocked/${carol.uid}`), { displayName: 'Carol', blockedAt: serverTimestamp() });
@@ -649,4 +661,18 @@ describe('anonymous messages and mentions', () => {
     expect((await getDoc(doc(bob.db, `users/${bob.uid}/inbox/${chatId}`))).get('mentioned') ?? false).toBe(false);
     await updateDoc(doc(carol.db, `users/${carol.uid}/inbox/${chatId}`), { unreadCount: 0, mentioned: false });
   }, 60_000);
+});
+
+describe('group invite preview', () => {
+  it('shows the group and who is in it before joining', async () => {
+    const { chatId } = await alice.call<{ chatId: string }>('createGroup', { name: 'Book club', members: [bob.uid] });
+    const { inviteCode } = await alice.call<{ inviteCode: string }>('getInviteCode', { chatId });
+    const p = await carol.call<{ name: string; memberCount: number; alreadyMember: boolean; members: { uid: string; name: string | null; admin: boolean }[] }>('previewInvite', { code: inviteCode });
+    expect(p.name).toBe('Book club');
+    expect(p.alreadyMember).toBe(false);
+    expect(p.memberCount).toBe(2);
+    expect(p.members.map((m) => m.uid).sort()).toEqual([alice.uid, bob.uid].sort());
+    expect(p.members.find((m) => m.uid === alice.uid)?.admin).toBe(true);
+    expect(p.members[0]).not.toHaveProperty('phoneNumber');
+  });
 });
