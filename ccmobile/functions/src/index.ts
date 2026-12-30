@@ -61,6 +61,7 @@ export {
   cancelMeeting,
   getMeetingPreview,
   requestMeetingJoin,
+  knockMeeting,
   joinMeetingRoom,
   respondToJoinRequest,
   removeMeetingParticipant,
@@ -71,6 +72,7 @@ export {
   redeemMeetingSignInLink,
 } from './meetings/meetings.service';
 export { onStatusReaction, onStatusReshared, onReportCreated } from './triggers/firestore.triggers';
+export { onMeetingEnded } from './meetings/meeting_minutes';
 export {
   onStatusViewCreated,
   onStatusReactionCounted,

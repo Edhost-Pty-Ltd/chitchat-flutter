@@ -32,6 +32,11 @@ export const meetingsApi = {
     call<object, { state: ParticipantState }>('requestMeetingJoin', {
       meetingId, ...(accessCode ? { accessCode } : {}), ...(displayName ? { displayName } : {}),
     }),
+  /** Knock: join the waiting room without an access code. The host admits or denies. */
+  knock: (meetingId: string, displayName?: string) =>
+    call<object, { state: ParticipantState }>('knockMeeting', {
+      meetingId, ...(displayName ? { displayName } : {}),
+    }),
   joinRoom: (meetingId: string) =>
     call<{ meetingId: string }, { token: string; url: string; room: string; role: string; identity: string }>('joinMeetingRoom', { meetingId }),
   respond: (meetingId: string, participantId: string, admit: boolean) =>
@@ -128,7 +133,8 @@ export function useChat(meetingId: string, enabled: boolean): Live<ChatMessage[]
         const m = d.data({ serverTimestamps: 'estimate' });
         return {
           id: d.id, senderId: m.senderId, senderName: m.senderName, senderKind: m.senderKind === 'user' ? 'user' : 'guest',
-          text: m.text, createdAt: millis(m.createdAt),
+          text: m.text ?? '', fileUrl: m.fileUrl, fileName: m.fileName, fileType: m.fileType,
+          createdAt: millis(m.createdAt),
         } satisfies ChatMessage;
       })),
       fail,
@@ -141,6 +147,26 @@ export async function sendChat(meetingId: string, me: Participant, text: string)
   if (!body) return;
   await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
     senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: body, createdAt: serverTimestamp(),
+  });
+}
+
+/** Upload a file to Storage and post it as a chat message. Max 25 MB. */
+export async function sendChatFile(meetingId: string, me: Participant, file: File): Promise<void> {
+  const { getStorage, ref: storageRef, uploadBytesResumable, getDownloadURL } = await import('firebase/storage');
+  const storage = getStorage(firebase().app);
+  const path = `meetings/${meetingId}/chat/${Date.now()}_${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+  const task = uploadBytesResumable(storageRef(storage, path), file, { contentType: file.type || 'application/octet-stream' });
+  await new Promise<void>((resolve, reject) => task.on('state_changed', null, reject, resolve));
+  const fileUrl = await getDownloadURL(task.snapshot.ref);
+  await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
+    senderId: me.uid,
+    senderName: me.displayName,
+    senderKind: me.kind,
+    text: '',
+    fileUrl,
+    fileName: file.name,
+    fileType: file.type || 'application/octet-stream',
+    createdAt: serverTimestamp(),
   });
 }
 

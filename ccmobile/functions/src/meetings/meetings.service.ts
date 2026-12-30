@@ -404,6 +404,60 @@ export async function admitInviteeForToken(meetingId: string, uid: string): Prom
 
 const participantSchema = z.object({ meetingId: idSchema, participantId: z.string().min(1).max(128) }).strict();
 
+const knockSchema = z.object({
+  meetingId: idSchema,
+  displayName: z.string().trim().min(1).max(60).optional(),
+}).strict();
+
+/**
+ * Knock: put this person in the waiting room without an access code.
+ * The organiser (or any host) can then admit or deny them from the people panel.
+ * Unlike requestMeetingJoin, this works even when guestAccess is off,
+ * so the organiser can let in anyone who has the meeting link.
+ */
+export const knockMeeting = onCall({ region: REGION, maxInstances: 50 }, async (request) => {
+  const authUid = requireSignedIn(request);
+  const input = parse(knockSchema, request.data);
+  await consumeRateLimit(`meetingKnock:${authUid}`, 10, 600);
+  const m = await loadMeeting(input.meetingId);
+  if (!isOpen(m)) throw new HttpsError('failed-precondition', `This meeting has ${m.get('status')}`);
+  const uid = await fullSessionUid(request);
+  const removed = arr(m.get('removed'));
+  const ref = participantRef(input.meetingId, authUid);
+
+  // Invited users go straight through requestMeetingJoin — this is for everyone else.
+  if (uid !== null && arr(m.get('participants')).includes(uid)) {
+    if (removed.includes(uid)) throw new HttpsError('permission-denied', 'A host removed you from this meeting');
+    await ref.set({
+      uid, kind: 'user', displayName: await displayNameOf(uid), role: hostsOf(m).includes(uid) ? 'host' : 'participant',
+      state: 'admitted', invited: true, admittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return { state: 'admitted' as const };
+  }
+
+  const displayName = uid !== null ? await displayNameOf(uid) : input.displayName;
+  if (!displayName) throw new HttpsError('invalid-argument', 'Enter your name');
+
+  if (m.get('locked') === true) throw new HttpsError('failed-precondition', 'This meeting is locked');
+
+  const state = await db.runTransaction(async (tx) => {
+    const [fresh, mine] = await Promise.all([tx.get(m.ref), tx.get(ref)]);
+    const current = mine.get('state') as ParticipantState | undefined;
+    if (current === 'admitted' || current === 'waiting') return current;
+    if (current === 'removed' || current === 'denied') {
+      throw new HttpsError('permission-denied', current === 'removed' ? 'A host removed you from this meeting' : 'A host declined your request');
+    }
+    if (fresh.get('locked') === true) throw new HttpsError('failed-precondition', 'This meeting is locked');
+    tx.set(ref, {
+      uid: authUid, kind: uid !== null ? 'user' : 'guest', displayName, role: 'guest',
+      state: 'waiting', invited: false, requestedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    });
+    return 'waiting' as const;
+  });
+  log.info('meeting knock', { meetingId: input.meetingId, state });
+  return { state };
+});
+
 export const respondToJoinRequest = onCall({ region: REGION }, async (request) => {
   const input = parse(participantSchema.extend({ admit: z.boolean() }), request.data);
   const { uid } = await requireHost(request, input.meetingId);

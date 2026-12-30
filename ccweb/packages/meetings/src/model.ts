@@ -60,6 +60,10 @@ export interface ChatMessage {
   senderName: string;
   senderKind: ParticipantKind;
   text: string;
+  /** Set when this message is a file attachment. */
+  fileUrl?: string;
+  fileName?: string;
+  fileType?: string;
   createdAt: number | null;
 }
 

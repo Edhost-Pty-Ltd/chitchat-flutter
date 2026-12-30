@@ -98,6 +98,17 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     }
   };
 
+  const knock = async (displayName?: string) => {
+    setJoinError(null);
+    try {
+      const { state } = await meetingsApi.knock(id, displayName);
+      if (state === "admitted") await enterRoom();
+      else setPhase("waiting");
+    } catch (err) {
+      setJoinError(errorMessage(err, "Could not send your join request."));
+    }
+  };
+
   if (loadError) {
     return (
       <FullScreenMessage title="Meeting not available" body={loadError}>
@@ -159,6 +170,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
       onJoinInvited={() => void requestJoin()}
       onRejoin={() => void enterRoom()}
       onRequest={(code, name) => requestJoin(code, name)}
+      onKnock={(name) => knock(name)}
     />
   );
 }

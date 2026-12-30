@@ -14,7 +14,7 @@ export interface DeviceChoices {
 
 const field = "w-full rounded-2xl bg-ink-800 px-4 py-3 text-sm text-fg ring-1 ring-fg/10 placeholder:text-muted focus:outline-none focus:ring-accent";
 
-export function Lobby({ meetingId, preview, session, choices, onChoices, error, notice, onJoinInvited, onRejoin, onRequest }: {
+export function Lobby({ meetingId, preview, session, choices, onChoices, error, notice, onJoinInvited, onRejoin, onRequest, onKnock }: {
   meetingId: string;
   preview: MeetingPreview;
   session: Session;
@@ -25,6 +25,7 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   onJoinInvited: () => void;
   onRejoin: () => void;
   onRequest: (accessCode: string, displayName?: string) => Promise<void>;
+  onKnock: (displayName?: string) => Promise<void>;
 }) {
   const isUser = session.status === "user";
   const profile = useProfile(isUser ? session.uid : null);
@@ -58,6 +59,10 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
       <div className="space-y-3">
         <Notice>This meeting is for invited ChitChat users only.</Notice>
         {!isUser && <OpenInAppPrompt meetingId={meetingId} />}
+        {/* Any signed-in ChitChat user can knock — the host admits them. */}
+        {isUser && (
+          <KnockForm busy={busy} onKnock={async () => { setBusy(true); await onKnock(); setBusy(false); }} />
+        )}
       </div>
     );
   } else if (preview.locked) {
@@ -152,6 +157,17 @@ function Notice({ children }: { children: React.ReactNode }) {
     <p className="flex gap-2 rounded-2xl bg-warning/10 p-4 text-sm text-warning ring-1 ring-warning/30">
       <ShieldAlert className="size-5 shrink-0" aria-hidden /> {children}
     </p>
+  );
+}
+
+function KnockForm({ busy, onKnock }: { busy: boolean; onKnock: () => Promise<void> }) {
+  return (
+    <div className="rounded-2xl bg-ink-800/70 p-4 ring-1 ring-fg/10 space-y-3">
+      <p className="text-xs text-muted">You are not on the invite list. The host will admit you from the waiting room.</p>
+      <Button className="w-full" disabled={busy} onClick={() => void onKnock()}>
+        {busy ? "Sending request…" : "Ask to join"}
+      </Button>
+    </div>
   );
 }
 
