@@ -1,9 +1,8 @@
 "use client";
 // Pre-join: camera and microphone check, then join (invitees), rejoin
 // (already admitted) or ask to join with name + access code (guests).
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Video, VideoOff, LogIn, ShieldAlert, Smartphone } from "lucide-react";
+import { Mic, MicOff, Video, VideoOff, ShieldAlert, Smartphone } from "lucide-react";
 import { signOut, type Session } from "@chitchat/auth";
 import { initials, normalizeAccessCode, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
 import { Badge, Button, Card, Logo, cn } from "@chitchat/ui";
@@ -52,10 +51,13 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   } else if (preview.myState === "denied" || preview.myState === "removed") {
     action = <Notice>{preview.myState === "denied" ? "A host declined your request to join." : "A host removed you from this meeting."}</Notice>;
   } else if (!preview.guestAccess) {
+    // Invited-only meeting and this browser isn't signed in as a ChitChat user.
+    // Don't send them to the QR page — they already have the meeting link.
+    // Opening it in the app signs them in automatically via #signin=<code>.
     action = (
       <div className="space-y-3">
         <Notice>This meeting is for invited ChitChat users only.</Notice>
-        {!isUser && <SignInLink meetingId={meetingId} />}
+        {!isUser && <OpenInAppPrompt meetingId={meetingId} />}
       </div>
     );
   } else if (preview.locked) {
@@ -85,7 +87,6 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
         </div>
         <Button type="submit" className="w-full" disabled={busy}>{busy ? "Asking…" : "Ask to join"}</Button>
         <p className="text-center text-xs text-muted">A host will admit you from the waiting room.</p>
-        {!isUser && <SignInLink meetingId={meetingId} subtle />}
       </form>
     );
   }
@@ -154,14 +155,30 @@ function Notice({ children }: { children: React.ReactNode }) {
   );
 }
 
-function SignInLink({ meetingId, subtle }: { meetingId: string; subtle?: boolean }) {
+/**
+ * Invited users who arrive in a browser without a #signin= code.
+ * Direct them to open the same link from their ChitChat app — the app will
+ * attach a one-time #signin=<code> that signs the browser in automatically,
+ * recognised as the invited user, without any QR scanning.
+ */
+function OpenInAppPrompt({ meetingId }: { meetingId: string }) {
   return (
-    <Link
-      href={`/signin?next=${encodeURIComponent(`/meeting/${meetingId}`)}`}
-      className={cn("flex items-center justify-center gap-2 text-sm", subtle ? "text-accent-300 hover:text-fg" : "rounded-full bg-accent px-5 py-2.5 font-medium text-white")}
-    >
-      <LogIn className="size-4" aria-hidden /> I have ChitChat: sign in with QR code
-    </Link>
+    <div className="rounded-2xl bg-accent/10 p-4 ring-1 ring-accent/25 space-y-3">
+      <p className="flex items-center gap-2 text-sm font-medium text-fg">
+        <Smartphone className="size-4 shrink-0 text-accent" aria-hidden />
+        Open this meeting link from ChitChat
+      </p>
+      <p className="text-xs text-muted leading-relaxed">
+        Find the meeting invitation in your ChitChat app and tap <strong className="text-fg">Open in browser</strong>.
+        The app will sign you in automatically — no QR code needed.
+      </p>
+      <a
+        href={`chitchat://meet/${encodeURIComponent(meetingId)}`}
+        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 py-2.5 text-sm font-medium text-white"
+      >
+        <Smartphone className="size-4" aria-hidden /> Open in ChitChat app
+      </a>
+    </div>
   );
 }
 

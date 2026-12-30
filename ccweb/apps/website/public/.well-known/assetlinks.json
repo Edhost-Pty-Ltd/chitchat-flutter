@@ -1,0 +1,22 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.edhost.chitchat",
+      "sha256_cert_fingerprints": [
+        "E3:C7:42:49:85:36:F8:D7:59:B5:18:7B:5F:F4:82:DF:D8:DE:AE:0A:14:9C:F0:8B:B9:3E:E9:71:B3:A1:7C:92"
+      ]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.edhost.chitchatbusiness",
+      "sha256_cert_fingerprints": [
+        "AA:50:07:6E:3B:4B:90:52:5B:A1:40:E8:EC:A9:0A:93:8B:13:98:BB:56:88:D3:DF:94:0C:8A:59:40:79:2D:2C"
+      ]
+    }
+  }
+]

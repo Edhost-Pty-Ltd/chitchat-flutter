@@ -1,4 +1,4 @@
-// ─── ChitChat web: brand, domains and content placeholders ──────────────────
+  // ─── ChitChat web: brand, domains and content placeholders ──────────────────
 // One source for both Next.js apps. Values marked PLACEHOLDER are not
 // confirmed by the owner yet: the UI shows them as "coming soon" and never
 // presents them as real.
@@ -20,7 +20,6 @@ export const variants: Record<AppVariant, { name: string; logo: string; short: s
 export const urls = {
   website: process.env.NEXT_PUBLIC_WEBSITE_URL ?? 'https://mychitchat.co.za',
   meetings: process.env.NEXT_PUBLIC_MEETINGS_URL ?? 'https://meet.mychitchat.co.za',
-  /** Existing Flutter Web app (not rebuilt here). */
   webApp: process.env.NEXT_PUBLIC_WEB_APP_URL ?? 'https://web.mychitchat.co.za',
 } as const;
 

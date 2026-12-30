@@ -1,0 +1,13 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["3D9KRP86P4.com.edhost.chitchat.app", "3D9KRP86P4.com.edhost.ChitChatBusiness"],
+        "components": [
+          { "/": "/join/*", "comment": "Group invite links open ChitChat" },
+          { "/": "/call/*", "comment": "Call links open ChitChat" }
+        ]
+      }
+    ]
+  }
+}
