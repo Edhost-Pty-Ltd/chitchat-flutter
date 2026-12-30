@@ -41,7 +41,8 @@ import 'brand_config.dart';
 import '../core/platform/platform_info.dart';
 import '../features/chats/providers/chat_providers.dart' show inboxProvider;
 import '../features/chats/widgets/chat_tile.dart' show chatTitle;
-import '../features/profile/data/profile_repository.dart' show userProfileProvider;
+import '../features/profile/data/profile_repository.dart'
+    show userProfileProvider;
 import '../features/sharing/incoming_share.dart';
 import '../features/sharing/incoming_share_sheet.dart';
 import '../features/chats/services/delivery_receipts.dart';
@@ -109,7 +110,9 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       // Contacts added or renamed in the phone book while the app was away.
       ref.read(contactsProvider.notifier).reloadDevice();
       // Chats kept on this phone: save what arrived while it was away.
-      unawaited(ref.read(chatArchiveProvider).syncAll(_startedFor!).catchError((_) {}));
+      unawaited(
+        ref.read(chatArchiveProvider).syncAll(_startedFor!).catchError((_) {}),
+      );
       _autoBackUp(_startedFor!);
       // "Last active" on the Linked Devices screen (RN updateDeviceLastActive).
       ref
@@ -159,7 +162,9 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
           // Live locations I was sharing before the app closed carry on.
           ref.read(liveLocationSharerProvider).resume(uid).catchError((_) {});
           // Chats kept on this phone: save what arrived while it was closed.
-          unawaited(ref.read(chatArchiveProvider).syncAll(uid).catchError((_) {}));
+          unawaited(
+            ref.read(chatArchiveProvider).syncAll(uid).catchError((_) {}),
+          );
           _autoBackUp(uid);
           _donateRecentChats();
           stableDeviceId(ref.read(sharedPrefsProvider))
@@ -192,33 +197,45 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
   /// their saved names, numbers and photos (WhatsApp shows these at once).
   void _donateRecentChats() {
     if (!PlatformInfo.isIOS) return;
-    unawaited(() async {
-      await Future<void>.delayed(const Duration(seconds: 4));
-      final inbox = await ref.read(inboxProvider.future);
-      final recent = [...inbox.where((e) => !e.archived && !e.hidden && !e.removed)]
-        ..sort((a, b) => (b.updatedAt ?? DateTime(0)).compareTo(a.updatedAt ?? DateTime(0)));
-      for (final e in recent.take(10).toList().reversed) {
-        if (!mounted) return;
-        final t = chatTitle(ref, e);
-        final other = e.otherUid;
-        await donateConversation(
-          conversationId: e.chatId,
-          name: t.title,
-          isGroup: e.isGroup,
-          uid: other,
-          phone: other == null ? null : ref.read(userProfileProvider(other)).value?.phoneNumber,
-          avatarPath: t.photoPath,
-        );
-      }
-    }().catchError((_) {}));
+    unawaited(
+      () async {
+        await Future<void>.delayed(const Duration(seconds: 4));
+        final inbox = await ref.read(inboxProvider.future);
+        final recent =
+            [...inbox.where((e) => !e.archived && !e.hidden && !e.removed)]
+              ..sort(
+                (a, b) => (b.updatedAt ?? DateTime(0)).compareTo(
+                  a.updatedAt ?? DateTime(0),
+                ),
+              );
+        for (final e in recent.take(10).toList().reversed) {
+          if (!mounted) return;
+          final t = chatTitle(ref, e);
+          final other = e.otherUid;
+          await donateConversation(
+            conversationId: e.chatId,
+            name: t.title,
+            isGroup: e.isGroup,
+            uid: other,
+            phone: other == null
+                ? null
+                : ref.read(userProfileProvider(other)).value?.phoneNumber,
+            avatarPath: t.photoPath,
+          );
+        }
+      }().catchError((_) {}),
+    );
   }
 
   /// Business plans with cloud backup: back the chats up once a day.
   void _autoBackUp(String uid) {
-    unawaited(() async {
-      final plan = await ref.read(myPlanProvider.future);
-      if (plan.info.cloudBackup) await ref.read(chatBackupProvider).autoBackUp(uid);
-    }().catchError((_) {}));
+    unawaited(
+      () async {
+        final plan = await ref.read(myPlanProvider.future);
+        if (plan.info.cloudBackup)
+          await ref.read(chatBackupProvider).autoBackUp(uid);
+      }().catchError((_) {}),
+    );
   }
 
   /// RN useCompanionLinkGuard: when the primary phone removes this device,
@@ -295,9 +312,8 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
       localizationsDelegates: const [
         ...GlobalMaterialLocalizations.delegates,
         // Packages still built on package:flutter/material (the face
-        // liveness camera from animated_face_detection) look up that
-        // library's MaterialLocalizations, a different class from
-        // material_ui's. Without this their pages throw
+        // liveness camera) look up that library's MaterialLocalizations,
+        // a different class from material_ui's. Without this their pages throw
         // "No MaterialLocalizations found".
         // ignore: deprecated_member_use
         legacy_l10n.GlobalMaterialLocalizations.delegate,

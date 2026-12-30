@@ -53,8 +53,22 @@ const registerSchema = z.object({
 export const completeRegistration = onCall({ region: REGION }, async (request) => {
   const uid = await requireUid(request);
   requirePrimaryDevice(request);
-  const phone = request.auth?.token.phone_number as string | undefined;
-  if (!phone) throw new HttpsError('failed-precondition', 'Verify your phone number first');
+
+  // Prefer the token claim; for brand-new accounts it can lag by a few seconds
+  // while Firebase Auth propagates the phone number to the token cache, so fall
+  // back to reading it straight from the Auth user record.
+  let phone = request.auth?.token.phone_number as string | undefined;
+  if (!phone) {
+    try {
+      const authUser = await auth.getUser(uid);
+      phone = authUser.phoneNumber;
+    } catch (_) {
+      // If we can't read the user record the uid is bogus; requireUid already
+      // guards against that, but be defensive.
+    }
+  }
+  if (!phone) throw new HttpsError('failed-precondition', 'Your phone number could not be confirmed. Sign out and try again.');
+
   const input = parse(registerSchema, request.data);
   await consumeRateLimit(`register:${uid}`, 5, 3600);
 
@@ -148,7 +162,9 @@ export const matchContacts = onCall({ region: REGION }, async (request) => {
   const input = parse(matchSchema, request.data);
   await consumeRateLimit(`match:${uid}`, 30, 3600);
 
-  const own = request.auth?.token.phone_number as string | undefined;
+  // phone_number may lag for brand-new accounts; fall back to the user record.
+  const own = (request.auth?.token.phone_number as string | undefined)
+    ?? (await auth.getUser(uid).then((u) => u.phoneNumber).catch(() => undefined));
   const region = own ? undefined : 'ZA';
   const unique = [...new Set(input.phones.map((p) => tryNormalizePhone(p, region ?? 'ZA')).filter((p): p is string => !!p))]
     .filter((p) => p !== own);

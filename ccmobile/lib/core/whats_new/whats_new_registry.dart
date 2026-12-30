@@ -25,10 +25,10 @@ enum WhatsNewBrand {
   business;
 
   bool appliesTo({required bool isBusiness}) => switch (this) {
-        both => true,
-        messenger => !isBusiness,
-        business => isBusiness,
-      };
+    both => true,
+    messenger => !isBusiness,
+    business => isBusiness,
+  };
 }
 
 class WhatsNewFeature {
@@ -56,14 +56,20 @@ class WhatsNewFeature {
 }
 
 class WhatsNewRelease {
-  const WhatsNewRelease({required this.id, required this.title, required this.features});
+  const WhatsNewRelease({
+    required this.id,
+    required this.title,
+    required this.features,
+  });
 
   final String id;
   final String title;
   final List<WhatsNewFeature> features;
 
-  List<WhatsNewFeature> forBrand({required bool isBusiness}) =>
-      [for (final f in features) if (f.brand.appliesTo(isBusiness: isBusiness)) f];
+  List<WhatsNewFeature> forBrand({required bool isBusiness}) => [
+    for (final f in features)
+      if (f.brand.appliesTo(isBusiness: isBusiness)) f,
+  ];
 }
 
 /// Newest release first.
@@ -76,7 +82,7 @@ const List<WhatsNewRelease> whatsNewReleases = [
       WhatsNewFeature(
         id: 'stickers',
         title: 'Make your own stickers',
-        description: 'Turn a photo into a sticker, or pick 5 seconds of a video (it plays without sound). Open the sticker button in a chat, tap Create, and send it. Tap a sticker someone sent to keep it.',
+        description: 'Turn a photo into a sticker, or pick 3-5 seconds of a video. Open the sticker button in a chat, tap Create, and send it. Tap a sticker someone sent to keep it.',
         icon: Icons.sticky_note_2_outlined,
         color: Color(0xFFEC4899),
       ),
@@ -120,7 +126,8 @@ const List<WhatsNewRelease> whatsNewReleases = [
       WhatsNewFeature(
         id: 'delivery-map',
         title: 'Delivery location on a map',
-        description: 'Pick where your order should arrive by dropping a pin on the map.',
+        description:
+            'Pick where your order should arrive by dropping a pin on the map.',
         icon: Ionicons.locationOutline,
         color: Color(0xFF10B981),
         brand: WhatsNewBrand.business,
@@ -128,7 +135,8 @@ const List<WhatsNewRelease> whatsNewReleases = [
       WhatsNewFeature(
         id: 'demo-payment',
         title: 'Pay and get a receipt',
-        description: 'Try the new demo payment step and get a receipt for every order.',
+        description:
+            'Try the new demo payment step and get a receipt for every order.',
         icon: Ionicons.receiptOutline,
         color: Color(0xFFF59E0B),
         brand: WhatsNewBrand.business,
@@ -207,7 +215,8 @@ const List<WhatsNewRelease> whatsNewReleases = [
       WhatsNewFeature(
         id: 'status-cards',
         title: 'Status cards',
-        description: 'See updates as big cards with live previews, like a social feed.',
+        description:
+            'See updates as big cards with live previews, like a social feed.',
         icon: Ionicons.albumsOutline,
         color: Color(0xFFF43F5E),
         route: Routes.updates,
@@ -230,7 +239,8 @@ const List<WhatsNewRelease> whatsNewReleases = [
       WhatsNewFeature(
         id: 'video-call-zoom',
         title: 'Pinch to zoom in video calls',
-        description: 'Pinch with two fingers to zoom your camera during a video call.',
+        description:
+            'Pinch with two fingers to zoom your camera during a video call.',
         icon: Ionicons.expandOutline,
         color: Color(0xFF0EA5E9),
       ),
@@ -280,7 +290,8 @@ const List<WhatsNewRelease> whatsNewReleases = [
       WhatsNewFeature(
         id: 'smaller-send-button',
         title: 'A tidier send button',
-        description: 'The send button is smaller, so there is more room to type.',
+        description:
+            'The send button is smaller, so there is more room to type.',
         icon: Ionicons.sendOutline,
         color: Color(0xFF3E92CC),
       ),

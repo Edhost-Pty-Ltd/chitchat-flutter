@@ -47,6 +47,9 @@ class AppException implements Exception {
       );
     }
     if (error is FirebaseException) {
+      print(
+        '[AppException] FirebaseException: code=${error.code}, message=${error.message}',
+      );
       return AppException(
         switch (error.code) {
           'permission-denied' => 'You do not have permission to do that.',
@@ -69,6 +72,8 @@ class AppException implements Exception {
         cause: error,
       );
     }
+    // Log unrecognised errors so they appear in the console.
+    print('[AppException] Unrecognised error: $error (${error.runtimeType})');
     return AppException(
       'Something went wrong. Please try again.',
       cause: error,

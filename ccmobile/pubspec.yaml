@@ -96,11 +96,8 @@ dependencies:
   timezone: ^0.11.2
   sqlite3: ^3.9.3
   crypto: ^3.0.8
-  animated_face_detection: ^0.3.0
-  # FaceAISDK, only to turn the liveness selfie into the 1024-char feature the
-  # Django face service validates. Pinned: 2.1.1 ships the same native SDK
-  # builds as the RN app (iOS FaceAISDK_Core 2026.09.22, Android 2026.09.29),
-  # so features stay comparable with faces enrolled from the RN app.
+  # face_recognition_flutter extracts the 1024-char SDK feature Django requires.
+  # animated_face_detection is removed — liveness now uses our own ML Kit engine.
   face_recognition_flutter: 2.1.1
   qr_flutter: ^4.1.0
   screen_brightness: ^2.1.12
@@ -154,10 +151,10 @@ dev_dependencies:
   drift_dev: ^2.36.0
   flutter_flavorizr: ^2.6.0
 flutter:
-  # iOS plugins come in through CocoaPods only. FaceAISDK_Core and ML Kit are
-  # CocoaPods-only and depend on GoogleUtilities, nanopb, Promises and
-  # GTMSessionFetcher; with SPM next to them Firebase brought a second copy of
-  # each (duplicate Objective-C classes at runtime).
+  # iOS plugins come in through CocoaPods only. ML Kit is CocoaPods-only and
+  # depends on GoogleUtilities, nanopb, Promises and GTMSessionFetcher; with
+  # SPM next to them Firebase brought a second copy of each (duplicate
+  # Objective-C classes at runtime).
   config:
     enable-swift-package-manager: false
   uses-material-design: true

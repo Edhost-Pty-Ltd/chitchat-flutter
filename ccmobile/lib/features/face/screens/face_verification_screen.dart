@@ -142,7 +142,7 @@ class _FaceVerificationScreenState
         _set(_Phase.verifying, 'Follow the on-screen liveness prompts…');
         final live = await _capture.capture(
           context,
-          motions: 2,
+          motions: 3,
           accent: brand.accent,
           dark: dark,
           title: 'Verify your identity',
@@ -205,7 +205,7 @@ class _FaceVerificationScreenState
     _set(_Phase.enrolling, 'Opening enrollment camera…');
     final enrolled = await _capture.capture(
       context,
-      motions: 2,
+      motions: 3,
       accent: accent,
       dark: dark,
       title: 'Enroll your face',
@@ -214,7 +214,7 @@ class _FaceVerificationScreenState
     _set(_Phase.verifying, 'Now complete the live anti-spoofing check…');
     final verified = await _capture.capture(
       context,
-      motions: 2,
+      motions: 3,
       accent: accent,
       dark: dark,
       title: 'Live check',
@@ -296,7 +296,8 @@ class _FaceVerificationScreenState
     final done = _phase == _Phase.done;
 
     // Sent here because someone reported this account (onReportCreated).
-    final reported = user != null && faceRecheckNotice(ref.watch(localDbProvider), user.uid);
+    final reported =
+        user != null && faceRecheckNotice(ref.watch(localDbProvider), user.uid);
     final title = done
         ? 'Welcome back'
         : (_needsSetup ? 'Add your face to continue' : 'Verify your identity');

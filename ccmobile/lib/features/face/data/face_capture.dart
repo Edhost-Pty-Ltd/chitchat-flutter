@@ -2,13 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:animated_face_detection/animated_face_detection.dart';
 import 'package:face_recognition_flutter/face_recognition_flutter.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/face_liveness_page.dart';
 import 'face_api.dart';
+import 'liveness_engine.dart';
 
 /// Why a capture did not produce a usable face.
 class FaceCaptureException implements Exception {
@@ -19,22 +19,20 @@ class FaceCaptureException implements Exception {
   String toString() => message;
 }
 
-/// A selfie that passed the animated liveness challenge, with its FaceAISDK feature.
+/// A selfie that passed the liveness challenge, with its FaceAISDK feature.
+/// [feature] is the 1024-char string Django requires for face_feature.
+/// [imageBase64] is sent as face_image for InsightFace on the server.
 class LiveCapture {
   const LiveCapture({required this.feature, required this.imageBase64});
   final String feature;
   final String imageBase64;
 }
 
-/// Liveness on the phone with animated_face_detection (anti-spoofing: random
-/// movements, one tracked face from start to end, blink hysteresis, jump
-/// rejection), then FaceAISDK turns the final frontal selfie into the
-/// 1024-char feature the Django service expects. The match itself is always
-/// made by the server (InsightFace on the photo).
+/// Step-based liveness using our own ML Kit engine (no mesh, works on all
+/// devices), then FaceAISDK extracts the 1024-char feature Django requires.
 class FaceCapture {
   FaceCapture({Random? random}) : _random = random ?? Random.secure();
   final Random _random;
-  static bool _configured = false;
 
   static const _motions = [
     RecognitionStep.blink,
@@ -44,28 +42,8 @@ class FaceCapture {
     RecognitionStep.nodUp,
   ];
 
-  static void _configureOnce() {
-    if (_configured) return;
-    AnimatedFaceDetection.instance.configure(
-      thresholds: const [
-        BlinkDetectionThreshold(),
-        SmileDetectionThreshold(),
-        // The package asks for 45° by default (50° to the right), more than
-        // most people turn while looking at a phone held at eye level, and
-        // past ~35° the detector's yaw gets unreliable. 25° is a clear,
-        // deliberate turn in either direction.
-        HeadTurnDetectionThreshold(rotationAngle: 25),
-        NodDetectionThreshold(),
-        HoldStillDetectionThreshold(),
-      ],
-      displayLines: false,
-      displayDots: false,
-    );
-    _configured = true;
-  }
-
-  /// [motions] random movements (RN used 2), then "look at the camera" so the
-  /// photo the server matches is frontal.
+  /// [motions] random liveness steps — the liveness page captures the photo,
+  /// then FaceAISDK extracts the feature from it.
   Future<LiveCapture> capture(
     BuildContext context, {
     required int motions,
@@ -73,25 +51,29 @@ class FaceCapture {
     required bool dark,
     String? title,
   }) async {
-    _configureOnce();
     final picked = [..._motions]..shuffle(_random);
     final steps = [
       for (final s in picked.take(motions))
         RecognitionStepItem(step: s, title: englishStepTitles[s]!),
-      RecognitionStepItem(
-        step: RecognitionStep.lookStraight,
-        title: englishStepTitles[RecognitionStep.lookStraight]!,
-      ),
     ];
-    final outcome = await Navigator.of(context, rootNavigator: true).push<LivenessOutcome>(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => FaceLivenessPage(steps: steps, accent: accent, title: title),
-      ),
-    );
-    final failure = outcome?.failure ?? (outcome == null ? FaceDetectionFailureReason.cancelled : null);
+
+    final outcome = await Navigator.of(context, rootNavigator: true)
+        .push<LivenessOutcome>(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) =>
+                FaceLivenessPage(steps: steps, accent: accent, title: title),
+          ),
+        );
+
+    final failure =
+        outcome?.failure ??
+        (outcome == null ? FaceDetectionFailureReason.cancelled : null);
     if (outcome == null || !outcome.passed) {
-      throw FaceCaptureException(_failureCopy(failure), cancelled: failure == FaceDetectionFailureReason.cancelled);
+      throw FaceCaptureException(
+        _failureCopy(failure),
+        cancelled: failure == FaceDetectionFailureReason.cancelled,
+      );
     }
 
     final path = outcome.photoPath!;
@@ -106,7 +88,7 @@ class FaceCapture {
     }
   }
 
-  /// Downscaled JPEG (≤1280 px, well under Django's 8 MB cap) as base64.
+  /// Downscaled JPEG (≤1280 px) as base64 — same as the original.
   Future<String> _jpegBase64(String path) async {
     final bytes = await FlutterImageCompress.compressWithFile(
       path,
@@ -118,8 +100,8 @@ class FaceCapture {
     return base64Encode(data);
   }
 
-  /// FaceAISDK feature for the photo. The SDK keeps a local copy under the
-  /// id, so a throwaway id is used and removed again.
+  /// FaceAISDK 1024-char feature — exactly what Django's face_feature field
+  /// requires. Uses a throwaway id and deletes it after extraction.
   Future<String> _extractFeature(String imageBase64) async {
     final tempId = 'live_${DateTime.now().microsecondsSinceEpoch}';
     try {
@@ -142,7 +124,7 @@ class FaceCapture {
     }
   }
 
-  /// FaceAISDK similarity of two features (0..1).
+  /// FaceAISDK cosine similarity of two 1024-char features (0..1).
   Future<double> similarity(String a, String b) async {
     final r = await FaceRecognitionFlutter.compareFaceFeatures(
       feature1: a,

@@ -1,8 +1,10 @@
 import '../screens/document_preview_screen.dart';
 import '../../../core/widgets/app_sheet.dart';
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -17,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mime/mime.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+
 import '../../../app/brand_config.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/firebase/functions_api.dart';
@@ -45,16 +48,17 @@ import '../providers/voice_playback.dart';
 import '../../gifs/domain/gif.dart';
 import '../../gifs/widgets/gif_picker.dart';
 import '../../stickers/widgets/sticker_panel.dart';
+import '../../stickers/widgets/sticker_view.dart';
+import '../../stickers/data/sticker_cache.dart';
+import '../../stickers/data/sticker_repository.dart';
 import 'poll_sheet.dart';
 import '../../stickers/domain/sticker.dart';
 import 'voice_note.dart' show WaveformPainter;
 import 'task_list.dart'
-
     show looksLikeTaskList, openTaskListEditor, parseTaskText;
 import '../screens/location_picker_screen.dart';
 import '../data/live_location.dart';
-import '../../sharing/incoming_share.dart'
-    show donateConversation;
+import '../../sharing/incoming_share.dart' show donateConversation;
 import '../../status/screens/status_composer_screen.dart'
     show ChatMediaTarget, StatusPick;
 import '../../status/screens/status_picker_screen.dart'
@@ -104,13 +108,16 @@ class _ComposerState extends ConsumerState<Composer>
   final _text = TextEditingController();
   final _focus = FocusNode();
   bool _emoji = false;
+
   /// The sticker panel open in place of the keyboard (phones).
   bool _stickers = false;
 
   /// The "+" grid open in place of the keyboard (WhatsApp).
   bool _attachOpen = false;
+
   /// Anchors the desktop attach popover above the "+" button.
   final _plusKey = GlobalKey();
+
   /// Anchors the desktop emoji popover above the emoji button.
   final _emojiKey = GlobalKey();
   Timer? _typingTimer;
@@ -282,12 +289,14 @@ class _ComposerState extends ConsumerState<Composer>
   KeyEventResult _onComposerKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.enter && key != LogicalKeyboardKey.numpadEnter) {
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
     }
     // Shift+Enter: a new line. An input method composing text (Chinese,
     // Japanese, ...) uses Enter to confirm it.
-    if (HardwareKeyboard.instance.isShiftPressed || _text.value.composing.isValid) {
+    if (HardwareKeyboard.instance.isShiftPressed ||
+        _text.value.composing.isValid) {
       return KeyEventResult.ignored;
     }
     _send();
@@ -299,10 +308,12 @@ class _ComposerState extends ConsumerState<Composer>
   /// to everyone by accident.
   /// Group send mode (hidden / anonymous): chatSendModeProvider, so media
   /// queued from other screens goes the same way.
-  List<String>? get _audience => ref.read(chatSendModeProvider(widget.chatId)).audience;
+  List<String>? get _audience =>
+      ref.read(chatSendModeProvider(widget.chatId)).audience;
 
   /// Groups: post without my name, photo or number (stays on until turned off).
-  bool get _anonymous => ref.read(chatSendModeProvider(widget.chatId)).anonymous;
+  bool get _anonymous =>
+      ref.read(chatSendModeProvider(widget.chatId)).anonymous;
 
   /// @mentions picked in this message: uid -> the name written after "@".
   final Map<String, String> _picked = {};
@@ -310,7 +321,8 @@ class _ComposerState extends ConsumerState<Composer>
   /// The word being typed after "@" (groups), or null.
   String? _mentionQuery() {
     final sel = _text.selection;
-    if (!sel.isValid || !sel.isCollapsed || sel.baseOffset > _text.text.length) return null;
+    if (!sel.isValid || !sel.isCollapsed || sel.baseOffset > _text.text.length)
+      return null;
     final before = _text.text.substring(0, sel.baseOffset);
     return RegExp(r'(?:^|\s)@([^\s@]{0,30})$').firstMatch(before)?.group(1);
   }
@@ -324,14 +336,17 @@ class _ComposerState extends ConsumerState<Composer>
     if (at < 0) return;
     final text = '${before.substring(0, at)}@$name $after';
     _picked[uid] = name;
-    _text.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: at + name.length + 2));
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: at + name.length + 2),
+    );
   }
 
   /// The people still @mentioned in [text].
   List<String> _mentionsIn(String text) => [
-        for (final e in _picked.entries)
-          if (text.contains('@${e.value}')) e.key,
-      ];
+    for (final e in _picked.entries)
+      if (text.contains('@${e.value}')) e.key,
+  ];
 
   /// The people a message from here goes to, or null for everyone: a reply
   /// to a hidden message goes to that message's audience.
@@ -357,7 +372,9 @@ class _ComposerState extends ConsumerState<Composer>
     );
     if (!mounted || chosen == null) return;
     // Everyone ticked: a normal message.
-    ref.read(chatSendModeProvider(widget.chatId).notifier).setAudience(chosen.length >= others.length ? null : chosen);
+    ref
+        .read(chatSendModeProvider(widget.chatId).notifier)
+        .setAudience(chosen.length >= others.length ? null : chosen);
   }
 
   Future<void> _send() async {
@@ -389,21 +406,32 @@ class _ComposerState extends ConsumerState<Composer>
                   if (mounted) showError(context, e);
                 }),
           );
-        } else if (_anonymous && hidden == null && ref.read(chatInfoProvider(widget.chatId)).value?.isGroup == true) {
+        } else if (_anonymous &&
+            hidden == null &&
+            ref.read(chatInfoProvider(widget.chatId)).value?.isGroup == true) {
           // No name, photo or number (anonymous.service.ts); needs a connection.
           unawaited(
-            repo.sendAnonymous(widget.chatId, text, replyTo: target.replyTo).catchError((Object e) {
-              if (mounted) {
-                _text.text = text;
-                showError(context, e);
-              }
-            }),
+            repo
+                .sendAnonymous(widget.chatId, text, replyTo: target.replyTo)
+                .catchError((Object e) {
+                  if (mounted) {
+                    _text.text = text;
+                    showError(context, e);
+                  }
+                }),
           );
         } else if (hidden != null) {
           // Only the chosen members (and replies to a hidden message).
           unawaited(
             repo
-                .sendHidden(widget.chatId, uid, text, audience: hidden, replyTo: target.replyTo, mentions: mentions)
+                .sendHidden(
+                  widget.chatId,
+                  uid,
+                  text,
+                  audience: hidden,
+                  replyTo: target.replyTo,
+                  mentions: mentions,
+                )
                 .catchError((Object e) {
                   if (mounted) showError(context, e);
                 }),
@@ -412,7 +440,13 @@ class _ComposerState extends ConsumerState<Composer>
           // Regular message or reply to another message
           unawaited(
             repo
-                .sendText(widget.chatId, uid, text, replyTo: target.replyTo, mentions: mentions)
+                .sendText(
+                  widget.chatId,
+                  uid,
+                  text,
+                  replyTo: target.replyTo,
+                  mentions: mentions,
+                )
                 .catchError((Object e) {
                   if (mounted) showError(context, e);
                 }),
@@ -434,30 +468,37 @@ class _ComposerState extends ConsumerState<Composer>
     final me = ref.read(currentUidProvider);
     if (info == null || me == null) return;
     if (info.isGroup) {
-      unawaited(donateConversation(
-        conversationId: widget.chatId,
-        name: info.groupName ?? 'Group',
-        isGroup: true,
-        avatarPath: info.groupPhotoPath,
-      ));
+      unawaited(
+        donateConversation(
+          conversationId: widget.chatId,
+          name: info.groupName ?? 'Group',
+          isGroup: true,
+          avatarPath: info.groupPhotoPath,
+        ),
+      );
       return;
     }
     final other = info.otherMember(me);
     if (other == null) return;
     final profile = ref.read(userProfileProvider(other)).value;
-    unawaited(donateConversation(
-      conversationId: widget.chatId,
-      name: ref.read(displayNameProvider(other)),
-      phone: profile?.phoneNumber,
-      uid: other,
-      avatarPath: profile?.photoPath,
-    ));
+    unawaited(
+      donateConversation(
+        conversationId: widget.chatId,
+        name: ref.read(displayNameProvider(other)),
+        phone: profile?.phoneNumber,
+        uid: other,
+        avatarPath: profile?.photoPath,
+      ),
+    );
   }
+
   /// The chat's name for "To …" on the preview screens.
   String _chatTitle() {
     final info = ref.read(chatInfoProvider(widget.chatId)).value;
     final me = ref.read(currentUidProvider);
-    final other = info == null || info.isGroup ? null : info.otherMember(me ?? '');
+    final other = info == null || info.isGroup
+        ? null
+        : info.otherMember(me ?? '');
     if (info == null) return 'Chat';
     if (info.isGroup) return info.groupName ?? 'Group';
     return other == null ? 'Chat' : ref.read(displayNameProvider(other));
@@ -559,7 +600,13 @@ class _ComposerState extends ConsumerState<Composer>
     // documents; voice notes from the mic). The rest would reach everyone.
     final target = ref.read(composerProvider(widget.chatId));
     final private = _anonymous || _hiddenAudience(target) != null;
-    return private ? tiles.where((t) => const {'camera', 'gallery', 'file'}.contains(t.value)).toList() : tiles;
+    return private
+        ? tiles
+              .where(
+                (t) => const {'camera', 'gallery', 'file'}.contains(t.value),
+              )
+              .toList()
+        : tiles;
   }
 
   /// "+": open/close the inline grid. [direct] runs one action straight away.
@@ -569,7 +616,9 @@ class _ComposerState extends ConsumerState<Composer>
     if (!(lookupMimeType(f.path) ?? '').startsWith('audio/')) return null;
     final probe = AudioPlayer();
     try {
-      final d = await probe.setFilePath(f.path).timeout(const Duration(seconds: 4));
+      final d = await probe
+          .setFilePath(f.path)
+          .timeout(const Duration(seconds: 4));
       return d?.inMilliseconds;
     } catch (_) {
       return null;
@@ -615,9 +664,12 @@ class _ComposerState extends ConsumerState<Composer>
     try {
       // Not awaited: like other messages, it is queued when offline.
       unawaited(
-        ref.read(chatRepositoryProvider).sendGif(widget.chatId, uid, picked.toMessageMap()).catchError((Object e) {
-          if (mounted) showError(context, e);
-        }),
+        ref
+            .read(chatRepositoryProvider)
+            .sendGif(widget.chatId, uid, picked.toMessageMap())
+            .catchError((Object e) {
+              if (mounted) showError(context, e);
+            }),
       );
     } catch (e) {
       if (mounted) showError(context, e);
@@ -635,8 +687,8 @@ class _ComposerState extends ConsumerState<Composer>
             .read(chatRepositoryProvider)
             .sendSticker(widget.chatId, uid, s.toMessageMap())
             .catchError((Object e) {
-          if (mounted) showError(context, e);
-        }),
+              if (mounted) showError(context, e);
+            }),
       );
     } catch (e) {
       if (mounted) showError(context, e);
@@ -696,7 +748,9 @@ class _ComposerState extends ConsumerState<Composer>
           if (PlatformInfo.lacksApplePlugins) {
             final picked = await FilePicker.pickFiles(type: FileType.media);
             for (final f in picked.where((f) => f.path != null).take(10)) {
-              final isVideo = (lookupMimeType(f.path!) ?? '').startsWith('video/');
+              final isVideo = (lookupMimeType(f.path!) ?? '').startsWith(
+                'video/',
+              );
               unawaited(
                 queue.enqueue(
                   chatId: widget.chatId,
@@ -780,11 +834,16 @@ class _ComposerState extends ConsumerState<Composer>
           final picked = usesModalSheets(context)
               ? await showModalScreen<Object>(context, picker)
               : await Navigator.of(context, rootNavigator: true).push<Object>(
-                  MaterialPageRoute(fullscreenDialog: true, builder: (_) => picker),
+                  MaterialPageRoute(
+                    fullscreenDialog: true,
+                    builder: (_) => picker,
+                  ),
                 );
           final uid = ref.read(currentUidProvider)!;
           if (picked is LiveShareChoice) {
-            await ref.read(liveLocationSharerProvider).start(
+            await ref
+                .read(liveLocationSharerProvider)
+                .start(
                   chatId: widget.chatId,
                   uid: uid,
                   duration: picked.duration,
@@ -1006,16 +1065,18 @@ class _ComposerState extends ConsumerState<Composer>
       transitionDuration: const Duration(milliseconds: 160),
       pageBuilder: (ctx, _, _) {
         final size = MediaQuery.sizeOf(ctx);
-        return Stack(children: [
-          Positioned(
-            left: ((origin?.dx ?? 80) - 8).clamp(8.0, size.width - 340),
-            bottom: size.height - (origin?.dy ?? size.height - 60) + 8,
-            child: _AttachPopover(
-              tiles: _attachTiles(),
-              onPick: (v) => Navigator.of(ctx).pop(v),
+        return Stack(
+          children: [
+            Positioned(
+              left: ((origin?.dx ?? 80) - 8).clamp(8.0, size.width - 340),
+              bottom: size.height - (origin?.dy ?? size.height - 60) + 8,
+              child: _AttachPopover(
+                tiles: _attachTiles(),
+                onPick: (v) => Navigator.of(ctx).pop(v),
+              ),
             ),
-          ),
-        ]);
+          ],
+        );
       },
       transitionBuilder: (_, a, _, child) {
         final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
@@ -1048,32 +1109,43 @@ class _ComposerState extends ConsumerState<Composer>
       pageBuilder: (ctx, _, _) {
         final size = MediaQuery.sizeOf(ctx);
         final dark = Theme.of(ctx).brightness == Brightness.dark;
-        final right = size.width - ((origin?.dx ?? size.width - 60) + btnWidth) - 4;
-        return Stack(children: [
-          Positioned(
-            right: right.clamp(8.0, size.width - width - 8),
-            bottom: size.height - (origin?.dy ?? size.height - 60) + 8,
-            width: width,
-            height: height.clamp(240.0, size.height - 80),
-            child: Material(
-              color: dark ? const Color(0xFF2B2B2B) : Colors.white,
-              elevation: 18,
-              shadowColor: Colors.black54,
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: dark ? const Color(0xFF3D3D3D) : const Color(0xFFE5E2DE)),
+        final right =
+            size.width - ((origin?.dx ?? size.width - 60) + btnWidth) - 4;
+        return Stack(
+          children: [
+            Positioned(
+              right: right.clamp(8.0, size.width - width - 8),
+              bottom: size.height - (origin?.dy ?? size.height - 60) + 8,
+              width: width,
+              height: height.clamp(240.0, size.height - 80),
+              child: Material(
+                color: dark ? const Color(0xFF2B2B2B) : Colors.white,
+                elevation: 18,
+                shadowColor: Colors.black54,
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: dark
+                        ? const Color(0xFF3D3D3D)
+                        : const Color(0xFFE5E2DE),
+                  ),
+                ),
+                child: EmojiPicker(textEditingController: _text),
               ),
-              child: EmojiPicker(textEditingController: _text),
             ),
-          ),
-        ]);
+          ],
+        );
       },
       transitionBuilder: (_, a, _, child) {
         final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
         return FadeTransition(
           opacity: c,
-          child: ScaleTransition(alignment: Alignment.bottomRight, scale: Tween(begin: 0.94, end: 1.0).animate(c), child: child),
+          child: ScaleTransition(
+            alignment: Alignment.bottomRight,
+            scale: Tween(begin: 0.94, end: 1.0).animate(c),
+            child: child,
+          ),
         );
       },
     );
@@ -1089,7 +1161,9 @@ class _ComposerState extends ConsumerState<Composer>
         builder: (_) => const _PhoneContactPicker(),
       );
       if (picked == null || !mounted) return;
-      await ref.read(chatRepositoryProvider).sendContact(
+      await ref
+          .read(chatRepositoryProvider)
+          .sendContact(
             widget.chatId,
             ref.read(currentUidProvider)!,
             name: picked.name,
@@ -1117,15 +1191,21 @@ class _ComposerState extends ConsumerState<Composer>
   /// A reminder for everyone in this chat (or only me): a card in the chat,
   /// and ChitChat Calendar messages each person before it.
   Future<void> _createReminder() async {
-    final isGroup = ref.read(inboxEntryProvider(widget.chatId)).value?.isGroup ?? false;
-    final r = await showAppSheet<({String title, String note, DateTime at, bool everyone})>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => ReminderSheet(isGroup: isGroup),
-    );
+    final isGroup =
+        ref.read(inboxEntryProvider(widget.chatId)).value?.isGroup ?? false;
+    final r =
+        await showAppSheet<
+          ({String title, String note, DateTime at, bool everyone})
+        >(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          builder: (_) => ReminderSheet(isGroup: isGroup),
+        );
     if (r == null || !mounted) return;
-    await ref.read(chatRepositoryProvider).sendReminder(
+    await ref
+        .read(chatRepositoryProvider)
+        .sendReminder(
           widget.chatId,
           ref.read(currentUidProvider)!,
           title: r.title,
@@ -1157,7 +1237,8 @@ class _ComposerState extends ConsumerState<Composer>
           closesAt: draft.closesAt,
           sendAt: draft.sendAt!,
         );
-        if (mounted) showSnack(context, 'Poll scheduled for ${pollWhen(draft.sendAt!)}');
+        if (mounted)
+          showSnack(context, 'Poll scheduled for ${pollWhen(draft.sendAt!)}');
         return;
       }
       await repo.sendPoll(
@@ -1174,6 +1255,7 @@ class _ComposerState extends ConsumerState<Composer>
       if (mounted) showError(context, e);
     }
   }
+
   Future<void> _shareCatalogItem() async {
     final uid = ref.read(currentUidProvider)!;
     final item = await showAppSheet<CatalogItem>(
@@ -1510,7 +1592,9 @@ class _ComposerState extends ConsumerState<Composer>
     final target = ref.watch(composerProvider(widget.chatId));
     final brand = ref.watch(brandProvider);
     final hasText = _text.text.trim().isNotEmpty;
-    final isGroup = ref.watch(chatInfoProvider(widget.chatId).select((c) => c.value?.isGroup ?? false));
+    final isGroup = ref.watch(
+      chatInfoProvider(widget.chatId).select((c) => c.value?.isGroup ?? false),
+    );
     ref.watch(chatSendModeProvider(widget.chatId));
     final hidden = _hiddenAudience(target);
     final hiddenMode = hidden != null;
@@ -1527,8 +1611,8 @@ class _ComposerState extends ConsumerState<Composer>
 
     return Material(
       color: theme.brightness == Brightness.dark
-          ? theme.colorScheme.surface
-          : const Color(0xFFF6F6F6),
+          ? const Color(0xFF0D1117)
+          : const Color(0xFFF0F2F5),
       child: SafeArea(
         top: false,
         child: Column(
@@ -1567,7 +1651,10 @@ class _ComposerState extends ConsumerState<Composer>
                 },
               ),
             // Groups: "@" lists the members to mention.
-            if (isGroup && !_recording && widget.statusReply == null && _mentionQuery() != null)
+            if (isGroup &&
+                !_recording &&
+                widget.statusReply == null &&
+                _mentionQuery() != null)
               _MentionPicker(
                 chatId: widget.chatId,
                 query: _mentionQuery()!,
@@ -1581,13 +1668,23 @@ class _ComposerState extends ConsumerState<Composer>
                 target.editing == null &&
                 (hasText || hiddenMode || _anonymous))
               _AudienceTile(
-                count: hidden?.where((u) => u != ref.read(currentUidProvider)).length,
+                count: hidden
+                    ?.where((u) => u != ref.read(currentUidProvider))
+                    .length,
                 replyingToHidden: replyHidden,
                 anonymous: _anonymous && !hiddenMode,
                 onTap: replyHidden ? null : _pickAudience,
-                onClear: hiddenMode && !replyHidden ? () => ref.read(chatSendModeProvider(widget.chatId).notifier).reset() : null,
+                onClear: hiddenMode && !replyHidden
+                    ? () => ref
+                          .read(chatSendModeProvider(widget.chatId).notifier)
+                          .reset()
+                    : null,
                 // Anonymous posts go to everyone (not with a hidden audience).
-                onAnonymous: hiddenMode ? null : () => ref.read(chatSendModeProvider(widget.chatId).notifier).setAnonymous(!_anonymous),
+                onAnonymous: hiddenMode
+                    ? null
+                    : () => ref
+                          .read(chatSendModeProvider(widget.chatId).notifier)
+                          .setAnonymous(!_anonymous),
               ),
             if (_recording && _locked)
               _LockedRecorder(
@@ -1608,7 +1705,7 @@ class _ComposerState extends ConsumerState<Composer>
               )
             else
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 5, 6, 5),
+                padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -1635,18 +1732,15 @@ class _ComposerState extends ConsumerState<Composer>
                           ),
                           onPressed: _attach,
                         ),
+                      // ── WhatsApp-style text field ──────────────────
                       Expanded(
                         child: Container(
-                          constraints: const BoxConstraints(minHeight: 38),
+                          constraints: const BoxConstraints(minHeight: 40),
                           decoration: BoxDecoration(
                             color: theme.brightness == Brightness.dark
                                 ? const Color(0xFF1F2633)
                                 : Colors.white,
                             borderRadius: BorderRadius.circular(22),
-                            border: Border.all(
-                              color: theme.dividerColor.withValues(alpha: 0.6),
-                              width: 0.6,
-                            ),
                           ),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
@@ -1663,78 +1757,72 @@ class _ComposerState extends ConsumerState<Composer>
                                   keyboardType: TextInputType.multiline,
                                   onTap: () => setState(() {
                                     _emoji = false;
+                                    _stickers = false;
                                     _attachOpen = false;
                                   }),
                                   style: const TextStyle(fontSize: 16),
                                   decoration: InputDecoration(
                                     hintText: target.editing != null
                                         ? 'Edit message'
-                                        : '',
+                                        : 'Message',
                                     filled: false,
                                     isDense: true,
                                     border: InputBorder.none,
                                     enabledBorder: InputBorder.none,
                                     focusedBorder: InputBorder.none,
                                     contentPadding: const EdgeInsets.symmetric(
-                                      vertical: 9,
+                                      vertical: 10,
                                     ),
                                   ),
                                 ),
                               ),
-                              IconButton(
-                                key: _emojiKey,
-                                tooltip: _emoji ? 'Keyboard' : 'Emoji',
-                                visualDensity: VisualDensity.compact,
-                                icon: Icon(
-                                  _emoji
-                                      ? Ionicons.keypadOutline
-                                      : (PlatformInfo.isCompanion ? Ionicons.happyOutline : Ionicons.documentTextOutline),
+                              // Sticker / keyboard toggle — always visible inside the field
+                              if (target.editing == null &&
+                                  !hiddenMode &&
+                                  !_anonymous &&
+                                  widget.statusReply == null)
+                                GestureDetector(
+                                  onTap: _toggleStickers,
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      0,
+                                      0,
+                                      4,
+                                      6,
+                                    ),
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(
+                                        milliseconds: 180,
+                                      ),
+                                      child: Icon(
+                                        _stickers
+                                            ? Icons.keyboard_rounded
+                                            : Icons.emoji_emotions_outlined,
+                                        key: ValueKey(_stickers),
+                                        size: 24,
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                                onPressed: () {
-                                  // Desktop: emojis in a popover above the button.
-                                  if (usesModalSheets(context)) {
-                                    _showEmojiPopover();
-                                    return;
-                                  }
-                                  setState(() {
-                                    _emoji = !_emoji;
-                                    _attachOpen = false;
-                                    _stickers = false;
-                                  });
-                                  if (_emoji) {
-                                    _focus.unfocus();
-                                  } else {
-                                    _focus.requestFocus();
-                                  }
-                                },
-                              ),
+                              const SizedBox(width: 4),
                             ],
                           ),
                         ),
                       ),
-                      // Stickers go to everyone, so not in hidden or anonymous mode.
-                      if (!hasText && target.editing == null && !hiddenMode && !_anonymous && widget.statusReply == null)
-                        IconButton(
-                          tooltip: _stickers ? 'Keyboard' : 'Stickers',
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(_stickers ? Ionicons.keypadOutline : Icons.sticky_note_2_outlined, size: 23),
-                          onPressed: _toggleStickers,
-                        ),
-                      // GIFs go to everyone too, so not in hidden or anonymous mode.
-                      if (!hasText && target.editing == null && !hiddenMode && !_anonymous && widget.statusReply == null)
-                        IconButton(
-                          tooltip: 'GIF',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.gif_box_outlined, size: 25),
-                          onPressed: _pickGif,
-                        ),
-                      // No camera plugin on desktop (the attach menu has no Camera either).
-                      if (!hasText && target.editing == null && !PlatformInfo.isDesktop)
-                        IconButton(
-                          tooltip: 'Camera',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Ionicons.cameraOutline, size: 23),
-                          onPressed: _openCamera,
+                      // Camera — only on phones, not desktop
+                      if (!hasText &&
+                          target.editing == null &&
+                          !PlatformInfo.isDesktop)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
+                          child: IconButton(
+                            tooltip: 'Camera',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Ionicons.cameraOutline, size: 24),
+                            onPressed: _openCamera,
+                          ),
                         ),
                     ],
                     Padding(
@@ -1753,11 +1841,17 @@ class _ComposerState extends ConsumerState<Composer>
                               icon: target.editing != null
                                   ? Ionicons.checkmark
                                   : Ionicons.send,
-                              tooltip: hiddenMode ? 'Send to the chosen people' : 'Send',
-                              onTap: hasText || target.editing != null ? _send : null,
+                              tooltip: hiddenMode
+                                  ? 'Send to the chosen people'
+                                  : 'Send',
+                              onTap: hasText || target.editing != null
+                                  ? _send
+                                  : null,
                               colour: hiddenMode
                                   ? const Color(0xFF7C3AED)
-                                  : (_anonymous && isGroup ? const Color(0xFF374151) : brand.primary),
+                                  : (_anonymous && isGroup
+                                        ? const Color(0xFF374151)
+                                        : brand.primary),
                             )
                           : Stack(
                               clipBehavior: Clip.none,
@@ -1819,7 +1913,11 @@ class _ComposerState extends ConsumerState<Composer>
                 child: EmojiPicker(textEditingController: _text),
               ),
             if (_stickers && !_recording)
-              SizedBox(height: 300, child: StickerPanel(onPick: _sendSticker)),
+              _StickerKeyboard(
+                chatId: widget.chatId,
+                onPick: _sendSticker,
+                onGif: _pickGif,
+              ),
             if (_attachOpen && !_recording)
               _AttachGrid(
                 tiles: _attachTiles(),
@@ -2538,15 +2636,20 @@ class _AttachPopover extends StatelessWidget {
       shadowColor: Colors.black54,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: dark ? const Color(0xFF3D3D3D) : const Color(0xFFE5E2DE)),
+        side: BorderSide(
+          color: dark ? const Color(0xFF3D3D3D) : const Color(0xFFE5E2DE),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 14, 10, 6),
         child: SizedBox(
           width: 4 * 76,
-          child: Wrap(children: [
-            for (final t in tiles) _AttachPopoverTile(tile: t, onTap: () => onPick(t.value)),
-          ]),
+          child: Wrap(
+            children: [
+              for (final t in tiles)
+                _AttachPopoverTile(tile: t, onTap: () => onPick(t.value)),
+            ],
+          ),
         ),
       ),
     );
@@ -2571,7 +2674,9 @@ class _AttachPopoverTileState extends State<_AttachPopoverTile> {
     final circle = dark ? const Color(0xFF3A3A3A) : const Color(0xFFF0EEEB);
     final colour = widget.tile.colour;
     // Grey tiles (camera, contact) keep a visible icon on the grey circle.
-    final iconColour = colour.computeLuminance() > 0.7 ? Theme.of(context).colorScheme.onSurface : colour;
+    final iconColour = colour.computeLuminance() > 0.7
+        ? Theme.of(context).colorScheme.onSurface
+        : colour;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -2581,25 +2686,31 @@ class _AttachPopoverTileState extends State<_AttachPopoverTile> {
         child: SizedBox(
           width: 76,
           height: 84,
-          child: Column(children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: _hover ? Color.lerp(circle, colour, 0.18) : circle,
-                shape: BoxShape.circle,
+          child: Column(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: _hover ? Color.lerp(circle, colour, 0.18) : circle,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(widget.tile.icon, size: 20, color: iconColour),
               ),
-              child: Icon(widget.tile.icon, size: 20, color: iconColour),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              widget.tile.label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              style: TextStyle(fontSize: 11, height: 1.15, color: Theme.of(context).colorScheme.onSurface),
-            ),
-          ]),
+              const SizedBox(height: 6),
+              Text(
+                widget.tile.label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                style: TextStyle(
+                  fontSize: 11,
+                  height: 1.15,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2611,7 +2722,8 @@ class _PhoneContactPicker extends ConsumerStatefulWidget {
   const _PhoneContactPicker();
 
   @override
-  ConsumerState<_PhoneContactPicker> createState() => _PhoneContactPickerState();
+  ConsumerState<_PhoneContactPicker> createState() =>
+      _PhoneContactPickerState();
 }
 
 class _PhoneContactPickerState extends ConsumerState<_PhoneContactPicker> {
@@ -2621,72 +2733,105 @@ class _PhoneContactPickerState extends ConsumerState<_PhoneContactPicker> {
   Widget build(BuildContext context) {
     final all = ref.watch(phoneContactsProvider);
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-        child: Row(children: [
-          const Expanded(child: Text('Share contact', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-          IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
-        ]),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: TextField(
-          autofocus: true,
-          onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
-          decoration: InputDecoration(
-            isDense: true,
-            prefixIcon: const Icon(Icons.search_rounded, size: 18),
-            hintText: 'Search name or number',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(20)),
-          ),
-        ),
-      ),
-      Flexible(
-        child: all.when(
-          loading: () => const Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator.adaptive()),
-          error: (_, _) => Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('Could not load your contacts.', style: TextStyle(color: muted)),
-          ),
-          data: (list) {
-            final digits = _q.replaceAll(RegExp(r'[^0-9+]'), '');
-            final hits = list
-                .where((c) => _q.isEmpty || c.name.toLowerCase().contains(_q) || (digits.length >= 3 && c.phone.contains(digits)))
-                .toList();
-            if (hits.isEmpty) {
-              return Padding(
-                padding: const EdgeInsets.all(24),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+          child: Row(
+            children: [
+              const Expanded(
                 child: Text(
-                  list.isEmpty
-                      ? 'Your contacts come from your phone. Open ChitChat on your phone once to load them here.'
-                      : 'No contacts match "$_q"',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: muted),
+                  'Share contact',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
-              );
-            }
-            return ListView.builder(
-              shrinkWrap: true,
-              itemCount: hits.length,
-              itemBuilder: (_, i) {
-                final c = hits[i];
-                return ListTile(
-                  leading: Avatar(name: c.name, photoPath: c.photoPath, size: 38),
-                  title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(prettyPhone(c.phone)),
-                  onTap: () => Navigator.pop(context, c),
-                );
-              },
-            );
-          },
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
         ),
-      ),
-      const SizedBox(height: 8),
-    ]);
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: TextField(
+            autofocus: true,
+            onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              hintText: 'Search name or number',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+          ),
+        ),
+        Flexible(
+          child: all.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(32),
+              child: CircularProgressIndicator.adaptive(),
+            ),
+            error: (_, _) => Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'Could not load your contacts.',
+                style: TextStyle(color: muted),
+              ),
+            ),
+            data: (list) {
+              final digits = _q.replaceAll(RegExp(r'[^0-9+]'), '');
+              final hits = list
+                  .where(
+                    (c) =>
+                        _q.isEmpty ||
+                        c.name.toLowerCase().contains(_q) ||
+                        (digits.length >= 3 && c.phone.contains(digits)),
+                  )
+                  .toList();
+              if (hits.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    list.isEmpty
+                        ? 'Your contacts come from your phone. Open ChitChat on your phone once to load them here.'
+                        : 'No contacts match "$_q"',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: muted),
+                  ),
+                );
+              }
+              return ListView.builder(
+                shrinkWrap: true,
+                itemCount: hits.length,
+                itemBuilder: (_, i) {
+                  final c = hits[i];
+                  return ListTile(
+                    leading: Avatar(
+                      name: c.name,
+                      photoPath: c.photoPath,
+                      size: 38,
+                    ),
+                    title: Text(
+                      c.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(prettyPhone(c.phone)),
+                    onTap: () => Navigator.pop(context, c),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
   }
 }
-
 
 /// Above the keyboard in a group: "Everyone in the group" or "Only N people
 /// Above the keyboard in a group: what the next message does, and two
@@ -2717,64 +2862,121 @@ class _AudienceTile extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final hidden = count != null;
     final (Color tint, IconData icon, String text) = replyingToHidden
-        ? (violet, Ionicons.eyeOffOutline, 'Replying to a hidden message: only the people it was sent to see it')
+        ? (
+            violet,
+            Ionicons.eyeOffOutline,
+            'Replying to a hidden message: only the people it was sent to see it',
+          )
         : hidden
-            ? (violet, Ionicons.eyeOffOutline, 'Only ${count == 1 ? '1 person' : '$count people'} will see this')
-            : anonymous
-                ? (dark ? Colors.white : ink, Icons.theater_comedy_rounded, 'Anonymous: nobody sees your name, photo or number')
-                : (theme.colorScheme.onSurfaceVariant, Ionicons.peopleOutline, 'Everyone in the group will see this');
+        ? (
+            violet,
+            Ionicons.eyeOffOutline,
+            'Only ${count == 1 ? '1 person' : '$count people'} will see this',
+          )
+        : anonymous
+        ? (
+            dark ? Colors.white : ink,
+            Icons.theater_comedy_rounded,
+            'Anonymous: nobody sees your name, photo or number',
+          )
+        : (
+            theme.colorScheme.onSurfaceVariant,
+            Ionicons.peopleOutline,
+            'Everyone in the group will see this',
+          );
     final bg = hidden || replyingToHidden
         ? violet.withValues(alpha: dark ? 0.2 : 0.08)
         : anonymous
-            ? (dark ? Colors.white10 : const Color(0xFFE5E7EB))
-            : Colors.transparent;
+        ? (dark ? Colors.white10 : const Color(0xFFE5E7EB))
+        : Colors.transparent;
 
-    Widget pill({required IconData icon, required String label, required bool on, required Color colour, VoidCallback? tap}) =>
-        Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: Material(
-            color: on ? colour : Colors.transparent,
-            shape: StadiumBorder(side: BorderSide(color: on ? colour : theme.dividerColor, width: 1)),
-            child: InkWell(
-              customBorder: const StadiumBorder(),
-              onTap: tap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(icon, size: 15, color: on ? Colors.white : colour),
-                  const SizedBox(width: 4),
-                  Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: on ? Colors.white : colour)),
-                ]),
-              ),
+    Widget pill({
+      required IconData icon,
+      required String label,
+      required bool on,
+      required Color colour,
+      VoidCallback? tap,
+    }) => Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Material(
+        color: on ? colour : Colors.transparent,
+        shape: StadiumBorder(
+          side: BorderSide(color: on ? colour : theme.dividerColor, width: 1),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: tap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: on ? Colors.white : colour),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: on ? Colors.white : colour,
+                  ),
+                ),
+              ],
             ),
           ),
-        );
+        ),
+      ),
+    );
 
     return Container(
       color: bg,
       padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
-      child: Row(children: [
-        Icon(icon, size: 17, color: tint),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, fontWeight: hidden || anonymous ? FontWeight.w700 : FontWeight.w500, color: tint)),
-        ),
-        if (!replyingToHidden) ...[
-          if (onClear != null)
-            pill(icon: Ionicons.closeCircle, label: 'Everyone', on: false, colour: violet, tap: onClear)
-          else if (onTap != null && !anonymous)
-            pill(icon: Ionicons.eyeOffOutline, label: 'Choose people', on: false, colour: violet, tap: onTap),
-          if (onAnonymous != null)
-            pill(
-              icon: Icons.theater_comedy_rounded,
-              label: anonymous ? 'Anonymous on' : 'Anonymous',
-              on: anonymous,
-              colour: dark && !anonymous ? Colors.white70 : ink,
-              tap: onAnonymous,
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: tint),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: hidden || anonymous
+                    ? FontWeight.w700
+                    : FontWeight.w500,
+                color: tint,
+              ),
             ),
+          ),
+          if (!replyingToHidden) ...[
+            if (onClear != null)
+              pill(
+                icon: Ionicons.closeCircle,
+                label: 'Everyone',
+                on: false,
+                colour: violet,
+                tap: onClear,
+              )
+            else if (onTap != null && !anonymous)
+              pill(
+                icon: Ionicons.eyeOffOutline,
+                label: 'Choose people',
+                on: false,
+                colour: violet,
+                tap: onTap,
+              ),
+            if (onAnonymous != null)
+              pill(
+                icon: Icons.theater_comedy_rounded,
+                label: anonymous ? 'Anonymous on' : 'Anonymous',
+                on: anonymous,
+                colour: dark && !anonymous ? Colors.white70 : ink,
+                tap: onAnonymous,
+              ),
+          ],
         ],
-      ]),
+      ),
     );
   }
 }
@@ -2806,85 +3008,146 @@ class _AudienceSheetState extends ConsumerState<_AudienceSheet> {
       ),
       child: SafeArea(
         top: false,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const SizedBox(height: 10),
-          Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: theme.colorScheme.outlineVariant, borderRadius: BorderRadius.circular(2)))),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-            child: Row(children: [
-              Container(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
                 width: 40,
-                height: 40,
-                decoration: BoxDecoration(color: violet.withValues(alpha: 0.12), shape: BoxShape.circle),
-                child: const Icon(Ionicons.eyeOffOutline, color: violet, size: 20),
-              ),
-              const SizedBox(width: 12),
-              const Expanded(child: Text('Who should see this?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: Text(
-              "People you leave out won't get this message or any replies to it, and won't know it exists.",
-              style: TextStyle(color: theme.colorScheme.onSurfaceVariant, height: 1.35),
-            ),
-          ),
-          CheckboxListTile(
-            value: all,
-            onChanged: (v) => setState(() {
-              _on
-                ..clear()
-                ..addAll(v == true ? widget.members : const <String>[]);
-            }),
-            title: const Text('Everyone', style: TextStyle(fontWeight: FontWeight.w700)),
-            controlAffinity: ListTileControlAffinity.trailing,
-            activeColor: violet,
-          ),
-          const Divider(height: 1),
-          Flexible(
-            child: ListView(shrinkWrap: true, children: [
-              for (final uid in widget.members)
-                CheckboxListTile(
-                  value: _on.contains(uid),
-                  onChanged: (v) => setState(() => v == true ? _on.add(uid) : _on.remove(uid)),
-                  secondary: Avatar(
-                    name: ref.watch(displayNameProvider(uid)),
-                    photoPath: ref.watch(userProfileProvider(uid)).value?.photoPath,
-                    size: 38,
-                  ),
-                  title: Text(ref.watch(displayNameProvider(uid)), maxLines: 1, overflow: TextOverflow.ellipsis),
-                  controlAffinity: ListTileControlAffinity.trailing,
-                  activeColor: violet,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(2),
                 ),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-            child: FilledButton(
-              onPressed: _on.isEmpty ? null : () => Navigator.pop(context, _on.toList()),
-              style: FilledButton.styleFrom(
-                backgroundColor: all ? null : violet,
-                minimumSize: const Size.fromHeight(50),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-              child: Text(
-                all ? 'Everyone' : 'Only ${_on.length == 1 ? '1 person' : '${_on.length} people'}',
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
               ),
             ),
-          ),
-        ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: violet.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Ionicons.eyeOffOutline,
+                      color: violet,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Who should see this?',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Text(
+                "People you leave out won't get this message or any replies to it, and won't know it exists.",
+                style: TextStyle(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  height: 1.35,
+                ),
+              ),
+            ),
+            CheckboxListTile(
+              value: all,
+              onChanged: (v) => setState(() {
+                _on
+                  ..clear()
+                  ..addAll(v == true ? widget.members : const <String>[]);
+              }),
+              title: const Text(
+                'Everyone',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              controlAffinity: ListTileControlAffinity.trailing,
+              activeColor: violet,
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final uid in widget.members)
+                    CheckboxListTile(
+                      value: _on.contains(uid),
+                      onChanged: (v) => setState(
+                        () => v == true ? _on.add(uid) : _on.remove(uid),
+                      ),
+                      secondary: Avatar(
+                        name: ref.watch(displayNameProvider(uid)),
+                        photoPath: ref
+                            .watch(userProfileProvider(uid))
+                            .value
+                            ?.photoPath,
+                        size: 38,
+                      ),
+                      title: Text(
+                        ref.watch(displayNameProvider(uid)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      controlAffinity: ListTileControlAffinity.trailing,
+                      activeColor: violet,
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+              child: FilledButton(
+                onPressed: _on.isEmpty
+                    ? null
+                    : () => Navigator.pop(context, _on.toList()),
+                style: FilledButton.styleFrom(
+                  backgroundColor: all ? null : violet,
+                  minimumSize: const Size.fromHeight(50),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: Text(
+                  all
+                      ? 'Everyone'
+                      : 'Only ${_on.length == 1 ? '1 person' : '${_on.length} people'}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-
 /// Members of the group matching what is typed after "@": the names saved
 /// in my contacts first, the others by number. A hidden message only lists
 /// the people who get it.
 class _MentionPicker extends ConsumerWidget {
-  const _MentionPicker({required this.chatId, required this.query, required this.onPick, this.only});
+  const _MentionPicker({
+    required this.chatId,
+    required this.query,
+    required this.onPick,
+    this.only,
+  });
   final String chatId;
   final String query;
   final List<String>? only;
@@ -2893,21 +3156,44 @@ class _MentionPicker extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final me = ref.watch(currentUidProvider);
-    final members = ref.watch(chatInfoProvider(chatId)).value?.members ?? const <String>[];
+    final members =
+        ref.watch(chatInfoProvider(chatId)).value?.members ?? const <String>[];
     final q = query.toLowerCase();
-    final rows = <({String uid, String name, bool saved})>[
-      for (final uid in members)
-        if (uid != me && (only == null || only!.contains(uid)))
-          (uid: uid, name: ref.watch(displayNameProvider(uid)), saved: (ref.watch(savedNameProvider(uid)) ?? '').isNotEmpty),
-    ].where((r) => r.name.isNotEmpty && (q.isEmpty || r.name.toLowerCase().contains(q))).toList()
-      ..sort((a, b) => a.saved == b.saved ? a.name.toLowerCase().compareTo(b.name.toLowerCase()) : (a.saved ? -1 : 1));
+    final rows =
+        <({String uid, String name, bool saved})>[
+              for (final uid in members)
+                if (uid != me && (only == null || only!.contains(uid)))
+                  (
+                    uid: uid,
+                    name: ref.watch(displayNameProvider(uid)),
+                    saved: (ref.watch(savedNameProvider(uid)) ?? '').isNotEmpty,
+                  ),
+            ]
+            .where(
+              (r) =>
+                  r.name.isNotEmpty &&
+                  (q.isEmpty || r.name.toLowerCase().contains(q)),
+            )
+            .toList()
+          ..sort(
+            (a, b) => a.saved == b.saved
+                ? a.name.toLowerCase().compareTo(b.name.toLowerCase())
+                : (a.saved ? -1 : 1),
+          );
     if (rows.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     return Container(
       constraints: const BoxConstraints(maxHeight: 220),
       decoration: BoxDecoration(
-        color: theme.brightness == Brightness.dark ? const Color(0xFF161D2A) : Colors.white,
-        border: Border(top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5), width: 0.6)),
+        color: theme.brightness == Brightness.dark
+            ? const Color(0xFF161D2A)
+            : Colors.white,
+        border: Border(
+          top: BorderSide(
+            color: theme.dividerColor.withValues(alpha: 0.5),
+            width: 0.6,
+          ),
+        ),
       ),
       child: ListView(
         shrinkWrap: true,
@@ -2917,13 +3203,402 @@ class _MentionPicker extends ConsumerWidget {
             ListTile(
               dense: true,
               visualDensity: VisualDensity.compact,
-              leading: Avatar(name: r.name, photoPath: ref.watch(userProfileProvider(r.uid)).value?.photoPath, size: 34),
-              title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: r.saved ? null : const Text('Not in your contacts', style: TextStyle(fontSize: 12)),
+              leading: Avatar(
+                name: r.name,
+                photoPath: ref
+                    .watch(userProfileProvider(r.uid))
+                    .value
+                    ?.photoPath,
+                size: 34,
+              ),
+              title: Text(
+                r.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: r.saved
+                  ? null
+                  : const Text(
+                      'Not in your contacts',
+                      style: TextStyle(fontSize: 12),
+                    ),
               onTap: () => onPick(r.uid, r.name),
             ),
         ],
       ),
     );
   }
+}
+
+// ── WhatsApp-style sticker + GIF keyboard ─────────────────────────────────────
+/// Replaces the system keyboard when the sticker icon is tapped.
+/// Layout: search bar → GIF/sticker toggle pills → grid.
+/// No tabs. Stickers cached on first load.
+class _StickerKeyboard extends ConsumerStatefulWidget {
+  const _StickerKeyboard({
+    required this.chatId,
+    required this.onPick,
+    required this.onGif,
+  });
+  final String chatId;
+  final ValueChanged<Sticker> onPick;
+  final VoidCallback onGif;
+
+  @override
+  ConsumerState<_StickerKeyboard> createState() => _StickerKeyboardState();
+}
+
+class _StickerKeyboardState extends ConsumerState<_StickerKeyboard> {
+  bool _showGif = false;
+  String _search = '';
+  final _searchCtrl = TextEditingController();
+  bool _warmed = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_warmed) {
+      _warmed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final stickers = ref.read(myStickersProvider).value ?? [];
+        ref.read(stickerCacheProvider).warmBatch(stickers, context);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final bg = dark ? const Color(0xFF111318) : const Color(0xFFF2F3F5);
+    final pillBg = dark ? const Color(0xFF2A2D35) : const Color(0xFFE2E4E9);
+    final activeBg = dark ? const Color(0xFF3D4150) : Colors.white;
+
+    return Container(
+      height: 320,
+      color: bg,
+      child: Column(
+        children: [
+          // ── drag handle ──
+          Container(
+            width: 36,
+            height: 4,
+            margin: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(
+              color: scheme.onSurface.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          // ── search + toggle row ──
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Row(
+              children: [
+                // Search box
+                Expanded(
+                  child: Container(
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: dark ? const Color(0xFF1F2228) : Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: TextField(
+                      controller: _searchCtrl,
+                      onChanged: (v) =>
+                          setState(() => _search = v.toLowerCase()),
+                      style: const TextStyle(fontSize: 14),
+                      decoration: InputDecoration(
+                        hintText: _showGif ? 'Search GIFs' : 'Search stickers',
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        filled: false,
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                // GIF / Sticker pills
+                Container(
+                  decoration: BoxDecoration(
+                    color: pillBg,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  padding: const EdgeInsets.all(2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _Pill(
+                        label: 'GIF',
+                        active: _showGif,
+                        activeBg: activeBg,
+                        onTap: () {
+                          setState(() {
+                            _showGif = true;
+                            _search = '';
+                            _searchCtrl.clear();
+                          });
+                          // Delegate to the GIF picker immediately
+                          widget.onGif();
+                        },
+                      ),
+                      _Pill(
+                        label: '😊',
+                        active: !_showGif,
+                        activeBg: activeBg,
+                        onTap: () {
+                          setState(() {
+                            _showGif = false;
+                            _search = '';
+                            _searchCtrl.clear();
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // Manage button
+                GestureDetector(
+                  onTap: () => createStickerFlow(context),
+                  child: Text(
+                    'Manage',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // ── sticker grid ──
+          Expanded(
+            child: _StickerGrid(search: _search, onPick: widget.onPick),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill({
+    required this.label,
+    required this.active,
+    required this.activeBg,
+    required this.onTap,
+  });
+  final String label;
+  final bool active;
+  final Color activeBg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onTap,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: active ? activeBg : Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: active
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.08),
+                  blurRadius: 4,
+                  offset: const Offset(0, 1),
+                ),
+              ]
+            : null,
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+        ),
+      ),
+    ),
+  );
+}
+
+class _StickerGrid extends ConsumerWidget {
+  const _StickerGrid({required this.search, required this.onPick});
+  final String search;
+  final ValueChanged<Sticker> onPick;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final allAsync = ref.watch(myStickersProvider);
+    final recentIds = ref.watch(recentStickersProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+
+    final all = allAsync.value ?? const <Sticker>[];
+    final filtered = search.isEmpty
+        ? all
+        : all.where((s) => s.id.toLowerCase().contains(search)).toList();
+    final byId = {for (final s in all) s.id: s};
+    final recent = search.isEmpty
+        ? [
+            for (final id in recentIds)
+              if (byId[id] != null) byId[id]!,
+          ]
+        : const <Sticker>[];
+
+    return CustomScrollView(
+      slivers: [
+        // ── Create sticker tile (always first) ─────────────────────────────
+        if (search.isEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: Row(
+                children: [
+                  // Create tile
+                  _CreateTile(scheme: scheme),
+                  const SizedBox(width: 6),
+                  // Recent row
+                  Expanded(
+                    child: SizedBox(
+                      height: 80,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: recent.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 6),
+                        itemBuilder: (_, i) => GestureDetector(
+                          onTap: () {
+                            ref
+                                .read(recentStickersProvider.notifier)
+                                .used(recent[i].id);
+                            onPick(recent[i]);
+                          },
+                          child: StickerView(
+                            sticker: recent[i],
+                            size: 72,
+                            animate: false,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        // ── Main grid ──────────────────────────────────────────────────────
+        allAsync.isLoading && all.isEmpty
+            ? const SliverFillRemaining(
+                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              )
+            : filtered.isEmpty && search.isNotEmpty
+            ? SliverFillRemaining(
+                child: Center(
+                  child: Text(
+                    'No stickers matching "$search"',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+              )
+            : SliverPadding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+                sliver: SliverGrid(
+                  delegate: SliverChildBuilderDelegate((_, i) {
+                    final s = filtered[i];
+                    return GestureDetector(
+                      onTap: () {
+                        ref.read(recentStickersProvider.notifier).used(s.id);
+                        onPick(s);
+                      },
+                      onLongPress: () => showMyStickerSheet(
+                        context,
+                        ref,
+                        s,
+                        onSend: () {
+                          ref.read(recentStickersProvider.notifier).used(s.id);
+                          onPick(s);
+                        },
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: dark
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : Colors.black.withValues(alpha: 0.03),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        padding: const EdgeInsets.all(4),
+                        child: StickerView(
+                          sticker: s,
+                          size: 72,
+                          animate: false,
+                        ),
+                      ),
+                    );
+                  }, childCount: filtered.length),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 6,
+                    crossAxisSpacing: 6,
+                    childAspectRatio: 1,
+                  ),
+                ),
+              ),
+      ],
+    );
+  }
+}
+
+class _CreateTile extends StatelessWidget {
+  const _CreateTile({required this.scheme});
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: () => createStickerFlow(context),
+    child: Container(
+      width: 80,
+      height: 80,
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: scheme.primary.withValues(alpha: 0.4),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.add_rounded, size: 26, color: scheme.primary),
+          const SizedBox(height: 2),
+          Text(
+            'Create',
+            style: TextStyle(
+              fontSize: 11,
+              color: scheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

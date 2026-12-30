@@ -1206,8 +1206,6 @@ PODS:
   - BoringSSL-GRPC/Interface (0.0.37)
   - camera_avfoundation (0.0.1):
     - Flutter
-  - camerawesome (0.0.1):
-    - Flutter
   - cloud_firestore (7.2.0):
     - Firebase/Firestore (= 12.19.3)
     - firebase_core
@@ -1755,7 +1753,6 @@ DEPENDENCIES:
   - audio_session (from `.symlinks/plugins/audio_session/ios`)
   - audio_waveforms (from `.symlinks/plugins/audio_waveforms/ios`)
   - camera_avfoundation (from `.symlinks/plugins/camera_avfoundation/darwin`)
-  - camerawesome (from `.symlinks/plugins/camerawesome/ios`)
   - cloud_firestore (from `.symlinks/plugins/cloud_firestore/ios`)
   - cloud_functions (from `.symlinks/plugins/cloud_functions/ios`)
   - connectivity_plus (from `.symlinks/plugins/connectivity_plus/ios`)
@@ -1871,8 +1868,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/audio_waveforms/ios"
   camera_avfoundation:
     :path: ".symlinks/plugins/camera_avfoundation/darwin"
-  camerawesome:
-    :path: ".symlinks/plugins/camerawesome/ios"
   cloud_firestore:
     :path: ".symlinks/plugins/cloud_firestore/ios"
   cloud_functions:
@@ -1981,7 +1976,6 @@ SPEC CHECKSUMS:
   audio_waveforms: 2ab7f6292662298c747298a313beda9dbba0b1df
   BoringSSL-GRPC: dded2a44897e45f28f08ae87a55ee4bcd19bc508
   camera_avfoundation: 968a9a5323c79a99c166ad9d7866bfd2047b5a9b
-  camerawesome: a961fa32dafc00d2f093d824311c84f849586b58
   cloud_firestore: 7345ea5ef5c621a650973deecd252a3ef7e5190a
   cloud_functions: 404a4e8cdde10693bbabc4e46d8a07d49f12940f
   connectivity_plus: cb623214f4e1f6ef8fe7403d580fdad517d2f7dd

@@ -39,12 +39,14 @@ class StatusUpload {
   final bool failed;
   final String? error;
 
-  String get label => count > 1 ? '$count status updates' : switch (type) {
-    StatusType.text => 'Text status',
-    StatusType.image => 'Photo',
-    StatusType.video => 'Video',
-    StatusType.voice => 'Voice status',
-  };
+  String get label => count > 1
+      ? '$count status updates'
+      : switch (type) {
+          StatusType.text => 'Text status',
+          StatusType.image => 'Photo',
+          StatusType.video => 'Video',
+          StatusType.voice => 'Voice status',
+        };
 
   IconData get icon => switch (type) {
     StatusType.text => Icons.text_fields_rounded,
@@ -53,14 +55,15 @@ class StatusUpload {
     StatusType.voice => Icons.mic_none_rounded,
   };
 
-  StatusUpload copyWith({double? progress, bool? failed, String? error}) => StatusUpload(
-    id: id,
-    type: type,
-    count: count,
-    progress: progress ?? this.progress,
-    failed: failed ?? this.failed,
-    error: error,
-  );
+  StatusUpload copyWith({double? progress, bool? failed, String? error}) =>
+      StatusUpload(
+        id: id,
+        type: type,
+        count: count,
+        progress: progress ?? this.progress,
+        failed: failed ?? this.failed,
+        error: error,
+      );
 }
 
 /// One item of a post from the editor: the file (photo edits already
@@ -84,7 +87,10 @@ typedef StatusBatchItem = ({
 typedef StatusAudience = ({List<String> viewers, PrivacySettings privacy});
 
 /// A job returns the new status id and whether anyone can see it.
-typedef _Job = Future<({String id, bool seen, DateTime? scheduledFor})> Function(void Function(double) onProgress);
+typedef _Job =
+    Future<({String id, bool seen, DateTime? scheduledFor})> Function(
+      void Function(double) onProgress,
+    );
 
 /// Background status uploads with app-wide toasts: "Uploading…", then
 /// "Status uploaded · View", or "Couldn't post · Retry".
@@ -100,13 +106,26 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
   /// Uses what is already loaded, waits a few seconds otherwise, and falls
   /// back to the contacts cached on this phone.
   Future<StatusAudience> _audience({bool closeFriends = false}) async {
-    final privacy = ref.read(mySettingsProvider).value?.privacy ??
-        (await ref.read(mySettingsProvider.future).timeout(const Duration(seconds: 8), onTimeout: () => (privacy: const PrivacySettings(), notifications: const NotificationPrefs()))).privacy;
+    final privacy =
+        ref.read(mySettingsProvider).value?.privacy ??
+        (await ref
+                .read(mySettingsProvider.future)
+                .timeout(
+                  const Duration(seconds: 8),
+                  onTimeout: () => (
+                    privacy: const PrivacySettings(),
+                    notifications: const NotificationPrefs(),
+                  ),
+                ))
+            .privacy;
     // Close friends: my own list (users/{me}/private/closeFriends), not a
     // status privacy list; the rules check the viewers against it.
     final friends = closeFriends ? await _repo.closeFriends(_uid) : null;
-    final contacts = ref.read(contactsProvider).value ??
-        await ref.read(contactsProvider.future).timeout(
+    final contacts =
+        ref.read(contactsProvider).value ??
+        await ref
+            .read(contactsProvider.future)
+            .timeout(
               const Duration(seconds: 4),
               onTimeout: () => ContactsSnapshot(
                 permission: ContactsPermission.granted,
@@ -121,6 +140,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
     );
     return (viewers: viewers, privacy: privacy);
   }
+
   String get _name => ref.read(meProvider).bestName;
   StatusRepository get _repo => ref.read(statusRepositoryProvider);
 
@@ -161,25 +181,30 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
     bool muted = false,
     List<StatusMention> mentions = const [],
     bool closeFriends = false,
-  }) => _start(isVideo ? StatusType.video : StatusType.image, (onProgress) async {
-    final a = await _audience(closeFriends: closeFriends);
-    final source = prepare == null ? file : await prepare();
-    final id = await _repo.postMedia(
-      _uid,
-      ownerName: _name,
-      file: source,
-      isVideo: isVideo,
-      caption: caption,
-      durationMs: durationMs,
-      overlay: overlay,
-      muted: muted,
-      mentions: mentions,
-      viewers: a.viewers,
-      privacy: a.privacy,
-      onProgress: onProgress,
-    );
-    return (id: id, seen: a.viewers.isNotEmpty || mentions.isNotEmpty, scheduledFor: null);
-  });
+  }) =>
+      _start(isVideo ? StatusType.video : StatusType.image, (onProgress) async {
+        final a = await _audience(closeFriends: closeFriends);
+        final source = prepare == null ? file : await prepare();
+        final id = await _repo.postMedia(
+          _uid,
+          ownerName: _name,
+          file: source,
+          isVideo: isVideo,
+          caption: caption,
+          durationMs: durationMs,
+          overlay: overlay,
+          muted: muted,
+          mentions: mentions,
+          viewers: a.viewers,
+          privacy: a.privacy,
+          onProgress: onProgress,
+        );
+        return (
+          id: id,
+          seen: a.viewers.isNotEmpty || mentions.isNotEmpty,
+          scheduledFor: null,
+        );
+      });
 
   void postVoice({
     required File file,
@@ -205,19 +230,34 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
   /// Everything from one Send: a single upload entry and one toast, posted
   /// in order. Each item becomes its own status.
   /// [resharedFrom]: the first item reshares that status.
-  void postMediaBatch(List<StatusBatchItem> items, {bool closeFriends = false, DateTime? publishAt, String? resharedFrom}) {
+  void postMediaBatch(
+    List<StatusBatchItem> items, {
+    bool closeFriends = false,
+    DateTime? publishAt,
+    String? resharedFrom,
+  }) {
+    print('[StatusUploads] postMediaBatch called with ${items.length} items');
     if (items.isEmpty) return;
     final type = items.first.isVideo ? StatusType.video : StatusType.image;
     _start(type, count: items.length, (onProgress) async {
+      print('[StatusUploads] Starting batch upload job');
       final a = await _audience(closeFriends: closeFriends);
+      print('[StatusUploads] Audience: ${a.viewers.length} viewers');
       String? firstId;
       final n = items.length;
       for (var i = 0; i < n; i++) {
+        print('[StatusUploads] Processing item $i of $n');
         final item = items[i];
         var file = item.file;
         if (item.isVideo && item.trimEnd != null) {
-          file = await VideoEdit.trim(file.path, item.trimStart ?? Duration.zero, item.trimEnd!);
+          print('[StatusUploads] Trimming video...');
+          file = await VideoEdit.trim(
+            file.path,
+            item.trimStart ?? Duration.zero,
+            item.trimEnd!,
+          );
         }
+        print('[StatusUploads] Calling postMedia for item $i');
         final id = await _repo.postMedia(
           _uid,
           ownerName: _name,
@@ -230,7 +270,12 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
           mentions: item.mentions,
           viewers: a.viewers,
           privacy: a.privacy,
-          onProgress: (p) => onProgress((i + p) / n),
+          onProgress: (p) {
+            print(
+              '[StatusUploads] Item $i progress: ${(p * 100).toStringAsFixed(1)}%',
+            );
+            onProgress((i + p) / n);
+          },
           resharedFrom: i == 0 ? resharedFrom : null,
           extras: StatusExtras(
             closeFriends: closeFriends,
@@ -242,10 +287,16 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
             audioMs: item.extras.audioMs,
           ),
         );
+        print('[StatusUploads] Item $i complete with ID: $id');
         firstId ??= id;
         onProgress((i + 1) / n);
       }
-      return (id: firstId!, seen: a.viewers.isNotEmpty || items.any((i) => i.mentions.isNotEmpty), scheduledFor: publishAt);
+      print('[StatusUploads] All items uploaded, first ID: $firstId');
+      return (
+        id: firstId!,
+        seen: a.viewers.isNotEmpty || items.any((i) => i.mentions.isNotEmpty),
+        scheduledFor: publishAt,
+      );
     });
   }
 
@@ -258,7 +309,10 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
 
   void discard(String id) {
     _jobs.remove(id);
-    state = [for (final u in state) if (u.id != id) u];
+    state = [
+      for (final u in state)
+        if (u.id != id) u,
+    ];
   }
 
   void _start(StatusType type, _Job job, {int count = 1}) {
@@ -266,7 +320,11 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
     _jobs[id] = job;
     state = [...state, StatusUpload(id: id, type: type, count: count)];
     _toast(
-      type == StatusType.text ? 'Posting status…' : (count > 1 ? 'Uploading $count status updates…' : 'Uploading status…'),
+      type == StatusType.text
+          ? 'Posting status…'
+          : (count > 1
+                ? 'Uploading $count status updates…'
+                : 'Uploading status…'),
       icon: Icons.cloud_upload_outlined,
     );
     unawaited(_run(id, job));
@@ -283,28 +341,44 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
         _update(id, (u) => u.copyWith(progress: p));
       });
       _jobs.remove(id);
-      state = [for (final u in state) if (u.id != id) u];
+      state = [
+        for (final u in state)
+          if (u.id != id) u,
+      ];
       final statusId = result.id;
       final at = result.scheduledFor;
       if (at != null) {
-        _toast('Scheduled for ${scheduleLabel(at)}', icon: Icons.schedule_rounded);
+        _toast(
+          'Scheduled for ${scheduleLabel(at)}',
+          icon: Icons.schedule_rounded,
+        );
         return;
       }
       _toast(
-        result.seen ? 'Status uploaded' : 'Status posted, but none of your contacts are in its audience',
-        icon: result.seen ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+        result.seen
+            ? 'Status uploaded'
+            : 'Status posted, but none of your contacts are in its audience',
+        icon: result.seen
+            ? Icons.check_circle_rounded
+            : Icons.info_outline_rounded,
         action: SnackBarAction(
           label: 'View',
-          onPressed: () => ref.read(goRouterProvider).push(
-            Uri(path: Routes.statusViewer(_uid), queryParameters: {'start': statusId}).toString(),
-          ),
+          onPressed: () => ref
+              .read(goRouterProvider)
+              .push(
+                Uri(
+                  path: Routes.statusViewer(_uid),
+                  queryParameters: {'start': statusId},
+                ).toString(),
+              ),
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      print('[StatusUploads] _run FAILED: $e\n$st');
       final message = AppException.from(e).message;
       _update(id, (u) => u.copyWith(failed: true, error: message));
       _toast(
-        "Couldn't post your status",
+        "Couldn't post your status: $message",
         icon: Icons.error_outline_rounded,
         error: true,
         action: SnackBarAction(label: 'Retry', onPressed: () => retry(id)),
@@ -316,25 +390,41 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
     state = [for (final u in state) u.id == id ? f(u) : u];
   }
 
-  void _toast(String text, {required IconData icon, bool error = false, SnackBarAction? action}) {
+  void _toast(
+    String text, {
+    required IconData icon,
+    bool error = false,
+    SnackBarAction? action,
+  }) {
     final messenger = rootMessengerKey.currentState;
     if (messenger == null) return;
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        behavior: SnackBarBehavior.floating,
-        // Gone after 3 s, also with a "View" / "Retry" button: a snack bar
-        // with an action otherwise stays until it is tapped.
-        duration: Duration(seconds: error ? 5 : 3),
-        persist: false,
-        content: Row(children: [
-          Icon(icon, color: error ? const Color(0xFFFF8A80) : const Color(0xFF7CE38B), size: 20),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text)),
-        ]),
-        action: action,
-      ));
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          // Gone after 3 s, also with a "View" / "Retry" button: a snack bar
+          // with an action otherwise stays until it is tapped.
+          duration: Duration(seconds: error ? 5 : 3),
+          persist: false,
+          content: Row(
+            children: [
+              Icon(
+                icon,
+                color: error
+                    ? const Color(0xFFFF8A80)
+                    : const Color(0xFF7CE38B),
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(text)),
+            ],
+          ),
+          action: action,
+        ),
+      );
   }
 }
 
-final statusUploadsProvider = NotifierProvider<StatusUploads, List<StatusUpload>>(StatusUploads.new);
+final statusUploadsProvider =
+    NotifierProvider<StatusUploads, List<StatusUpload>>(StatusUploads.new);

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:animated_face_detection/animated_face_detection.dart';
 import 'package:camera/camera.dart';
+
+import '../data/liveness_engine.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
@@ -48,13 +50,7 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
   CameraController? _camera;
   CameraDescription? _description;
 
-  late final LivenessEngine _engine = LivenessEngine(
-    steps: widget.steps,
-    thresholds: AnimatedFaceDetection.instance.thresholdConfig,
-    options: const LivenessOptions(
-      stepTimeout: Duration(minutes: 10),
-    ), // Extended timeout
-  );
+  late final LivenessEngine _engine = LivenessEngine(steps: widget.steps);
 
   final _detector = FaceDetector(
     options: FaceDetectorOptions(

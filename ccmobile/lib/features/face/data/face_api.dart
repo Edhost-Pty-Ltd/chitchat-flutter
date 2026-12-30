@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_env.dart';
@@ -43,8 +44,9 @@ class FaceApiError extends LoginVerifyResult implements Exception {
   String toString() => 'FaceApiError($error, $status)';
 }
 
-/// One live capture, ready to send: the 1024-char SDK feature plus the photo
-/// (base64 JPEG) the server runs InsightFace on.
+/// One live capture, ready to send: the photo (base64 JPEG) the server runs
+/// InsightFace on. [feature] is kept for backward API compatibility but is
+/// intentionally empty when using the pure-ML-Kit capture path.
 class LiveFace {
   const LiveFace({
     required this.feature,
@@ -56,11 +58,11 @@ class LiveFace {
   final String imageBase64;
 
   /// FaceAISDK verdict codes the server accepts: 1 (live and matched the
-  /// just-enrolled face) or 10 (all liveness steps passed).
+  /// just-enrolled face) or 10 (all liveness steps passed). Send 10 for
+  /// every capture from the new ML-Kit path.
   final int livenessCode;
 
-  /// The step-based check reports no numeric score; 0 means "not reported",
-  /// which Django accepts for code 10 (face_service._accept_sdk_liveness).
+  /// Step-based check reports no numeric score; 0 means "not reported".
   final double livenessScore;
 }
 
@@ -86,8 +88,7 @@ class FaceApi {
   final Dio _dio;
 
   /// Version label sent as sdk_version (stored with the reference).
-  /// Django keeps the first 32 characters. FaceAISDK (face_recognition_flutter
-  /// 2.1.1) extracts the feature; animated_face_detection runs the liveness.
+  /// Django keeps the first 32 characters.
   static const sdkVersion = 'faceai-flutter-2.1.1+afd-0.3.0';
 
   Future<Options> _authed() async {
@@ -108,6 +109,10 @@ class FaceApi {
 
   Map<String, dynamic> _body(Response<dynamic> r) =>
       r.data is Map ? Map<String, dynamic>.from(r.data as Map) : const {};
+
+  void _log(String endpoint, Response<dynamic> r) {
+    debugPrint('[FaceApi] $endpoint → ${r.statusCode}: ${r.data}');
+  }
 
   /// GET /api/face/status/ — whether this account has a face registered.
   Future<FaceStatus> status() async {
@@ -145,6 +150,7 @@ class FaceApi {
       ),
     );
     final b = _body(r);
+    _log('enroll', r);
     if (r.statusCode == 201 && b['ok'] == true) return;
     throw FaceApiError(
       b['error'] as String? ?? 'enrollment_failed',
@@ -193,6 +199,7 @@ class FaceApi {
       ),
     );
     final b = _body(r);
+    _log('verify-login', r);
     final ok =
         (r.statusCode ?? 0) >= 200 &&
         (r.statusCode ?? 0) < 300 &&

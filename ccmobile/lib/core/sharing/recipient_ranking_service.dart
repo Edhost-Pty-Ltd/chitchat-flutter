@@ -5,8 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/chats/domain/chat_models.dart';
 import '../../features/chats/providers/chat_providers.dart';
-import '../../features/profile/data/profile_repository.dart';
-import '../../features/profile/providers/display_name.dart';
 import '../../core/firebase/firebase_providers.dart';
 
 // ─── Scoring weights ───────────────────────────────────────────────────────────
@@ -184,32 +182,43 @@ Future<void> clearAndroidShortcuts() async {
 /// Keeps Android shortcuts and iOS donation cache in sync whenever the inbox
 /// changes.  Consumers just need to `ref.watch` this provider — it fires
 /// side-effects automatically.
+// ─── Riverpod provider ───────────────────────────────────────────────────────
+
+/// Keeps Android shortcuts in sync with the inbox.
+/// Runs off-frame via Future.microtask so it never blocks the UI thread.
+/// Only watches the inbox and uid — does NOT watch per-contact providers
+/// inline, which was causing the app to freeze with many chats.
 final shortcutSyncProvider = Provider<void>((ref) {
-  final inbox = ref.watch(inboxProvider).value ?? const [];
+  if (!Platform.isAndroid) return;
+
+  final inbox = ref.watch(inboxProvider).value;
+  if (inbox == null || inbox.isEmpty) return;
+
   final myUid = ref.watch(currentUidProvider) ?? '';
+  if (myUid.isEmpty) return;
 
-  if (inbox.isEmpty || myUid.isEmpty) return;
-
-  // Collect display names and avatar URLs from already-cached providers.
-  final displayNames = <String, String>{};
-  final avatarUrls = <String, String?>{};
-  for (final e in inbox) {
-    // displayNameProvider is cheap (cached from contacts/profile).
-    displayNames[e.chatId] = ref.watch(
-      displayNameProvider(e.isGroup ? e.chatId : (e.otherUid ?? e.chatId)),
-    );
-    final uid = e.otherUid;
-    if (uid != null && uid.isNotEmpty) {
-      final profile = ref.watch(userProfileProvider(uid)).value;
-      avatarUrls[uid] = profile?.photoPath;
-    }
-  }
-
-  final ranked = rankConversations(inbox, displayNames, avatarUrls, myUid);
-
-  // Android: push shortcuts (async, fire-and-forget).
-  Future.microtask(() => pushAndroidShortcuts(ranked));
-
-  // iOS donations are done per-send in donateWithAvatar / donateSendMessage
-  // (incoming_share.dart), so nothing extra is needed here.
+  // Snapshot the data we need, then yield to the event loop so the
+  // current build frame completes before we do any work.
+  final inboxSnapshot = inbox.take(20).toList();
+  Future.microtask(() async {
+    try {
+      final displayNames = <String, String>{};
+      final avatarUrls = <String, String?>{};
+      for (final e in inboxSnapshot) {
+        displayNames[e.chatId] = e.title ?? 'Chat';
+        final uid = e.otherUid;
+        if (uid != null && uid.isNotEmpty) {
+          avatarUrls[uid] =
+              null; // avatar fetched lazily by the shortcut handler
+        }
+      }
+      final ranked = rankConversations(
+        inboxSnapshot,
+        displayNames,
+        avatarUrls,
+        myUid,
+      );
+      await pushAndroidShortcuts(ranked);
+    } catch (_) {}
+  });
 });

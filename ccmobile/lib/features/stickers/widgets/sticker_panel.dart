@@ -158,12 +158,24 @@ class _StickerPanelState extends ConsumerState<StickerPanel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Warm the first page of my stickers when the panel opens.
-    final stickers = ref.read(myStickersProvider).value;
-    if (stickers != null && stickers.isNotEmpty) {
-      ref.read(stickerCacheProvider).warmBatch(stickers, context);
+    // Warm the first page of my stickers when the panel first opens.
+    // We track this with a flag so it only fires once per panel instance,
+    // not on every dependency change (which would re-warm on every rebuild).
+    if (!_warmed) {
+      _warmed = true;
+      final stickers = ref.read(myStickersProvider).value;
+      if (stickers != null && stickers.isNotEmpty) {
+        // Schedule off-frame so the panel renders first, then warms.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(stickerCacheProvider).warmBatch(stickers, context);
+          }
+        });
+      }
     }
   }
+
+  bool _warmed = false;
 
   @override
   Widget build(BuildContext context) {

@@ -22,6 +22,7 @@ abstract final class MediaLimits {
   static const avatarBytes = 10 * 1024 * 1024;
   static const chatMediaBytes = 400 * 1024 * 1024;
   static const voiceBytes = 25 * 1024 * 1024;
+
   /// Status photos and videos: 1 GB, so long or high-quality videos post.
   static const statusBytes = 1024 * 1024 * 1024;
 }
@@ -64,7 +65,13 @@ class MediaService {
     final target = '${dir.path}/${_uuid.v4()}.jpg';
     // Windows / Linux: no native compressor, so resize in Dart off the UI thread.
     if (PlatformInfo.lacksApplePlugins) {
-      return await compressInDart(source, target, maxEdge: maxEdge, quality: quality) ?? source;
+      return await compressInDart(
+            source,
+            target,
+            maxEdge: maxEdge,
+            quality: quality,
+          ) ??
+          source;
     }
     final result = await FlutterImageCompress.compressAndGetFile(
       source.absolute.path,
@@ -99,7 +106,11 @@ class MediaService {
     try {
       final size = await source.length();
       if (size < videoCompressionFloorBytes(ultra: ultra)) return source;
-      final out = await VideoEdit.compress(source.path, height: preset.height, bitrate: preset.bitrate);
+      final out = await VideoEdit.compress(
+        source.path,
+        height: preset.height,
+        bitrate: preset.bitrate,
+      );
       if (out.path == source.path) return source;
       if (!compressionWorthKeeping(size, await out.length())) {
         try {
@@ -121,7 +132,9 @@ class MediaService {
     String? fileName,
     void Function(double progress)? onProgress,
   }) async {
+    print('[MediaService] Starting upload: ${file.path}');
     final size = await file.length();
+    print('[MediaService] File size: ${size} bytes, max: ${maxBytes} bytes');
     if (size > maxBytes) {
       throw AppException(
         'This file is too large (max ${(maxBytes / 1024 / 1024).round()} MB).',
@@ -133,8 +146,10 @@ class MediaService {
         ? file.path.split('.').last.toLowerCase()
         : 'bin';
     final path = '$folder/${_uuid.v4()}.$ext';
+    print('[MediaService] Upload path: $path, mime: $mime');
     final ref = _storage.ref(path);
     try {
+      print('[MediaService] Creating putFile task...');
       final task = ref.putFile(
         file,
         SettableMetadata(
@@ -146,28 +161,48 @@ class MediaService {
       // upload so the caller can show Retry.
       var lastMove = DateTime.now();
       var lastBytes = -1;
-      final sub = task.snapshotEvents.listen((s) {
-        if (s.bytesTransferred != lastBytes) {
-          lastBytes = s.bytesTransferred;
-          lastMove = DateTime.now();
-        }
-        if (onProgress != null && s.totalBytes > 0) onProgress(s.bytesTransferred / s.totalBytes);
-      }, onError: (_) {});
+      print('[MediaService] Setting up listeners...');
+      final sub = task.snapshotEvents.listen(
+        (s) {
+          if (s.bytesTransferred != lastBytes) {
+            lastBytes = s.bytesTransferred;
+            lastMove = DateTime.now();
+            print(
+              '[MediaService] Progress: ${s.bytesTransferred}/${s.totalBytes} bytes',
+            );
+          }
+          if (onProgress != null && s.totalBytes > 0)
+            onProgress(s.bytesTransferred / s.totalBytes);
+        },
+        onError: (e) {
+          print('[MediaService] Upload error in listener: $e');
+        },
+      );
       final watchdog = Timer.periodic(const Duration(seconds: 10), (_) {
-        if (DateTime.now().difference(lastMove) > const Duration(seconds: 90)) {
+        final stalled = DateTime.now().difference(lastMove);
+        if (stalled > const Duration(seconds: 90)) {
+          print(
+            '[MediaService] Upload stalled for ${stalled.inSeconds}s, cancelling...',
+          );
           task.cancel();
         }
       });
       try {
+        print('[MediaService] Awaiting task completion...');
         await task;
+        print('[MediaService] Upload complete!');
       } finally {
         watchdog.cancel();
         await sub.cancel();
       }
       return UploadResult(path: path, size: size, mimeType: mime);
     } catch (e) {
+      print('[MediaService] Upload failed: $e');
       if (e is FirebaseException && e.code == 'canceled') {
-        throw AppException('The upload stopped. Check your connection and try again.', code: 'stalled');
+        throw AppException(
+          'The upload stopped. Check your connection and try again.',
+          code: 'stalled',
+        );
       }
       throw AppException.from(e);
     }
@@ -249,32 +284,22 @@ final mediaServiceProvider = Provider<MediaService>(
   ),
 );
 
-/// Resolve a storage path to a URL (null when not readable, e.g. privacy).
-/// A known URL is there on the first frame, so avatars do not flicker.
-final storageUrlProvider =
-    NotifierProvider.family<StorageUrl, AsyncValue<String?>, String>(
-      StorageUrl.new,
-    );
-
-class StorageUrl extends Notifier<AsyncValue<String?>> {
-  StorageUrl(this.path);
-  final String path;
-
-  @override
-  AsyncValue<String?> build() {
-    final media = ref.watch(mediaServiceProvider);
-    final known = media.cachedUrl(path);
-    if (known != null) return AsyncData(known);
-    media
-        .url(path)
-        .then(
-          (u) {
-            if (ref.mounted) state = AsyncData(u);
-          },
-          onError: (Object _) {
-            if (ref.mounted) state = const AsyncData(null);
-          },
-        );
-    return const AsyncLoading();
+/// Resolve a storage path to a signed URL.
+/// FutureProvider.autoDispose.family: Riverpod handles the async lifecycle,
+/// result is cached per path while the provider is alive, re-fetched cleanly
+/// when the widget subscribes again after a cold start.
+final storageUrlProvider = FutureProvider.autoDispose.family<String?, String>((
+  ref,
+  path,
+) async {
+  // Keep alive for 10 minutes so avatars/stickers don't re-fetch on every
+  // screen transition.
+  final link = ref.keepAlive();
+  Timer(const Duration(minutes: 10), link.close);
+  final media = ref.read(mediaServiceProvider);
+  try {
+    return await media.url(path);
+  } catch (_) {
+    return null;
   }
-}
+});
