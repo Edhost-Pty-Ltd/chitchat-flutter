@@ -780,12 +780,15 @@ service cloud.firestore {
         allow read: if admitted() || invitee();
         allow create: if admitted()
           && meetingDoc().status in ['scheduled', 'active']
-          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt', 'fileUrl', 'fileName', 'fileType'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.senderName == get(myRowPath()).data.displayName
           && request.resource.data.senderKind == get(myRowPath()).data.kind
-          && str(request.resource.data.text, 2000) && request.resource.data.text.size() > 0
-          && request.resource.data.createdAt == request.time;
+          && request.resource.data.createdAt == request.time
+          && (
+            (str(request.resource.data.text, 2000) && request.resource.data.text.size() > 0)
+            || (request.resource.data.get('fileUrl', '').size() > 0)
+          );
         allow update, delete: if false;
       }
     }
