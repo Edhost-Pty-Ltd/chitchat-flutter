@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   addDoc, collection, doc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
 } from 'firebase/firestore';
+import { getDownloadURL, getStorage, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { call, firebase, storageUrl } from '@chitchat/firebase';
 import type { ChatMessage, Meeting, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
 
@@ -155,7 +156,6 @@ export async function sendChat(meetingId: string, me: Participant, text: string)
 
 /** Upload a file to Storage and post it as a chat message. Max 25 MB. */
 export async function sendChatFile(meetingId: string, me: Participant, file: File): Promise<void> {
-  const { getStorage, ref: storageRef, uploadBytesResumable, getDownloadURL } = await import('firebase/storage');
   const storage = getStorage(firebase().app);
   const path = `meetings/${meetingId}/chat/${Date.now()}_${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
   const task = uploadBytesResumable(storageRef(storage, path), file, { contentType: file.type || 'application/octet-stream' });

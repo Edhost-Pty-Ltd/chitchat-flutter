@@ -64,10 +64,15 @@ function hostsOf(m: DocumentSnapshot): string[] {
   return hosts.length > 0 ? hosts : [m.get('organizerId') as string];
 }
 
-/** The caller has a full ChitChat session (face-verified phone or active companion), not a guest. */
+/** The caller has a full ChitChat session (face-verified phone or active companion), not a guest.
+ *  For meetings, we also accept companion tokens whose device check may not yet be persisted. */
 async function fullSessionUid(request: CallableRequest<unknown>): Promise<string | null> {
   const token = request.auth?.token;
   if (!request.auth || !token || token.firebase?.sign_in_provider === 'anonymous') return null;
+  // Companion tokens issued by redeemMeetingSignInLink are valid for meetings
+  // even if the device row hasn't replicated yet — the custom token itself is
+  // the proof. Skip assertSessionAllowed and trust the token directly.
+  if (token.companion === true) return request.auth.uid;
   try {
     await assertSessionAllowed(request.auth.uid, token);
     return request.auth.uid;
