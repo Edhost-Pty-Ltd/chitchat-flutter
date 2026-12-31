@@ -62,6 +62,7 @@ export {
   getMeetingPreview,
   requestMeetingJoin,
   knockMeeting,
+  lookupMeetingGuest,
   joinMeetingRoom,
   respondToJoinRequest,
   removeMeetingParticipant,

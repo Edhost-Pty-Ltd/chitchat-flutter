@@ -24,7 +24,7 @@ import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { auth, db } from '../config/firebase_admin';
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL, REGION, SCHEDULER_REGION } from '../config/environment';
-import { parse, requirePrimaryDevice, requireSignedIn, requireUid, idSchema } from '../utils/validators';
+import { parse, requirePrimaryDevice, requireSignedIn, requireUid, idSchema, tryNormalizePhone } from '../utils/validators';
 import { assertSessionAllowed, forgetCompanion } from '../auth/session_gate';
 import { consumeRateLimit, sha256 } from '../security/security.service';
 import { firstNoticeAt } from '../calendar/calendar_bot';
@@ -407,7 +407,29 @@ const participantSchema = z.object({ meetingId: idSchema, participantId: z.strin
 const knockSchema = z.object({
   meetingId: idSchema,
   displayName: z.string().trim().min(1).max(60).optional(),
+  phone: z.string().max(32).optional(),
 }).strict();
+
+/**
+ * Look up a ChitChat user's display name by phone number.
+ * Used by the web meeting lobby so a guest can join with just their number.
+ * Returns null when no account matches — the caller falls back to the number.
+ * Rate-limited per IP to prevent enumeration.
+ */
+export const lookupMeetingGuest = onCall({ region: REGION, maxInstances: 20 }, async (request) => {
+  const input = parse(z.object({ phone: z.string().min(5).max(32) }).strict(), request.data);
+  requireSignedIn(request); // anonymous guest session is enough
+  const ip = request.rawRequest?.ip;
+  if (ip) await consumeRateLimit(`guestLookup:${ip}`, 20, 600);
+  const normalised = tryNormalizePhone(input.phone, 'ZA');
+  if (!normalised) return { found: false, displayName: null };
+  const snap = await db.collection('phoneIndex').doc(normalised).get();
+  if (!snap.exists) return { found: false, displayName: null };
+  const uid = snap.get('uid') as string;
+  const user = await db.collection('users').doc(uid).get();
+  const displayName = (user.get('displayName') as string | undefined) ?? null;
+  return { found: true, displayName };
+});
 
 /**
  * Knock: put this person in the waiting room without an access code.

@@ -90,11 +90,15 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
   const requestJoin = async (accessCode: string, displayName?: string) => {
     setJoinError(null);
     try {
-      const { state } = await meetingsApi.requestJoin(id, accessCode, displayName);
+      // Empty code = phone-lookup path: use knockMeeting which bypasses
+      // guestAccess and puts the person in the waiting room for the host.
+      const { state } = accessCode
+        ? await meetingsApi.requestJoin(id, accessCode, displayName)
+        : await meetingsApi.knock(id, displayName);
       if (state === "admitted") await enterRoom();
       else setPhase("waiting");
     } catch (err) {
-      setJoinError(errorMessage(err, "That code didn't work. Check it and try again."));
+      setJoinError(errorMessage(err, "Could not join. Please try again."));
     }
   };
 

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Video, VideoOff, Smartphone } from "lucide-react";
 import { signOut, type Session } from "@chitchat/auth";
-import { initials, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
+import { initials, meetingsApi, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
 import { Badge, Button, Card, Logo, cn } from "@chitchat/ui";
 
 export interface DeviceChoices {
@@ -31,16 +31,36 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
 }) {
   const isUser = session.status === "user";
   const profile = useProfile(isUser ? session.uid : null);
-  const [name, setName] = useState("");
-  const [code, setCode] = useState("");
+  const [phone, setPhone] = useState("");
+  const [lookupName, setLookupName] = useState<string | null>(null);
+  const [lookupState, setLookupState] = useState<"idle" | "looking" | "found" | "notfound">("idle");
   const [busy, setBusy] = useState(false);
   const when = new Date(preview.startsAt);
   const variant = preview.organizerApp === "business" ? "business" : "messenger";
 
+  // Look up the name as soon as the phone number looks complete.
+  useEffect(() => {
+    const digits = phone.replace(/\D/g, "");
+    if (digits.length < 9) { setLookupState("idle"); setLookupName(null); return; }
+    let cancelled = false;
+    setLookupState("looking");
+    meetingsApi.lookupGuest(phone)
+      .then((r) => {
+        if (cancelled) return;
+        setLookupName(r.displayName);
+        setLookupState(r.found ? "found" : "notfound");
+      })
+      .catch(() => { if (!cancelled) setLookupState("idle"); });
+    return () => { cancelled = true; };
+  }, [phone]);
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUser) { setBusy(true); await onRequest("", undefined); setBusy(false); return; }
+    // Use the looked-up display name, or fall back to the phone number itself.
+    const displayName = lookupName ?? phone.trim();
     setBusy(true);
-    await onRequest(code.replace(/[\s-]/g, "").toUpperCase(), isUser ? undefined : name.trim());
+    await onRequest("", displayName);
     setBusy(false);
   };
 
@@ -65,37 +85,38 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
     action = (
       <form onSubmit={submit} className="space-y-3">
         {!isUser && (
-          <div>
-            <label htmlFor="name" className="mb-1.5 block text-xs text-muted">Your name</label>
-            <input
-              id="name"
-              className={field}
-              maxLength={60}
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="name"
-              placeholder="Enter your name"
-            />
-          </div>
+          <>
+            <div>
+              <label htmlFor="phone" className="mb-1.5 block text-xs text-muted">Your cellphone number</label>
+              <input
+                id="phone"
+                type="tel"
+                className={field}
+                maxLength={20}
+                required
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                autoComplete="tel"
+                placeholder="+27 XX XXX XXXX"
+              />
+            </div>
+            {lookupState === "found" && lookupName && (
+              <p className="flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-sm text-success ring-1 ring-success/20">
+                <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden />
+                Joining as <strong className="ml-1">{lookupName}</strong>
+              </p>
+            )}
+            {lookupState === "notfound" && (
+              <p className="rounded-2xl bg-ink-800/70 px-4 py-2.5 text-xs text-muted ring-1 ring-fg/10">
+                No ChitChat account found — you will join as a guest.
+              </p>
+            )}
+          </>
         )}
-        <div>
-          <label htmlFor="code" className="mb-1.5 block text-xs text-muted">Meeting code</label>
-          <input
-            id="code"
-            className={cn(field, "font-mono uppercase tracking-[0.3em]")}
-            required
-            maxLength={12}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="XXXX-XXXX"
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </div>
-        <Button type="submit" className="w-full" disabled={busy}>
-          {busy ? "Joining…" : "Join now"}
+        <Button type="submit" className="w-full" disabled={busy || lookupState === "looking"}>
+          {busy ? "Joining…" : lookupState === "looking" ? "Looking you up…" : "Join now"}
         </Button>
+        <p className="text-center text-xs text-muted">The host will let you in from the waiting room.</p>
       </form>
     );
   }
@@ -106,7 +127,7 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
         <DevicePreview
           choices={choices}
           onChoices={onChoices}
-          name={isUser ? (profile?.displayName ?? "You") : name || "Guest"}
+          name={isUser ? (profile?.displayName ?? "You") : (lookupName ?? (phone || "Guest"))}
           photoUrl={profile?.photoUrl ?? null}
         />
         <Card className="flex flex-col justify-center p-6 sm:p-8">

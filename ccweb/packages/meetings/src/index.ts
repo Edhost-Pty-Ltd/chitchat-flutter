@@ -37,6 +37,9 @@ export const meetingsApi = {
     call<object, { state: ParticipantState }>('knockMeeting', {
       meetingId, ...(displayName ? { displayName } : {}),
     }),
+  /** Look up a ChitChat user's display name by phone number. */
+  lookupGuest: (phone: string) =>
+    call<{ phone: string }, { found: boolean; displayName: string | null }>('lookupMeetingGuest', { phone }),
   joinRoom: (meetingId: string) =>
     call<{ meetingId: string }, { token: string; url: string; room: string; role: string; identity: string }>('joinMeetingRoom', { meetingId }),
   respond: (meetingId: string, participantId: string, admit: boolean) =>
