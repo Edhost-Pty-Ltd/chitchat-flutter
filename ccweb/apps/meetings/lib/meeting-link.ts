@@ -1,7 +1,7 @@
 /**
  * The meeting id from what someone pasted: the id itself, a
- * meet.mychitchat.co.za/meeting/<id> link, or the app's chitchat://meet/<id>
- * and chitchat.app/meet/<id> links (ccmobile/lib/app/router.dart).
+ * chitchat-meetings.netlify.app/meeting/<id> link, or the app's
+ * chitchat://meet/<id> and chitchat.app/meet/<id> links.
  */
 export function parseMeetingInput(raw: string): string | null {
   const text = raw.trim();

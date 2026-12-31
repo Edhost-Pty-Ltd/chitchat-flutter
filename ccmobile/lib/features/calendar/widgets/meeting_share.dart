@@ -28,7 +28,7 @@ Future<void> shareMeetingInvite(BuildContext context, String text) async {
   ));
 }
 
-/// Opens meet.mychitchat.co.za signed in as me (one-time link), so the web
+/// Opens chitchat-meetings.netlify.app signed in as me (one-time link), so the web
 /// meeting shows my ChitChat name and photo.
 Future<void> openMeetingInBrowser(BuildContext context, WidgetRef ref, String meetingId) async {
   final uri = await ref.read(meetingRepositoryProvider).browserUrl(meetingId);

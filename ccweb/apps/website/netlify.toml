@@ -24,7 +24,7 @@
   NODE_VERSION = "22"
   NEXT_TELEMETRY_DISABLED = "1"
   NEXT_PUBLIC_WEBSITE_URL = "https://mychitchat.co.za"
-  NEXT_PUBLIC_MEETINGS_URL = "https://meet.mychitchat.co.za"
+  NEXT_PUBLIC_MEETINGS_URL = "https://chitchat-meetings.netlify.app"
   NEXT_PUBLIC_WEB_APP_URL = "https://web.mychitchat.co.za"
 
 # Security headers and the www → apex redirect come from next.config.ts.

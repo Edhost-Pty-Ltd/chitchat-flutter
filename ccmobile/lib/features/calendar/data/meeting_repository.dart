@@ -71,11 +71,13 @@ class Meeting {
   bool get inPerson => type == 'in-person';
 
   /// Over for good: nobody can join any more.
-  bool get ended => status == 'ended' || status == 'cancelled' || status == 'expired';
+  bool get ended =>
+      status == 'ended' || status == 'cancelled' || status == 'expired';
   bool get cancelled => status == 'cancelled';
-  bool isHost(String? uid) => uid != null && (uid == organizerId || hosts.contains(uid));
+  bool isHost(String? uid) =>
+      uid != null && (uid == organizerId || hosts.contains(uid));
 
-  /// The invitation link; opens the web meeting app (meet.mychitchat.co.za).
+  /// The invitation link; opens the web meeting app (chitchat-meetings.netlify.app).
   String get webUrl => meetingWebUrl(id);
 
   /// Access code shown as XXXX-XXXX.
@@ -87,10 +89,11 @@ class Meeting {
 
   /// Text for Copy / Share: title, link and, with guests on, the code.
   String get invitation => [
-        title,
-        webUrl,
-        if (guestAccess && prettyAccessCode != null) 'Access code: $prettyAccessCode',
-      ].join('\n');
+    title,
+    webUrl,
+    if (guestAccess && prettyAccessCode != null)
+      'Access code: $prettyAccessCode',
+  ].join('\n');
   bool isLive([DateTime? now]) {
     final t = now ?? DateTime.now();
     return !ended && !t.isBefore(startsAt) && t.isBefore(endsAt);
@@ -135,8 +138,12 @@ class Meeting {
 }
 
 /// The web meeting app (ccweb/apps/meetings).
-const kMeetingsWebBase = String.fromEnvironment('MEETINGS_WEB_URL', defaultValue: 'https://meet.mychitchat.co.za');
-String meetingWebUrl(String meetingId) => '$kMeetingsWebBase/meeting/$meetingId';
+const kMeetingsWebBase = String.fromEnvironment(
+  'MEETINGS_WEB_URL',
+  defaultValue: 'https://chitchat-meetings.netlify.app',
+);
+String meetingWebUrl(String meetingId) =>
+    '$kMeetingsWebBase/meeting/$meetingId';
 
 /// A personal reminder kept on this phone only (RN cc_calendar_reminders_v1).
 class Reminder {
@@ -219,7 +226,10 @@ class MeetingRepository {
     'guestAccess': guestAccess,
     if (instant) ...{
       'instant': true,
-      'durationMinutes': endsAt.difference(startsAt).inMinutes.clamp(5, 24 * 60),
+      'durationMinutes': endsAt
+          .difference(startsAt)
+          .inMinutes
+          .clamp(5, 24 * 60),
     } else ...{
       'startsAt': startsAt.millisecondsSinceEpoch,
       'endsAt': endsAt.millisecondsSinceEpoch,
@@ -252,8 +262,9 @@ class MeetingRepository {
       return Uri.parse(plain);
     }
   }
-  Future<void> setGuestAccess(String id, bool on) => _api.updateMeetingSettings(id, guestAccess: on);
 
+  Future<void> setGuestAccess(String id, bool on) =>
+      _api.updateMeetingSettings(id, guestAccess: on);
 
   // ── Local notifications ──
   int _notificationId(String key) => key.hashCode & 0x7fffffff;
@@ -329,7 +340,8 @@ class MeetingRepository {
   }
 
   Future<void> deleteReminder(String id) async {
-    if (!PlatformInfo.isDesktop) await _notifications.cancel(id: _notificationId('reminder:$id'));
+    if (!PlatformInfo.isDesktop)
+      await _notifications.cancel(id: _notificationId('reminder:$id'));
     await _saveReminders(reminders().where((r) => r.id != id).toList());
   }
 }

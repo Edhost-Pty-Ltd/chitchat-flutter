@@ -4155,7 +4155,7 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
   }
 }
 
-/// `meet.mychitchat.co.za/meeting/<id>` with Copy, Share and Browser.
+/// `chitchat-meetings.netlify.app/meeting/<id>` with Copy, Share and Browser.
 class _MeetingLinkBar extends ConsumerWidget {
   const _MeetingLinkBar({
     required this.meetingId,

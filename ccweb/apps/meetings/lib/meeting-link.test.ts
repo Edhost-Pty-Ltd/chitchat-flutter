@@ -4,8 +4,8 @@ import { parseMeetingInput } from './meeting-link';
 describe('parseMeetingInput', () => {
   it('accepts ids and every kind of meeting link', () => {
     expect(parseMeetingInput('AbC123xyz')).toBe('AbC123xyz');
-    expect(parseMeetingInput(' https://meet.mychitchat.co.za/meeting/AbC123xyz ')).toBe('AbC123xyz');
-    expect(parseMeetingInput('https://meet.mychitchat.co.za/meeting/AbC123xyz?x=1')).toBe('AbC123xyz');
+    expect(parseMeetingInput(' https://chitchat-meetings.netlify.app/meeting/AbC123xyz ')).toBe('AbC123xyz');
+    expect(parseMeetingInput('https://chitchat-meetings.netlify.app/meeting/AbC123xyz?x=1')).toBe('AbC123xyz');
     expect(parseMeetingInput('chitchat://meet/AbC123xyz')).toBe('AbC123xyz');
     expect(parseMeetingInput('https://chitchat.app/meet/AbC123xyz')).toBe('AbC123xyz');
   });

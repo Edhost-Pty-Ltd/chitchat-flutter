@@ -19,7 +19,7 @@ export const variants: Record<AppVariant, { name: string; logo: string; short: s
 /** Public URLs. Override per environment (preview deployments, local dev). */
 export const urls = {
   website: process.env.NEXT_PUBLIC_WEBSITE_URL ?? 'https://mychitchat.co.za',
-  meetings: process.env.NEXT_PUBLIC_MEETINGS_URL ?? 'https://meet.mychitchat.co.za',
+  meetings: process.env.NEXT_PUBLIC_MEETINGS_URL ?? 'https://chitchat-meetings.netlify.app',
   webApp: process.env.NEXT_PUBLIC_WEB_APP_URL ?? 'https://web.mychitchat.co.za',
 } as const;
 

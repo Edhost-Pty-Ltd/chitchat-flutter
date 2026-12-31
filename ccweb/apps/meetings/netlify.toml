@@ -34,7 +34,7 @@
   NEXT_PUBLIC_FIREBASE_APP_ID = "1:600971982253:web:dd538d6ce55373234e5d24"
   NEXT_PUBLIC_FUNCTIONS_REGION = "africa-south1"
   NEXT_PUBLIC_WEBSITE_URL = "https://mychitchat.co.za"
-  NEXT_PUBLIC_MEETINGS_URL = "https://meet.mychitchat.co.za"
+  NEXT_PUBLIC_MEETINGS_URL = "https://chitchat-meetings.netlify.app"
   NEXT_PUBLIC_WEB_APP_URL = "https://web.mychitchat.co.za"
 
 # Security headers (camera/microphone allowed for this site only) come from next.config.ts.

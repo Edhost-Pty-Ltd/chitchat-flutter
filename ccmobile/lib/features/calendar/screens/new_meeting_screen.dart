@@ -207,7 +207,7 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.link),
               title: Text('Runs in the web browser'),
-              subtitle: Text('Invitees get a card with a Join button that opens the meeting on meet.mychitchat.co.za, signed in with their ChitChat account.'),
+              subtitle: Text('Invitees get a card with a Join button that opens the meeting on chitchat-meetings.netlify.app, signed in with their ChitChat account.'),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,

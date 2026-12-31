@@ -100,7 +100,7 @@ String? _deepLink(Uri uri) {
     return Routes.joinGroup(segments[1]);
   if (segments.length == 2 && segments[0] == 'call')
     return Routes.callLink(segments[1]);
-  // meet/<id> (app links) and meeting/<id> (meet.mychitchat.co.za invitations).
+  // meet/<id> (app links) and meeting/<id> (chitchat-meetings.netlify.app invitations).
   if (segments.length == 2 &&
       (segments[0] == 'meet' || segments[0] == 'meeting'))
     return Routes.meeting(segments[1]);

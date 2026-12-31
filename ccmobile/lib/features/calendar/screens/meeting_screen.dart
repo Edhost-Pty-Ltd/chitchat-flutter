@@ -17,7 +17,7 @@ import '../widgets/meeting_share.dart';
 import '../../chats/widgets/location_card.dart';
 
 /// Meeting details (RN meeting detail sheet). Joining opens the meeting in
-/// the browser (meet.mychitchat.co.za); there is no in-app meeting room.
+/// the browser (chitchat-meetings.netlify.app); there is no in-app meeting room.
 class MeetingScreen extends ConsumerWidget {
   const MeetingScreen({super.key, required this.meetingId});
 
@@ -118,7 +118,7 @@ class _Details extends ConsumerWidget {
           Gap.h8,
           if (!meeting.ended && !past)
             FilledButton.icon(
-              // Meetings run in the browser (meet.mychitchat.co.za), signed in as me.
+              // Meetings run in the browser (chitchat-meetings.netlify.app), signed in as me.
               onPressed: () => openMeetingInBrowser(context, ref, meeting.id),
               icon: const Icon(Icons.open_in_browser_rounded),
               label: Text(meeting.inPerson ? 'Join online in browser' : (live ? 'Join in browser' : 'Join early in browser')),
