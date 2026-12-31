@@ -87,17 +87,6 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     }
   }, [phase, mine.data, enterRoom, loadPreview]);
 
-  const requestJoin = async (accessCode?: string, displayName?: string) => {
-    setJoinError(null);
-    try {
-      const { state } = await meetingsApi.requestJoin(id, accessCode, displayName);
-      if (state === "admitted") await enterRoom();
-      else setPhase("waiting");
-    } catch (err) {
-      setJoinError(errorMessage(err, "Could not ask to join."));
-    }
-  };
-
   const knock = async (displayName?: string) => {
     setJoinError(null);
     try {
@@ -167,9 +156,8 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
       onChoices={setChoices}
       error={joinError}
       notice={notice}
-      onJoinInvited={() => void requestJoin()}
+      onJoinInvited={() => void knock()}
       onRejoin={() => void enterRoom()}
-      onRequest={(code, name) => requestJoin(code, name)}
       onKnock={(name) => knock(name)}
     />
   );
