@@ -9,6 +9,7 @@ import { errorMessage } from "@chitchat/firebase";
 import { isOpen, meetingsApi, statusLabel, useMyParticipant, type MeetingPreview } from "@chitchat/meetings";
 import { Button } from "@chitchat/ui";
 import { FullScreenMessage } from "../shell";
+import { ErrorBoundary } from "../error-boundary";
 import { Lobby, type DeviceChoices } from "./lobby";
 import { MeetingRoom, type RoomAccess } from "./room";
 
@@ -122,14 +123,16 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
 
   if (phase === "room" && access) {
     return (
-      <MeetingRoom
-        meetingId={id}
-        preview={preview}
-        session={session}
-        access={access}
-        choices={choices}
-        onLeft={() => { setAccess(null); setPhase("left"); void loadPreview(); }}
-      />
+      <ErrorBoundary>
+        <MeetingRoom
+          meetingId={id}
+          preview={preview}
+          session={session}
+          access={access}
+          choices={choices}
+          onLeft={() => { setAccess(null); setPhase("left"); void loadPreview(); }}
+        />
+      </ErrorBoundary>
     );
   }
   if (phase === "left") {

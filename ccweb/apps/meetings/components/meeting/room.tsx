@@ -9,7 +9,6 @@ import {
   LiveKitRoom, RoomAudioRenderer, isTrackReference, useLocalParticipant, useParticipants, useRoomContext, useSpeakingParticipants, useTracks,
   type TrackReferenceOrPlaceholder,
 } from "@livekit/components-react";
-import { AnimatePresence, motion } from "framer-motion";
 import { Copy, Info, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, Users, Video, VideoOff, X } from "lucide-react";
 import type { Session } from "@chitchat/auth";
 import { meetingUrl } from "@chitchat/config";
@@ -175,16 +174,10 @@ function RoomLayout({ meetingId, preview, session, access, mediaError, onDismiss
       </section>
 
       {/* Right panel */}
-      <AnimatePresence initial={false}>
-        {panel && (
-          <motion.aside
-            key="panel"
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 24 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-3 z-30 flex flex-col overflow-hidden rounded-panel bg-ink-900 ring-1 ring-fg/8 lg:static lg:inset-auto lg:w-[360px] lg:shrink-0"
-          >
+      {panel && (
+        <aside
+          className="fixed inset-3 z-30 flex flex-col overflow-hidden rounded-panel bg-ink-900 ring-1 ring-fg/8 lg:static lg:inset-auto lg:w-[360px] lg:shrink-0"
+        >
             <div className="flex items-center justify-between border-b border-fg/6 px-4 py-3">
               <div className="flex gap-1" role="tablist">
                 {tabs.map((t) => (
@@ -199,9 +192,8 @@ function RoomLayout({ meetingId, preview, session, access, mediaError, onDismiss
             {panel === "chat" && <ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={me.data?.state === "admitted" && !ended} />}
             {panel === "people" && <PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} isHost={isHost} meeting={meeting.data} />}
             {panel === "info" && <InfoPanel meetingId={meetingId} preview={preview} meeting={meeting.data} isHost={isHost} isOrganizer={isOrganizer} onEnded={() => void room.disconnect()} />}
-          </motion.aside>
-        )}
-      </AnimatePresence>
+        </aside>
+      )}
 
       {/* Small screens: panel buttons where the rail would be */}
       <div className="fixed right-4 top-1/3 z-20 flex flex-col gap-2 sm:hidden">
@@ -297,7 +289,6 @@ function Controls() {
   );
 }
 
-/** "Pending – Admit / Deny" from the reference design. */
 function AdmitPopup({ meetingId, waiting, onViewAll }: { meetingId: string; waiting: Participant[]; onViewAll: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const first = waiting[0];
@@ -306,36 +297,29 @@ function AdmitPopup({ meetingId, waiting, onViewAll }: { meetingId: string; wait
     setError(null);
     try { await meetingsApi.respond(meetingId, first.id, admit); } catch (err) { setError(errorMessage(err)); }
   };
+  if (!first) return null;
   return (
-    <AnimatePresence>
-      {first && (
-        <motion.div
-          key="admit"
-          initial={{ opacity: 0, y: -12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -12 }}
-          role="alertdialog"
-          aria-label="Someone wants to join"
-          className="absolute inset-x-3 top-3 z-10 rounded-card sm:inset-x-auto sm:right-5 sm:top-5 sm:w-72 bg-ink-900/95 p-4 shadow-glow ring-1 ring-fg/10 backdrop-blur-xl"
-        >
-          <p className="text-xs font-semibold uppercase tracking-wider text-warning">Pending</p>
-          <div className="mt-3 flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-full bg-accent/25 text-sm font-semibold text-accent-300">{initials(first.displayName)}</span>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-fg">{first.displayName}</p>
-              <p className="text-xs text-muted">{first.kind === "guest" ? "Guest" : "ChitChat user"} · wants to join</p>
-            </div>
-          </div>
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => void decide(true)} className="rounded-full bg-accent py-2 text-sm font-medium text-white hover:bg-accent-400">Admit</button>
-            <button type="button" onClick={() => void decide(false)} className="rounded-full bg-fg/8 py-2 text-sm text-fg ring-1 ring-fg/12 hover:bg-fg/14">Deny</button>
-          </div>
-          {waiting.length > 1 && (
-            <button type="button" onClick={onViewAll} className="mt-3 w-full text-center text-xs text-accent-300 hover:text-fg">+{waiting.length - 1} more waiting · View all</button>
-          )}
-          {error && <p className="mt-2 text-xs text-danger" role="alert">{error}</p>}
-        </motion.div>
+    <div
+      role="alertdialog"
+      aria-label="Someone wants to join"
+      className="absolute inset-x-3 top-3 z-10 rounded-card sm:inset-x-auto sm:right-5 sm:top-5 sm:w-72 bg-ink-900/95 p-4 shadow-glow ring-1 ring-fg/10 backdrop-blur-xl"
+    >
+      <p className="text-xs font-semibold uppercase tracking-wider text-warning">Pending</p>
+      <div className="mt-3 flex items-center gap-3">
+        <span className="flex size-10 items-center justify-center rounded-full bg-accent/25 text-sm font-semibold text-accent-300">{initials(first.displayName)}</span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-fg">{first.displayName}</p>
+          <p className="text-xs text-muted">{first.kind === "guest" ? "Guest" : "ChitChat user"} · wants to join</p>
+        </div>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => void decide(true)} className="rounded-full bg-accent py-2 text-sm font-medium text-white hover:bg-accent-400">Admit</button>
+        <button type="button" onClick={() => void decide(false)} className="rounded-full bg-fg/8 py-2 text-sm text-fg ring-1 ring-fg/12 hover:bg-fg/14">Deny</button>
+      </div>
+      {waiting.length > 1 && (
+        <button type="button" onClick={onViewAll} className="mt-3 w-full text-center text-xs text-accent-300 hover:text-fg">+{waiting.length - 1} more waiting · View all</button>
       )}
-    </AnimatePresence>
+      {error && <p className="mt-2 text-xs text-danger" role="alert">{error}</p>}
+    </div>
   );
 }
