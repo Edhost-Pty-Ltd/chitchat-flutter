@@ -38,11 +38,11 @@ class _StickerViewState extends ConsumerState<StickerView> {
   bool _retrying = false;
 
   void _onImageError() {
-    if (_retrying) return; // avoid infinite retry loops
+    if (_retrying) return;
     _retrying = true;
-    // Evict the stale download URL from both caches, then force the
-    // storageUrlProvider to re-fetch a fresh one from Firebase Storage.
-    appImageCache.removeFile(widget.sticker.path);
+    // Drop the URL from MediaService's caches so the next build fetches a
+    // fresh one from Firebase Storage, which gives a new URL and therefore
+    // a new cache key — the old stale entry is simply never hit again.
     ref.read(mediaServiceProvider).forgetUrl(widget.sticker.path);
     ref.invalidate(storageUrlProvider(widget.sticker.path));
   }
@@ -127,20 +127,17 @@ class _StickerContent extends StatelessWidget {
       height: size,
       child: CachedNetworkImage(
         imageUrl: url,
-        // Use the persistent app cache (Application Support, 1-year TTL).
-        // The default CacheManager uses the temp directory which iOS wipes.
+        // Use appImageCache but key by URL (not storage path) so a new
+        // Firebase Storage download URL always fetches a fresh image.
+        // Keying by path caused blank stickers: the cache served a year-old
+        // file even after the Storage token changed.
         cacheManager: appImageCache,
-        // Key by storage path so the same sticker shared across chats
-        // hits the same cache entry.
-        cacheKey: sticker.path,
         fit: BoxFit.contain,
         fadeInDuration: const Duration(milliseconds: 150),
         memCacheWidth: (size * 2).round(),
         placeholder: (_, _) => _Shimmer(size: size),
         errorWidget: (_, url, err) {
           debugPrint('[StickerView] image error $url: $err');
-          // Evict the stale URL and invalidate the Riverpod provider so
-          // the next build requests a fresh download URL.
           onImageError();
           return _Placeholder(size: size);
         },

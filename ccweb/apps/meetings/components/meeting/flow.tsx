@@ -87,14 +87,14 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     }
   }, [phase, mine.data, enterRoom, loadPreview]);
 
-  const knock = async (displayName?: string) => {
+  const requestJoin = async (accessCode: string, displayName?: string) => {
     setJoinError(null);
     try {
-      const { state } = await meetingsApi.knock(id, displayName);
+      const { state } = await meetingsApi.requestJoin(id, accessCode, displayName);
       if (state === "admitted") await enterRoom();
       else setPhase("waiting");
     } catch (err) {
-      setJoinError(errorMessage(err, "Could not send your join request."));
+      setJoinError(errorMessage(err, "That code didn't work. Check it and try again."));
     }
   };
 
@@ -156,9 +156,9 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
       onChoices={setChoices}
       error={joinError}
       notice={notice}
-      onJoinInvited={() => void knock()}
+      onJoinInvited={() => void requestJoin("")}
       onRejoin={() => void enterRoom()}
-      onKnock={(name) => knock(name)}
+      onRequest={(code, name) => requestJoin(code, name)}
     />
   );
 }

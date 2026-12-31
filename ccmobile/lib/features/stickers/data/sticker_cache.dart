@@ -23,19 +23,12 @@ class StickerCache {
     try {
       final u = await _media.url(sticker.path);
       if (!context.mounted) return;
-      // Use appImageCache + storage path as key — identical to StickerView
-      // so the warm hit is reused by CachedNetworkImage without a re-download.
+      // Key by URL (not storage path) to match what StickerView now uses,
+      // so warm hits are reused by CachedNetworkImage.
       await precacheImage(
-        CachedNetworkImageProvider(
-          u,
-          cacheKey: sticker.path,
-          cacheManager: appImageCache,
-        ),
+        CachedNetworkImageProvider(u, cacheManager: appImageCache),
         context,
         onError: (e, _) {
-          // The URL token expired. Evict both caches so StickerView gets a
-          // fresh URL on its next render instead of the broken cached one.
-          appImageCache.removeFile(sticker.path);
           _media.forgetUrl(sticker.path);
         },
       );

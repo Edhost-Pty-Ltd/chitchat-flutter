@@ -16,7 +16,7 @@ export interface DeviceChoices {
 
 const field = "w-full rounded-2xl bg-ink-800 px-4 py-3 text-sm text-fg ring-1 ring-fg/10 placeholder:text-muted focus:outline-none focus:ring-accent";
 
-export function Lobby({ meetingId, preview, session, choices, onChoices, error, notice, onJoinInvited, onRejoin, onKnock }: {
+export function Lobby({ meetingId, preview, session, choices, onChoices, error, notice, onJoinInvited, onRejoin, onRequest }: {
   meetingId: string;
   preview: MeetingPreview;
   session: Session;
@@ -24,16 +24,15 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   onChoices: (c: DeviceChoices) => void;
   error: string | null;
   notice?: string | null;
-  /** Invited ChitChat user — goes straight in. */
   onJoinInvited: () => void;
-  /** Already admitted, rejoining. */
   onRejoin: () => void;
-  /** Everyone else — enter name, wait for host to admit. */
-  onKnock: (displayName?: string) => Promise<void>;
+  /** Code + optional name → joins immediately if code is correct. */
+  onRequest: (accessCode: string, displayName?: string) => Promise<void>;
 }) {
   const isUser = session.status === "user";
   const profile = useProfile(isUser ? session.uid : null);
   const [name, setName] = useState("");
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const when = new Date(preview.startsAt);
   const variant = preview.organizerApp === "business" ? "business" : "messenger";
@@ -41,7 +40,7 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    await onKnock(isUser ? undefined : name.trim());
+    await onRequest(code.replace(/[\s-]/g, "").toUpperCase(), isUser ? undefined : name.trim());
     setBusy(false);
   };
 
@@ -62,7 +61,7 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   } else if (preview.locked) {
     action = <StatusNote>The host locked this meeting. Nobody new can join right now.</StatusNote>;
   } else {
-    // Anyone else — just enter a name and knock.
+    // Anyone with the access code joins immediately.
     action = (
       <form onSubmit={submit} className="space-y-3">
         {!isUser && (
@@ -80,10 +79,23 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
             />
           </div>
         )}
+        <div>
+          <label htmlFor="code" className="mb-1.5 block text-xs text-muted">Meeting code</label>
+          <input
+            id="code"
+            className={cn(field, "font-mono uppercase tracking-[0.3em]")}
+            required
+            maxLength={12}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="XXXX-XXXX"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
         <Button type="submit" className="w-full" disabled={busy}>
-          {busy ? "Sending request…" : "Ask to join"}
+          {busy ? "Joining…" : "Join now"}
         </Button>
-        <p className="text-center text-xs text-muted">The host will let you in from the waiting room.</p>
       </form>
     );
   }

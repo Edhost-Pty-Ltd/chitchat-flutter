@@ -52,7 +52,7 @@ class MediaService {
   /// Download URLs carry a long-lived token, so they are kept on the device:
   /// photos open without a Storage round trip, and the image cache (keyed by
   /// URL) still hits offline after a restart.
-  static const _urlMaxAge = Duration(days: 30);
+  static const _urlMaxAge = Duration(days: 6);
   static const _uuid = Uuid();
 
   /// Resize + recompress photos before upload (long edge 1600 px, JPEG 80).
