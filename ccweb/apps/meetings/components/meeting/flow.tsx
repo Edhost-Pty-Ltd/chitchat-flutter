@@ -100,21 +100,18 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
   const requestJoin = async (accessCode: string, displayName?: string) => {
     setJoinError(null);
     try {
-      // Invited ChitChat user (organizer or invitee): go straight to joinRoom.
-      // The server admits invitees on the spot in joinMeetingRoom.
-      if (!accessCode && (preview?.invited || preview?.isHost)) {
-        await enterRoom();
-        return;
-      }
-      // Re-fetch preview to check if signing in made us the host.
-      // (user signed in via OTP while on the lobby page)
+      // Always fetch a fresh preview first — the user may have just signed in
+      // via OTP and their uid now identifies them as the organizer/invitee.
       const fresh = await meetingsApi.preview(id);
-      if (fresh.invited || fresh.isHost) {
-        setPreview(fresh);
+      setPreview(fresh);
+
+      // Organizer or invitee: go straight in — no waiting room.
+      if (fresh.invited || fresh.isHost || fresh.myState === "admitted") {
         await enterRoom();
         return;
       }
-      // Empty code = phone-lookup path: knock into waiting room.
+
+      // Everyone else: knock (puts them in the waiting room for the host).
       const { state } = accessCode
         ? await meetingsApi.requestJoin(id, accessCode, displayName)
         : await meetingsApi.knock(id, displayName);

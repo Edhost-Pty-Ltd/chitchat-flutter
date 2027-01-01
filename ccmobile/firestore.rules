@@ -782,7 +782,6 @@ service cloud.firestore {
           && meetingDoc().status in ['scheduled', 'active']
           && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt', 'fileUrl', 'fileName', 'fileType'])
           && request.resource.data.senderId == request.auth.uid
-          && request.resource.data.senderName == get(myRowPath()).data.displayName
           && request.resource.data.senderKind == get(myRowPath()).data.kind
           && request.resource.data.createdAt == request.time
           && (
