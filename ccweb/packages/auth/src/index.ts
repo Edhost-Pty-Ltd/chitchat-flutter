@@ -1,6 +1,9 @@
 'use client';
-// ─── Web sessions: QR companion sign-in and guests ──────────────────────────
-// ChitChat users: the browser asks for a link (anonymous session +
+// ─── Web sessions: QR companion sign-in, phone OTP sign-in, and guests ───────
+// Phone OTP: user enters their number → server sends push to their ChitChat
+// app → code appears as a notification → user types it on the web → server
+// verifies and issues a custom token.
+// QR sign-in: the browser asks for a link (anonymous session +
 // createDeviceLink), shows chitchat://link/<id> as a QR code, the phone scans
 // and approves it (claimDeviceLink), and the browser collects a one-time
 // custom token (getDeviceLink) for the owner's account as a companion.
@@ -149,4 +152,41 @@ export function signInFromUrl(): Promise<boolean> {
     fromUrl = code ? redeemSignInCode(code).then(() => true) : Promise.resolve(false);
   }
   return fromUrl;
+}
+
+// ── Phone OTP sign-in (push notification to ChitChat app) ────────────────────
+
+export interface OtpChallenge {
+  challengeId: string;
+  phone: string;
+  expiresAt: number;   // ms since epoch
+  resendAfterSeconds: number;
+}
+
+/**
+ * Ask the server to send a 6-digit code to the user's ChitChat app via push.
+ * Falls back to SMS when no device is registered for that number.
+ */
+export async function requestOtp(phone: string, app: 'messenger' | 'business' = 'messenger'): Promise<OtpChallenge> {
+  const r = await call<object, { challengeId: string; phone: string; expiresAt: number; resendAfterSeconds: number }>(
+    'requestOtp', { phone, app },
+  );
+  return { challengeId: r.challengeId, phone: r.phone, expiresAt: r.expiresAt, resendAfterSeconds: r.resendAfterSeconds };
+}
+
+/**
+ * Verify the 6-digit code the user typed. On success signs the browser in
+ * as a companion of the ChitChat account that owns that phone number.
+ * Returns false when the account has no profile yet (first-time registration).
+ */
+export async function verifyOtp(challenge: OtpChallenge, code: string): Promise<{ hasProfile: boolean }> {
+  const r = await call<object, { customToken?: string; hasProfile: boolean; phone: string; faceRequired: boolean }>(
+    'verifyOtp', { challengeId: challenge.challengeId, code },
+  );
+  if (!r.customToken) throw new Error('Verification did not return a sign-in token. Please try again.');
+  const { auth } = firebase();
+  await signInWithCustomToken(auth, r.customToken);
+  const { name, os } = describeBrowser(navigator.userAgent);
+  await call('registerDevice', { deviceId: browserDeviceId(), name, type: 'web', os, platform: 'web' }).catch(() => undefined);
+  return { hasProfile: r.hasProfile };
 }

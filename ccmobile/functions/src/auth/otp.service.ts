@@ -16,6 +16,7 @@ import {
 import { consumeRateLimit, hmac, safeEqualHex, sha256 } from '../security/security.service';
 import { log, maskPhone } from '../utils/logger';
 import { otpMessage, smsProvider } from './sms';
+import { devicesFor, sendFcm, sendIosAlert } from '../notifications/notifications.service';
 
 export type OtpPurpose = 'signIn' | 'changeNumber';
 
@@ -88,16 +89,61 @@ export async function createChallenge(input: {
   await db.collection('otpChallenges').doc(challengeId).set(doc);
 
   if (fixed) {
-    log.warn('OTP test number used; no SMS sent', { phone: maskPhone(input.phone), purpose: input.purpose });
+    log.warn('OTP test number used; no notification sent', { phone: maskPhone(input.phone), purpose: input.purpose });
   } else {
     const appName = input.app === 'business' ? 'ChitChat Business' : 'ChitChat';
-    const provider = smsProvider();
-    try {
-      await provider.send(input.phone, otpMessage(code, appName));
-    } catch (err) {
-      log.error('SMS send failed', { provider: provider.name, phone: maskPhone(input.phone), err: String(err) });
-      await db.collection('otpChallenges').doc(challengeId).delete();
-      throw new HttpsError('unavailable', 'We could not send the SMS. Please try again shortly.');
+
+    // Try push notification first: the user's ChitChat app receives it as a
+    // notification (with the verified app badge) so no SMS cost is incurred.
+    // Fall back to SMS when the phone has no registered device.
+    const phoneIndex = await db.collection('phoneIndex').doc(input.phone).get();
+    const uid = phoneIndex.exists ? (phoneIndex.get('uid') as string | undefined) : undefined;
+
+    let pushedSuccessfully = false;
+    if (uid) {
+      const devices = await devicesFor([uid]);
+      // Only send to devices registered for the same app variant.
+      const appDevices = devices.filter((d) => d.app === input.app);
+      if (appDevices.length > 0) {
+        const title = `${appName} ✓`;
+        const body = `Your verification code is ${code}. Valid for 5 minutes.`;
+        const data = { type: 'otp', code, expiresAt: String(expiresAt) };
+        try {
+          // Android / FCM
+          const fcmDevices = appDevices.filter((d) => d.fid);
+          if (fcmDevices.length > 0) {
+            await sendFcm(fcmDevices, () => ({
+              notification: { title, body },
+              data,
+              android: { priority: 'high', notification: { channelId: 'otp', priority: 'high' } },
+            }));
+          }
+          // iOS APNs
+          const iosDevices = appDevices.filter((d) => d.platform === 'ios' && d.apnsToken);
+          if (iosDevices.length > 0) {
+            await sendIosAlert(iosDevices, { title, body, data });
+          }
+          pushedSuccessfully = fcmDevices.length > 0 || iosDevices.length > 0;
+          if (pushedSuccessfully) {
+            log.info('OTP sent via push', { uid, app: input.app, devices: appDevices.length });
+          }
+        } catch (err) {
+          log.warn('OTP push failed, falling back to SMS', { err: String(err) });
+        }
+      }
+    }
+
+    if (!pushedSuccessfully) {
+      // No device found or push failed — send SMS as fallback.
+      const provider = smsProvider();
+      try {
+        await provider.send(input.phone, otpMessage(code, appName));
+        log.info('OTP sent via SMS (no device found)', { phone: maskPhone(input.phone) });
+      } catch (err) {
+        log.error('SMS send failed', { provider: provider.name, phone: maskPhone(input.phone), err: String(err) });
+        await db.collection('otpChallenges').doc(challengeId).delete();
+        throw new HttpsError('unavailable', 'We could not send the verification code. Make sure ChitChat is installed or check your network and try again.');
+      }
     }
   }
   return { challengeId, expiresAt, resendAfterSeconds: RESEND_AFTER_SECONDS };

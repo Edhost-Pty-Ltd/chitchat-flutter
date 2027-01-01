@@ -155,6 +155,58 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
 });
 
 /**
+ * Switch the current session to a different app variant without OTP.
+ * Only valid when the caller is already signed in as the primary device
+ * (not a companion). Issues a fresh custom token carrying the new app claim
+ * so the Flutter app can call signInWithCustomToken and pick up the change.
+ *
+ * This replaces the full OTP round-trip when "Continue with this number" is
+ * tapped on a phone that already has an active session.
+ */
+export const switchApp = onCall({ region: REGION }, async (request) => {
+  const uid = await requireUid(request);
+  requirePrimaryDevice(request);
+  const input = parse(z.object({ app: appVariantSchema }).strict(), request.data);
+  const targetApp = input.app;
+
+  const profile = await db.collection('users').doc(uid).get();
+  if (!profile.exists) {
+    throw new HttpsError('not-found', 'Complete your profile before switching apps');
+  }
+
+  const isBusiness = targetApp === 'business';
+  const updatePayload: Record<string, unknown> = {
+    activeApp: targetApp,
+    registeredApp: targetApp,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  if (!isBusiness && profile.get('accountType') === 'business') {
+    updatePayload['accountType'] = 'personal';
+  }
+  if (isBusiness) {
+    updatePayload['accountType'] = 'business';
+    if (!profile.get('business')) {
+      const displayName = profile.get('displayName') as string | undefined ?? 'My Business';
+      updatePayload['business'] = {
+        name: displayName, email: null, website: null, industry: null,
+        address: null, timezone: 'Africa/Johannesburg',
+        workSchedule: null, autoResponder: { enabled: false, message: '' },
+      };
+    }
+  }
+  await db.collection('users').doc(uid).update(updatePayload);
+
+  const phone = profile.get('phoneNumber') as string | undefined ?? '';
+  const faceExempt = isFaceLoginExempt(phone);
+  const customToken = await auth.createCustomToken(uid, {
+    app: targetApp,
+    ...(faceExempt ? { [FACE_OK_CLAIM]: true } : {}),
+  });
+  log.info('App switch', { uid, app: targetApp });
+  return { customToken, hasProfile: true, phone, faceRequired: !faceExempt };
+});
+
+/**
  * Face step skipped when: face login is off globally, or this is a listed
  * exempt number. Exempt numbers are honoured in production too (the App
  * Review team signs in with a demo number and cannot do the face check), so
