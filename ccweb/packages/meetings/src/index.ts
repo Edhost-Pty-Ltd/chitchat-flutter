@@ -2,7 +2,7 @@
 // ─── Meeting data for the web: callables + live Firestore reads ─────────────
 import { useEffect, useState } from 'react';
 import {
-  addDoc, collection, doc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
+  addDoc, collection, deleteField, doc, updateDoc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
 } from 'firebase/firestore';
 import { getDownloadURL, getStorage, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { call, firebase, storageUrl } from '@chitchat/firebase';
@@ -138,6 +138,7 @@ export function useChat(meetingId: string, enabled: boolean): Live<ChatMessage[]
         return {
           id: d.id, senderId: m.senderId, senderName: m.senderName, senderKind: m.senderKind === 'user' ? 'user' : 'guest',
           text: m.text ?? '', fileUrl: m.fileUrl, fileName: m.fileName, fileType: m.fileType,
+          reactions: (m.reactions && typeof m.reactions === 'object' ? m.reactions : {}) as Record<string, string>,
           createdAt: millis(m.createdAt),
         } satisfies ChatMessage;
       })),
@@ -151,6 +152,13 @@ export async function sendChat(meetingId: string, me: Participant, text: string)
   if (!body) return;
   await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
     senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: body, createdAt: serverTimestamp(),
+  });
+}
+
+/** Set (or clear with null) my reaction on a chat message. */
+export async function reactToMessage(meetingId: string, messageId: string, uid: string, emoji: string | null): Promise<void> {
+  await updateDoc(doc(firebase().db, `meetings/${meetingId}/messages/${messageId}`), {
+    [`reactions.${uid}`]: emoji ?? deleteField(),
   });
 }
 

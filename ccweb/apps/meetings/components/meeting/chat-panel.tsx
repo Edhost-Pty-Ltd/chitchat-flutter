@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, FileText, Maximize2, Paperclip, SendHorizontal, X } from "lucide-react";
 import { errorMessage } from "@chitchat/firebase";
-import { sendChat, sendChatFile, type ChatMessage, type Participant } from "@chitchat/meetings";
+import { REACTIONS, reactToMessage, sendChat, sendChatFile, type ChatMessage, type Participant } from "@chitchat/meetings";
 import { cn } from "@chitchat/ui";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -47,6 +47,25 @@ function Lightbox({ url, name, video, onClose }: { url: string; name?: string; v
   );
 }
 
+function ReactionChips({ m, myUid, onToggle }: { m: ChatMessage; myUid: string | null; onToggle?: (emoji: string) => void }) {
+  const counts = new Map<string, number>();
+  for (const e of Object.values(m.reactions)) counts.set(e, (counts.get(e) ?? 0) + 1);
+  if (counts.size === 0) return null;
+  const mineEmoji = myUid ? m.reactions[myUid] : undefined;
+  return (
+    <div className="-mt-1.5 flex flex-wrap gap-1 px-1">
+      {[...counts.entries()].map(([e, n]) => (
+        <button key={e} type="button" disabled={!onToggle} onClick={() => onToggle?.(e)}
+          aria-label={`${e} ${n}${mineEmoji === e ? ", including you" : ""}`}
+          className={cn("animate-reaction-pop flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs ring-1 transition",
+            mineEmoji === e ? "bg-accent/25 text-fg ring-accent/50" : "bg-ink-700 text-mist ring-fg/10 hover:bg-ink-600")}>
+          <span>{e}</span>{n > 1 && <span className="text-[10px]">{n}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ChatPanel({ meetingId, me, messages, canSend }: {
   meetingId: string;
   me: Participant | null;
@@ -57,12 +76,52 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [viewing, setViewing] = useState<{ url: string; name?: string; video: boolean } | null>(null);
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
+  const startPress = (id: string) => {
+    if (!canSend) return;
+    press.current.fired = false;
+    if (press.current.timer) clearTimeout(press.current.timer);
+    press.current.timer = setTimeout(() => {
+      press.current.fired = true;
+      setPickerFor(id);
+      navigator.vibrate?.(15);
+    }, 450);
+  };
+  const endPress = () => {
+    if (press.current.timer) clearTimeout(press.current.timer);
+    press.current.timer = null;
+  };
+  const react = async (m: ChatMessage, emoji: string) => {
+    if (!me) return;
+    setPickerFor(null);
+    const next = m.reactions[me.uid] === emoji ? null : emoji;
+    try {
+      await reactToMessage(meetingId, m.id, me.uid, next);
+    } catch (err) {
+      setError(errorMessage(err, "Reaction not sent."));
+    }
+  };
+  useEffect(() => {
+    if (!pickerFor) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest?.("[data-reaction-picker]")) setPickerFor(null);
+    };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setPickerFor(null); };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", esc); };
+  }, [pickerFor]);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [pendingPreview, setPendingPreview] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages.length]);
+  // Braces matter: Chrome's scrollIntoView now returns a Promise, and React
+  // would call a returned value as the cleanup function ("h is not a function").
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [messages.length]);
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,7 +191,31 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
         {messages.map((m) => {
           const mine = m.senderId === me?.uid;
           return (
-            <div key={m.id} className={cn("flex flex-col", mine ? "items-end" : "items-start")}>
+            <div
+              key={m.id}
+              className={cn("relative flex select-none flex-col", mine ? "items-end" : "items-start")}
+              onPointerDown={(e) => { if (e.button === 0) startPress(m.id); }}
+              onPointerUp={endPress}
+              onPointerLeave={endPress}
+              onPointerCancel={endPress}
+              onContextMenu={(e) => { if (!canSend) return; e.preventDefault(); setPickerFor(m.id); }}
+              onClickCapture={(e) => {
+                // A long press should not also open the image viewer.
+                if (press.current.fired) { e.stopPropagation(); e.preventDefault(); press.current.fired = false; }
+              }}
+            >
+              {pickerFor === m.id && (
+                <div data-reaction-picker role="menu" aria-label="React to message"
+                  className={cn("animate-toast-in absolute -top-12 z-10 flex gap-0.5 rounded-full bg-ink-700 p-1 shadow-xl ring-1 ring-fg/10", mine ? "right-0" : "left-0")}>
+                  {REACTIONS.map((e) => (
+                    <button key={e} type="button" role="menuitem" aria-label={`React ${e}`} onClick={() => void react(m, e)}
+                      className={cn("flex size-9 items-center justify-center rounded-full text-xl transition hover:scale-125 hover:bg-fg/10",
+                        me && m.reactions[me.uid] === e && "bg-accent/30")}>
+                      {e}
+                    </button>
+                  ))}
+                </div>
+              )}
               {!mine && (
                 <span className="mb-1 px-1 text-[11px] text-muted">
                   {m.senderName}{m.senderKind === "guest" && " · Guest"}
@@ -184,6 +267,7 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
                 </p>
               )}
 
+              <ReactionChips m={m} myUid={me?.uid ?? null} onToggle={canSend ? (e) => void react(m, e) : undefined} />
               {m.createdAt && (
                 <span className="mt-0.5 px-1 text-[10px] text-muted">
                   {new Date(m.createdAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}

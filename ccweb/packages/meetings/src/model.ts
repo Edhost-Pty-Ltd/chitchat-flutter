@@ -64,8 +64,13 @@ export interface ChatMessage {
   fileUrl?: string;
   fileName?: string;
   fileType?: string;
+  /** uid → emoji. */
+  reactions: Record<string, string>;
   createdAt: number | null;
 }
+
+/** Quick reactions offered in the chat and on the call controls. */
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '👏', '🎉', '🙏'] as const;
 
 export const OPEN_STATUSES: MeetingStatus[] = ['scheduled', 'active'];
 export const isOpen = (s: MeetingStatus) => OPEN_STATUSES.includes(s);

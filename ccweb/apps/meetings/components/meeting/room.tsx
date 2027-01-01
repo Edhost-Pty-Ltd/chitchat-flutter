@@ -6,12 +6,13 @@ import {
   Room, RoomEvent, Track,
   type Participant, type TrackPublication, type RemoteTrackPublication,
 } from "livekit-client";
-import { Copy, Info, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, Users, Video, VideoOff, X } from "lucide-react";
+import { Copy, Info, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
+import { sounds } from "../../lib/sounds";
 import type { Session } from "@chitchat/auth";
 import { meetingUrl } from "@chitchat/config";
 import { errorMessage } from "@chitchat/firebase";
 import {
-  formatDuration, initials, meetingsApi, useChat, useMeeting, useMyParticipant, useParticipants as useMeetingPeople, visibleTiles,
+  REACTIONS, formatDuration, initials, meetingsApi, useChat, useMeeting, useMyParticipant, useParticipants as useMeetingPeople, visibleTiles,
   type MeetingPreview, type Participant as MeetingParticipant,
 } from "@chitchat/meetings";
 import { Logo, cn } from "@chitchat/ui";
@@ -37,8 +38,17 @@ interface RoomState {
   tracks: TrackRef[];
 }
 
-function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void) {
+export interface RoomEvents {
+  onJoined: (name: string) => void;
+  onLeft: (name: string) => void;
+  onConnection: (state: "reconnecting" | "reconnected") => void;
+  onReaction: (emoji: string, name: string, mine: boolean) => void;
+}
+const REACTION_TOPIC = "reaction";
+function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void, events: RoomEvents) {
   const roomRef = useRef<Room | null>(null);
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
   const unmounting = useRef(false);
   const [state, setState] = useState<RoomState>({
     participants: [], localParticipant: null,
@@ -81,8 +91,16 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void)
     roomRef.current = room;
 
     const onAny = () => sync(room);
-    room.on(RoomEvent.ParticipantConnected, onAny)
-      .on(RoomEvent.ParticipantDisconnected, onAny)
+    room.on(RoomEvent.ParticipantConnected, (p) => { onAny(); eventsRef.current.onJoined(p.name || p.identity); })
+      .on(RoomEvent.ParticipantDisconnected, (p) => { onAny(); eventsRef.current.onLeft(p.name || p.identity); })
+      .on(RoomEvent.Reconnecting, () => eventsRef.current.onConnection("reconnecting"))
+      .on(RoomEvent.Reconnected, () => { eventsRef.current.onConnection("reconnected"); onAny(); })
+      .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+        if (topic !== REACTION_TOPIC) return;
+        const emoji = new TextDecoder().decode(payload).slice(0, 8);
+        if (!(REACTIONS as readonly string[]).includes(emoji)) return;
+        eventsRef.current.onReaction(emoji, participant?.name || participant?.identity || "Someone", false);
+      })
       .on(RoomEvent.TrackPublished, onAny)
       .on(RoomEvent.TrackUnpublished, onAny)
       .on(RoomEvent.TrackSubscribed, onAny)
@@ -141,8 +159,15 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void)
   const disconnect = useCallback(() => {
     roomRef.current?.disconnect();
   }, []);
-
-  return { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect };
+  const sendReaction = useCallback((emoji: string) => {
+    const room = roomRef.current;
+    if (!room) return;
+    eventsRef.current.onReaction(emoji, "You", true);
+    void room.localParticipant
+      .publishData(new TextEncoder().encode(emoji), { reliable: false, topic: REACTION_TOPIC })
+      .catch(() => undefined);
+  }, []);
+  return { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction };
 }
 
 // ── Audio renderer — attaches remote audio tracks to hidden audio elements ───
@@ -188,7 +213,37 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   meetingId: string; preview: MeetingPreview; session: Session;
   access: RoomAccess; choices: DeviceChoices; onLeft: () => void;
 }) {
-  const { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect } = useRoom(access, choices, onLeft);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [offline, setOffline] = useState(false);
+  const [floaters, setFloaters] = useState<Floater[]>([]);
+  const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
+    const id = Math.random().toString(36).slice(2);
+    setToasts((t) => [...t.slice(-3), { id, text, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500);
+  }, []);
+  const { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction } = useRoom(access, choices, onLeft, {
+    onJoined: (name) => { sounds.join(); toast(`${name} joined`, "join"); },
+    onLeft: (name) => { sounds.leave(); toast(`${name} left`); },
+    onConnection: (c) => {
+      if (c === "reconnecting") { setOffline(true); sounds.offline(); }
+      else { setOffline(false); sounds.online(); toast("You're back online", "join"); }
+    },
+    onReaction: (emoji, name, mine) => {
+      if (!mine) sounds.reaction();
+      const id = Math.random().toString(36).slice(2);
+      const left = 8 + Math.random() * 30;
+      setFloaters((f) => [...f.slice(-24), { id, emoji, name, left }]);
+      setTimeout(() => setFloaters((f) => f.filter((x) => x.id !== id)), 3200);
+    },
+  });
+  // Browser-level network loss (before LiveKit notices).
+  useEffect(() => {
+    const down = () => { setOffline(true); sounds.offline(); };
+    const up = () => { setOffline(false); };
+    window.addEventListener("offline", down);
+    window.addEventListener("online", up);
+    return () => { window.removeEventListener("offline", down); window.removeEventListener("online", up); };
+  }, []);
   const isHost = access.role === "host";
   const invited = preview.invited;
   const meeting = useMeeting(meetingId, invited);
@@ -233,6 +288,16 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
 
   const online = useMemo(() => new Set(state.participants.map((p) => p.identity)), [state.participants]);
   const waiting = people.data.filter((p) => p.state === "waiting");
+  // New message from someone else: sound, plus a toast when the chat is closed.
+  const lastChatId = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const last = chat.data[chat.data.length - 1];
+    const prev = lastChatId.current;
+    lastChatId.current = last?.id ?? null;
+    if (prev === undefined || !last || last.id === prev || last.senderId === access.identity) return;
+    sounds.message();
+    if (panel !== "chat") toast(`${last.senderName}: ${last.text || last.fileName || "sent a file"}`, "message");
+  }, [chat.data, panel, access.identity, toast]);
   const unread = panel === "chat" ? 0 : Math.max(0, chat.data.length - seenChat);
   useEffect(() => {
     if (panel === "chat") setSeenChat(chat.data.length);
@@ -282,7 +347,15 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             onToggleCam={() => void toggleCam()}
             onToggleScreen={() => void toggleScreen()}
             onLeave={() => disconnect()}
+            onReact={sendReaction}
           />
+          <Reactions items={floaters} />
+          <Toasts items={toasts} />
+          {offline && (
+            <div role="status" className="absolute inset-x-0 top-5 z-20 mx-auto flex w-fit items-center gap-2 rounded-full bg-warning/90 px-4 py-2 text-xs font-medium text-night shadow-lg">
+              <WifiOff className="size-4" aria-hidden /> Connection lost. Reconnecting…
+            </div>
+          )}
           {isHost && <AdmitPopup meetingId={meetingId} waiting={waiting} onViewAll={() => setPanel("people")} />}
           {mediaError && (
             <div role="alert" className="absolute inset-x-0 top-5 mx-auto flex w-fit max-w-[90%] items-center gap-3 rounded-full bg-night/85 px-4 py-2 text-xs text-warning">
@@ -390,13 +463,68 @@ function Header({ title, elapsed, meetingId, people }: {
   );
 }
 
-function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave }: {
+interface Toast { id: string; text: string; tone: "info" | "join" | "message"; }
+interface Floater { id: string; emoji: string; name: string; left: number; }
+function Toasts({ items }: { items: Toast[] }) {
+  return (
+    <div aria-live="polite" className="pointer-events-none absolute right-3 top-3 z-20 flex w-72 max-w-[80%] flex-col items-end gap-2">
+      {items.map((t) => (
+        <div key={t.id} className="animate-toast-in flex max-w-full items-center gap-2 rounded-2xl bg-night/85 px-3.5 py-2.5 text-xs text-white shadow-lg ring-1 ring-white/10 backdrop-blur">
+          <span className={cn("size-2 shrink-0 rounded-full", t.tone === "join" ? "bg-success" : t.tone === "message" ? "bg-accent" : "bg-white/50")} />
+          <span className="truncate">{t.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+function Reactions({ items }: { items: Floater[] }) {
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+      {items.map((r) => (
+        <div key={r.id} className="animate-reaction-float absolute bottom-20 flex flex-col items-center" style={{ left: `${r.left}%` }}>
+          <span className="text-4xl drop-shadow-lg sm:text-5xl">{r.emoji}</span>
+          <span className="mt-1 rounded-full bg-night/70 px-2 py-0.5 text-[10px] text-white">{r.name}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+function ReactionButton({ onReact, className }: { onReact: (emoji: string) => void; className: string }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+  return (
+    <div ref={wrap} className="relative">
+      {open && (
+        <div role="menu" className="animate-toast-in absolute bottom-full left-1/2 mb-3 flex -translate-x-1/2 gap-1 rounded-full bg-night/90 p-1.5 ring-1 ring-white/10 backdrop-blur-xl">
+          {REACTIONS.map((e) => (
+            <button key={e} type="button" role="menuitem" aria-label={`React ${e}`} onClick={() => onReact(e)}
+              className="flex size-10 items-center justify-center rounded-full text-2xl transition hover:scale-125 hover:bg-white/10">
+              {e}
+            </button>
+          ))}
+        </div>
+      )}
+      <button type="button" aria-label="Send a reaction" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        className={cn(className, open ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
+        <SmilePlus className="size-5" />
+      </button>
+    </div>
+  );
+}
+function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave, onReact }: {
   isMicEnabled: boolean; isCamEnabled: boolean; isScreenSharing: boolean;
   onToggleMic: () => void; onToggleCam: () => void; onToggleScreen: () => void; onLeave: () => void;
+  onReact: (emoji: string) => void;
 }) {
   const btn = "flex size-11 items-center justify-center rounded-full transition sm:size-12";
   return (
-    <div className="absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 sm:bottom-5">
+    <div className="absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 sm:bottom-5">
       <div className="flex items-center gap-2 rounded-full bg-night/70 p-1.5 ring-1 ring-white/10 backdrop-blur-xl sm:gap-3 sm:p-2">
         <button type="button" aria-pressed={isMicEnabled} aria-label={isMicEnabled ? "Mute" : "Unmute"} onClick={onToggleMic}
           className={cn(btn, isMicEnabled ? "bg-white/12 text-white hover:bg-white/20" : "bg-danger text-white")}>
@@ -410,6 +538,7 @@ function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, on
           className={cn(btn, isScreenSharing ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
           <MonitorUp className="size-5" />
         </button>
+        <ReactionButton onReact={onReact} className={btn} />
         <button type="button" aria-label="Leave" onClick={onLeave} className={cn(btn, "w-16 bg-danger text-white hover:brightness-110")}>
           <PhoneOff className="size-5" />
         </button>
