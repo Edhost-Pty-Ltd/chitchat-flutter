@@ -1,20 +1,16 @@
 "use client";
-// Pre-join: camera and microphone check, then join.
-// Anyone with the link types their name and asks to join — the organizer
-// admits them from the waiting room. Only the organizer needs a ChitChat
-// session (they arrive via #signin= from the app).
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Video, VideoOff, Smartphone } from "lucide-react";
-import { signOut, type Session } from "@chitchat/auth";
-import { initials, meetingsApi, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
+import { requestOtp, verifyOtp, signOut, type OtpChallenge, type Session } from "@chitchat/auth";
+import { errorMessage } from "@chitchat/firebase";
+import { initials, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
 import { Badge, Button, Card, Logo, cn } from "@chitchat/ui";
 
-export interface DeviceChoices {
-  audio: boolean;
-  video: boolean;
-}
+export interface DeviceChoices { audio: boolean; video: boolean; }
 
 const field = "w-full rounded-2xl bg-ink-800 px-4 py-3 text-sm text-fg ring-1 ring-fg/10 placeholder:text-muted focus:outline-none focus:ring-accent";
+
+// ── Lobby ─────────────────────────────────────────────────────────────────────
 
 export function Lobby({ meetingId, preview, session, choices, onChoices, error, notice, onJoinInvited, onRejoin, onRequest }: {
   meetingId: string;
@@ -26,45 +22,24 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   notice?: string | null;
   onJoinInvited: () => void;
   onRejoin: () => void;
-  /** Code + optional name → joins immediately if code is correct. */
   onRequest: (accessCode: string, displayName?: string) => Promise<void>;
 }) {
   const isUser = session.status === "user";
   const profile = useProfile(isUser ? session.uid : null);
-  const [phone, setPhone] = useState("");
-  const [lookupName, setLookupName] = useState<string | null>(null);
-  const [lookupState, setLookupState] = useState<"idle" | "looking" | "found" | "notfound">("idle");
-  const [busy, setBusy] = useState(false);
-  const when = new Date(preview.startsAt);
   const variant = preview.organizerApp === "business" ? "business" : "messenger";
+  const when = new Date(preview.startsAt);
 
-  // Look up the name as soon as the phone number looks complete.
+  // Once signed in via OTP, automatically call onRequest so flow.tsx
+  // re-fetches the preview and routes us in as host/invitee.
+  const didAutoJoin = useRef(false);
   useEffect(() => {
-    const digits = phone.replace(/\D/g, "");
-    if (digits.length < 9) { setLookupState("idle"); setLookupName(null); return; }
-    let cancelled = false;
-    setLookupState("looking");
-    meetingsApi.lookupGuest(phone)
-      .then((r) => {
-        if (cancelled) return;
-        setLookupName(r.displayName);
-        setLookupState(r.found ? "found" : "notfound");
-      })
-      .catch(() => { if (!cancelled) setLookupState("idle"); });
-    return () => { cancelled = true; };
-  }, [phone]);
+    if (isUser && !didAutoJoin.current && !preview.invited && !preview.isHost) {
+      // Just signed in — trigger requestJoin which will re-fetch preview
+      didAutoJoin.current = true;
+      void onRequest("", undefined);
+    }
+  }, [isUser, preview.invited, preview.isHost, onRequest]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isUser) { setBusy(true); await onRequest("", undefined); setBusy(false); return; }
-    // Use the looked-up display name, or fall back to the phone number itself.
-    const displayName = lookupName ?? phone.trim();
-    setBusy(true);
-    await onRequest("", displayName);
-    setBusy(false);
-  };
-
-  // Decide what action to show.
   let action: React.ReactNode;
 
   if (preview.myState === "denied") {
@@ -72,7 +47,6 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   } else if (preview.myState === "removed") {
     action = <StatusNote>A host removed you from this meeting.</StatusNote>;
   } else if (preview.myState === "admitted" || preview.invited) {
-    // Invited ChitChat user or already admitted — go straight in.
     action = (
       <Button className="w-full" onClick={preview.myState === "admitted" ? onRejoin : onJoinInvited}>
         {preview.isHost ? "Start meeting" : "Join now"}
@@ -80,44 +54,21 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
     );
   } else if (preview.locked) {
     action = <StatusNote>The host locked this meeting. Nobody new can join right now.</StatusNote>;
-  } else {
-    // Anyone with the access code joins immediately.
+  } else if (isUser) {
+    // Signed-in user who is not an invitee — knock them in.
     action = (
-      <form onSubmit={submit} className="space-y-3">
-        {!isUser && (
-          <>
-            <div>
-              <label htmlFor="phone" className="mb-1.5 block text-xs text-muted">Your cellphone number</label>
-              <input
-                id="phone"
-                type="tel"
-                className={field}
-                maxLength={20}
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                autoComplete="tel"
-                placeholder="+27 XX XXX XXXX"
-              />
-            </div>
-            {lookupState === "found" && lookupName && (
-              <p className="flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-sm text-success ring-1 ring-success/20">
-                <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden />
-                Joining as <strong className="ml-1">{lookupName}</strong>
-              </p>
-            )}
-            {lookupState === "notfound" && (
-              <p className="rounded-2xl bg-ink-800/70 px-4 py-2.5 text-xs text-muted ring-1 ring-fg/10">
-                No ChitChat account found — you will join as a guest.
-              </p>
-            )}
-          </>
-        )}
-        <Button type="submit" className="w-full" disabled={busy || lookupState === "looking"}>
-          {busy ? "Joining…" : lookupState === "looking" ? "Looking you up…" : "Join now"}
-        </Button>
-        <p className="text-center text-xs text-muted">The host will let you in from the waiting room.</p>
-      </form>
+      <Button className="w-full" onClick={() => void onRequest("", undefined)}>
+        Ask to join
+      </Button>
+    );
+  } else {
+    // Not signed in — show phone OTP form so we can identify them.
+    action = (
+      <OtpSignInForm
+        onSignedIn={() => {
+          // onRequest will be called by the useEffect above once isUser becomes true.
+        }}
+      />
     );
   }
 
@@ -127,7 +78,7 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
         <DevicePreview
           choices={choices}
           onChoices={onChoices}
-          name={isUser ? (profile?.displayName ?? "You") : (lookupName ?? (phone || "Guest"))}
+          name={isUser ? (profile?.displayName ?? "You") : "Guest"}
           photoUrl={profile?.photoUrl ?? null}
         />
         <Card className="flex flex-col justify-center p-6 sm:p-8">
@@ -147,10 +98,8 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
           {isUser && profile && <JoiningAs profile={profile} />}
           <div className="mt-6">{action}</div>
           {!isUser && (
-            <a
-              href={`chitchat://meet/${encodeURIComponent(meetingId)}`}
-              className="mt-4 flex items-center justify-center gap-2 text-xs text-muted hover:text-fg"
-            >
+            <a href={`chitchat://meet/${encodeURIComponent(meetingId)}`}
+              className="mt-4 flex items-center justify-center gap-2 text-xs text-muted hover:text-fg">
               <Smartphone className="size-3.5" aria-hidden /> Open in the ChitChat app instead
             </a>
           )}
@@ -160,6 +109,160 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
     </div>
   );
 }
+
+// ── Phone OTP sign-in form ────────────────────────────────────────────────────
+// Full verification: phone → code sent to ChitChat Alerts → enter code → signed in.
+// Once signed in, the parent detects session.status === "user" and routes correctly.
+
+type OtpStep = "phone" | "code";
+
+function OtpSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
+  const [step, setStep] = useState<OtpStep>("phone");
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [challenge, setChallenge] = useState<OtpChallenge | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+
+  const startTimer = useCallback((s: number) => {
+    setSecondsLeft(s);
+    const id = setInterval(() => setSecondsLeft((prev) => {
+      if (prev <= 1) { clearInterval(id); return 0; }
+      return prev - 1;
+    }), 1000);
+  }, []);
+
+  const sendCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setOtpError(null);
+    try {
+      const ch = await requestOtp(phone.trim());
+      setChallenge(ch);
+      setStep("code");
+      startTimer(ch.resendAfterSeconds);
+    } catch (err) {
+      setOtpError(errorMessage(err, "Could not send the code. Check the number and try again."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!challenge || busy) return;
+    setBusy(true);
+    setOtpError(null);
+    try {
+      await verifyOtp(challenge, code.trim());
+      // Firebase Auth state updates → session.status becomes "user" →
+      // parent Lobby re-renders → useEffect triggers onRequest → into room.
+      onSignedIn();
+    } catch (err) {
+      setOtpError(errorMessage(err, "Incorrect code. Please try again."));
+      setCode("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    if (!challenge || busy || secondsLeft > 0) return;
+    setBusy(true);
+    try {
+      const ch = await requestOtp(challenge.phone);
+      setChallenge(ch);
+      startTimer(ch.resendAfterSeconds);
+      setOtpError(null);
+    } catch (err) {
+      setOtpError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (step === "phone") {
+    return (
+      <form onSubmit={sendCode} className="space-y-3">
+        <div>
+          <label htmlFor="meet-phone" className="mb-1.5 block text-xs text-muted">
+            Your ChitChat phone number
+          </label>
+          <input
+            id="meet-phone"
+            type="tel"
+            className={field}
+            placeholder="+27 XX XXX XXXX"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            autoComplete="tel"
+            required
+            autoFocus
+          />
+        </div>
+        {otpError && <p className="text-sm text-danger">{otpError}</p>}
+        <button
+          type="submit"
+          disabled={busy || !phone.trim()}
+          className="w-full rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
+        >
+          {busy ? "Sending…" : "Send verification code"}
+        </button>
+        <p className="text-center text-xs text-muted">
+          A 6-digit code will appear in your ChitChat Alerts.
+        </p>
+      </form>
+    );
+  }
+
+  return (
+    <form onSubmit={verifyCode} className="space-y-3">
+      <div>
+        <label htmlFor="meet-code" className="mb-1.5 block text-xs text-muted">
+          6-digit code from ChitChat Alerts
+        </label>
+        <input
+          id="meet-code"
+          type="text"
+          inputMode="numeric"
+          pattern="\d{6}"
+          maxLength={6}
+          className={`${field} font-mono text-center text-2xl tracking-[0.5em]`}
+          placeholder="• • • • • •"
+          value={code}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          autoComplete="one-time-code"
+          required
+          autoFocus
+        />
+      </div>
+      {otpError && <p className="text-sm text-danger">{otpError}</p>}
+      <button
+        type="submit"
+        disabled={busy || code.length !== 6}
+        className="w-full rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
+      >
+        {busy ? "Verifying…" : "Verify and join"}
+      </button>
+      <div className="flex items-center justify-between text-xs text-muted">
+        <button type="button" onClick={() => { setStep("phone"); setCode(""); setOtpError(null); }} className="hover:text-fg">
+          ← Wrong number?
+        </button>
+        {secondsLeft > 0 ? (
+          <span>Resend in {secondsLeft}s</span>
+        ) : (
+          <button type="button" onClick={() => void resend()} disabled={busy} className="hover:text-fg">
+            Resend code
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+// ── Small components ──────────────────────────────────────────────────────────
 
 function StatusNote({ children }: { children: React.ReactNode }) {
   return (
@@ -190,7 +293,7 @@ export function Avatar({ name, url, size = "size-10", className }: {
   name: string; url: string | null; size?: string; className?: string;
 }) {
   return url ? (
-    // eslint-disable-next-line @next/next/no-img-element -- Firebase Storage URL with a token
+    // eslint-disable-next-line @next/next/no-img-element
     <img src={url} alt="" className={cn(size, "shrink-0 rounded-full object-cover ring-2 ring-fg/10", className)} />
   ) : (
     <span className={cn(size, "flex shrink-0 items-center justify-center rounded-full bg-accent/25 font-semibold text-accent-300", className)}>
