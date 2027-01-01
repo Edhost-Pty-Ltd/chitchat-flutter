@@ -34,9 +34,9 @@ export const meetingsApi = {
       meetingId, ...(accessCode ? { accessCode } : {}), ...(displayName ? { displayName } : {}),
     }),
   /** Knock: join the waiting room without an access code. The host admits or denies. */
-  knock: (meetingId: string, displayName?: string) =>
+  knock: (meetingId: string, displayName?: string, avatar?: string) =>
     call<object, { state: ParticipantState }>('knockMeeting', {
-      meetingId, ...(displayName ? { displayName } : {}),
+      meetingId, ...(displayName ? { displayName } : {}), ...(avatar ? { avatar } : {}),
     }),
   /** Look up a ChitChat user's display name by phone number. */
   lookupGuest: (phone: string) =>
@@ -152,6 +152,28 @@ export async function sendChat(meetingId: string, me: Participant, text: string)
   await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
     senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: body, createdAt: serverTimestamp(),
   });
+}
+
+/** Built-in guest avatars. The id is sent as `preset:<id>`. */
+export const GUEST_AVATARS: { id: string; emoji: string; from: string; to: string }[] = [
+  { id: 'fox', emoji: '🦊', from: '#f97316', to: '#b45309' },
+  { id: 'panda', emoji: '🐼', from: '#64748b', to: '#1e293b' },
+  { id: 'lion', emoji: '🦁', from: '#eab308', to: '#a16207' },
+  { id: 'owl', emoji: '🦉', from: '#8b5cf6', to: '#4c1d95' },
+  { id: 'frog', emoji: '🐸', from: '#22c55e', to: '#166534' },
+  { id: 'koala', emoji: '🐨', from: '#06b6d4', to: '#155e75' },
+  { id: 'rocket', emoji: '🚀', from: '#ec4899', to: '#9d174d' },
+  { id: 'star', emoji: '⭐', from: '#3b82f6', to: '#1e3a8a' },
+];
+
+/** Upload a guest's own avatar for this meeting; returns the value to pass to `knock`. */
+export async function uploadGuestAvatar(meetingId: string, uid: string, file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
+  if (file.size > 2 * 1024 * 1024) throw new Error('Choose an image smaller than 2 MB.');
+  const storage = getStorage(firebase().app);
+  const path = `meetings/${meetingId}/avatars/${uid}_${Date.now()}`;
+  await uploadBytesResumable(storageRef(storage, path), file, { contentType: file.type });
+  return `path:${path}`;
 }
 
 /** Upload a file to Storage and post it as a chat message. Max 25 MB. */

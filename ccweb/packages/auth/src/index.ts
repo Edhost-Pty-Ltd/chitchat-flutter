@@ -169,7 +169,7 @@ export interface OtpChallenge {
  */
 export async function requestOtp(phone: string, app: 'messenger' | 'business' = 'messenger'): Promise<OtpChallenge> {
   const r = await call<object, { challengeId: string; phone: string; expiresAt: number; resendAfterSeconds: number }>(
-    'requestOtp', { phone, app },
+    'requestOtp', { phone, app, web: true },
   );
   return { challengeId: r.challengeId, phone: r.phone, expiresAt: r.expiresAt, resendAfterSeconds: r.resendAfterSeconds };
 }
@@ -180,8 +180,10 @@ export async function requestOtp(phone: string, app: 'messenger' | 'business' = 
  * Returns false when the account has no profile yet (first-time registration).
  */
 export async function verifyOtp(challenge: OtpChallenge, code: string): Promise<{ hasProfile: boolean }> {
+  const { name: deviceName, os: deviceOs } = describeBrowser(navigator.userAgent);
   const r = await call<object, { customToken?: string; hasProfile: boolean; phone: string; faceRequired: boolean }>(
-    'verifyOtp', { challengeId: challenge.challengeId, code },
+    'verifyOtp',
+    { challengeId: challenge.challengeId, code, web: { deviceId: browserDeviceId(), deviceName, os: deviceOs } },
   );
   if (!r.customToken) throw new Error('Verification did not return a sign-in token. Please try again.');
   const { auth } = firebase();

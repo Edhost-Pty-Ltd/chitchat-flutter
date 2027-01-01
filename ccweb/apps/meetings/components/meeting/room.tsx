@@ -18,6 +18,7 @@ import { Logo, cn } from "@chitchat/ui";
 import type { DeviceChoices } from "./lobby";
 import type { TrackRef } from "./tile";
 import { Tile } from "./tile";
+import { ErrorBoundary } from "../error-boundary";
 import { ChatPanel } from "./chat-panel";
 import { PeoplePanel } from "./people-panel";
 import { InfoPanel } from "./info-panel";
@@ -38,6 +39,7 @@ interface RoomState {
 
 function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void) {
   const roomRef = useRef<Room | null>(null);
+  const unmounting = useRef(false);
   const [state, setState] = useState<RoomState>({
     participants: [], localParticipant: null,
     isMicEnabled: choices.audio, isCamEnabled: choices.video,
@@ -91,7 +93,7 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void)
       .on(RoomEvent.LocalTrackUnpublished, onAny)
       .on(RoomEvent.ParticipantMetadataChanged, onAny)
       .on(RoomEvent.ActiveSpeakersChanged, onAny)
-      .on(RoomEvent.Disconnected, () => { onLeft(); });
+      .on(RoomEvent.Disconnected, () => { if (!unmounting.current) onLeft(); });
 
     room.connect(access.url, access.token).then(async () => {
       if (choices.audio) await room.localParticipant.setMicrophoneEnabled(true).catch(() => {});
@@ -102,6 +104,7 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void)
     });
 
     return () => {
+      unmounting.current = true;
       room.disconnect();
       roomRef.current = null;
     };
@@ -315,9 +318,9 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             </div>
             <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="rounded-full p-1.5 text-muted hover:bg-fg/8 hover:text-fg"><X className="size-4" /></button>
           </div>
-          {panel === "chat" && <ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} />}
-          {panel === "people" && <PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} isHost={isHost} meeting={meeting.data} />}
-          {panel === "info" && <InfoPanel meetingId={meetingId} preview={preview} meeting={meeting.data} isHost={isHost} isOrganizer={isOrganizer} onEnded={() => disconnect()} />}
+          {panel === "chat" && <ErrorBoundary compact><ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} /></ErrorBoundary>}
+          {panel === "people" && <ErrorBoundary compact><PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} isHost={isHost} meeting={meeting.data} /></ErrorBoundary>}
+          {panel === "info" && <ErrorBoundary compact><InfoPanel meetingId={meetingId} preview={preview} meeting={meeting.data} isHost={isHost} isOrganizer={isOrganizer} onEnded={() => disconnect()} /></ErrorBoundary>}
         </aside>
       )}
 

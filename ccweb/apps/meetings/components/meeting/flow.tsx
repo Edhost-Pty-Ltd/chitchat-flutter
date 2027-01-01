@@ -97,7 +97,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     }
   }, [phase, mine.data, enterRoom, loadPreview, preview?.invited, preview?.isHost]);
 
-  const requestJoin = async (accessCode: string, displayName?: string) => {
+  const requestJoin = async (accessCode: string, displayName?: string, avatar?: string) => {
     setJoinError(null);
     try {
       // Always fetch a fresh preview first — the user may have just signed in
@@ -114,7 +114,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
       // Everyone else: knock (puts them in the waiting room for the host).
       const { state } = accessCode
         ? await meetingsApi.requestJoin(id, accessCode, displayName)
-        : await meetingsApi.knock(id, displayName);
+        : await meetingsApi.knock(id, displayName, avatar);
       if (state === "admitted") await enterRoom();
       else setPhase("waiting");
     } catch (err) {
@@ -194,6 +194,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
       onJoinInvited={() => void requestJoin("")}
       onRejoin={() => void enterRoom()}
       onRequest={(code, name) => requestJoin(code, name)}
+      onGuest={(name, avatar) => requestJoin("", name, avatar)}
     />
   );
 }

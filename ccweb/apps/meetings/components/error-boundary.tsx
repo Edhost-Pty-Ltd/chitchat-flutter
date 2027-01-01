@@ -2,7 +2,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Logo } from "@chitchat/ui";
 
-interface Props { children: ReactNode; }
+interface Props { children: ReactNode; compact?: boolean; }
 interface State { error: Error | null; }
 
 /**
@@ -25,6 +25,15 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   override render() {
+    if (this.state.error && this.props.compact) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="text-sm text-muted">This panel could not be shown.</p>
+          <button type="button" onClick={() => this.setState({ error: null })}
+            className="rounded-full bg-fg/8 px-4 py-2 text-xs text-fg ring-1 ring-fg/12 hover:bg-fg/14">Try again</button>
+        </div>
+      );
+    }
     if (this.state.error) {
       return (
         <div className="flex min-h-dvh items-center justify-center p-6">

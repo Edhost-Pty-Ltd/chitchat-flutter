@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { FileText, Paperclip, SendHorizontal, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Download, FileText, Maximize2, Paperclip, SendHorizontal, X } from "lucide-react";
 import { errorMessage } from "@chitchat/firebase";
 import { sendChat, sendChatFile, type ChatMessage, type Participant } from "@chitchat/meetings";
 import { cn } from "@chitchat/ui";
@@ -12,6 +13,40 @@ function isImage(fileType?: string) {
   return fileType ? IMAGE_TYPES.some((t) => fileType.startsWith(t.split("/")[0]) && fileType === t) : false;
 }
 
+function isVideo(fileType?: string) {
+  return !!fileType && fileType.startsWith("video/");
+}
+
+/** Full-window viewer for a chat image or video. Esc or a click outside closes it. */
+function Lightbox({ url, name, video, onClose }: { url: string; name?: string; video: boolean; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4" role="dialog" aria-modal="true" aria-label={name ?? "Media preview"} onClick={onClose}>
+      <div className="absolute right-4 top-4 flex gap-2" onClick={(e) => e.stopPropagation()}>
+        <a href={url} download={name} target="_blank" rel="noopener noreferrer" aria-label="Download"
+          className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><Download className="size-5" /></a>
+        <button type="button" onClick={onClose} aria-label="Close"
+          className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><X className="size-5" /></button>
+      </div>
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-full max-w-full items-center justify-center">
+        {video ? (
+          <video src={url} controls autoPlay playsInline className="max-h-[90dvh] max-w-full rounded-lg" />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt={name ?? "Image"} className="max-h-[90dvh] max-w-full rounded-lg object-contain" />
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function ChatPanel({ meetingId, me, messages, canSend }: {
   meetingId: string;
   me: Participant | null;
@@ -21,6 +56,7 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [viewing, setViewing] = useState<{ url: string; name?: string; video: boolean } | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [pendingPreview, setPendingPreview] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -87,6 +123,7 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {viewing && <Lightbox url={viewing.url} name={viewing.name} video={viewing.video} onClose={() => setViewing(null)} />}
       {/* Messages */}
       <div className="scroll-thin flex-1 space-y-2 overflow-y-auto px-4 py-4" aria-live="polite">
         {messages.length === 0 && (
@@ -104,7 +141,8 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
 
               {/* Image preview inline */}
               {m.fileUrl && isImage(m.fileType) ? (
-                <a href={m.fileUrl} target="_blank" rel="noopener noreferrer" className="group relative block max-w-[85%] overflow-hidden rounded-2xl ring-1 ring-fg/10 hover:ring-accent transition">
+                <button type="button" onClick={() => setViewing({ url: m.fileUrl!, name: m.fileName, video: false })} aria-label={`Open ${m.fileName ?? "image"}`}
+                  className="group relative block max-w-[85%] overflow-hidden rounded-2xl ring-1 ring-fg/10 transition hover:ring-accent">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={m.fileUrl}
@@ -115,7 +153,13 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
                   <span className="absolute bottom-0 left-0 right-0 bg-night/60 px-2 py-1 text-[10px] text-white/80 truncate opacity-0 group-hover:opacity-100 transition">
                     {m.fileName}
                   </span>
-                </a>
+                </button>
+              ) : m.fileUrl && isVideo(m.fileType) ? (
+                <div className="relative max-w-[85%] overflow-hidden rounded-2xl ring-1 ring-fg/10">
+                  <video src={m.fileUrl} controls preload="metadata" playsInline className="block max-h-64 w-full bg-black" />
+                  <button type="button" onClick={() => setViewing({ url: m.fileUrl!, name: m.fileName, video: true })} aria-label="View fullscreen"
+                    className="absolute right-2 top-2 rounded-full bg-night/70 p-1.5 text-white hover:bg-night"><Maximize2 className="size-3.5" /></button>
+                </div>
               ) : m.fileUrl ? (
                 /* Non-image file */
                 <a

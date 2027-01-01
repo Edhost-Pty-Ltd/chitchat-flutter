@@ -2,17 +2,17 @@
 import { useEffect, useRef } from "react";
 import { Track, type Participant, type TrackPublication } from "livekit-client";
 import { MicOff, MonitorUp } from "lucide-react";
-import { initials, usePhotoUrl } from "@chitchat/meetings";
+import { GUEST_AVATARS, initials, usePhotoUrl } from "@chitchat/meetings";
 import { cn } from "@chitchat/ui";
 
 export function participantMeta(metadata: string | undefined): {
-  kind: "user" | "guest"; role: string; photoPath: string | null;
+  kind: "user" | "guest"; role: string; photoPath: string | null; avatar: string | null;
 } {
   try {
-    const m = JSON.parse(metadata ?? "{}") as { kind?: string; role?: string; photoPath?: string | null };
-    return { kind: m.kind === "user" ? "user" : "guest", role: m.role ?? "participant", photoPath: m.photoPath ?? null };
+    const m = JSON.parse(metadata ?? "{}") as { kind?: string; role?: string; photoPath?: string | null; avatar?: string | null };
+    return { kind: m.kind === "user" ? "user" : "guest", role: m.role ?? "participant", photoPath: m.photoPath ?? null, avatar: m.avatar ?? null };
   } catch {
-    return { kind: "user", role: "participant", photoPath: null };
+    return { kind: "user", role: "participant", photoPath: null, avatar: null };
   }
 }
 
@@ -32,7 +32,9 @@ export function Tile({ trackRef, large, className, onClick }: {
   const hasVideo = pub && !pub.isMuted && pub.track;
   const name = p.name || p.identity;
   const meta = participantMeta(p.metadata);
-  const photo = usePhotoUrl(meta.kind === "user" && !screen ? meta.photoPath : null);
+  const uploaded = meta.avatar?.startsWith("path:") ? meta.avatar.slice(5) : null;
+  const preset = meta.avatar?.startsWith("preset:") ? GUEST_AVATARS.find((a) => a.id === meta.avatar!.slice(7)) : undefined;
+  const photo = usePhotoUrl(screen ? null : meta.kind === "user" ? meta.photoPath : uploaded);
 
   // mic muted state — read from participant directly
   const micPub = p.getTrackPublication(Track.Source.Microphone);
@@ -74,6 +76,14 @@ export function Tile({ trackRef, large, className, onClick }: {
           {photo ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={photo} alt="" className={cn("rounded-full object-cover ring-4 ring-fg/10", large ? "size-28 sm:size-36" : "size-12 sm:size-14")} />
+          ) : preset ? (
+            <span
+              style={{ backgroundImage: `linear-gradient(135deg, ${preset.from}, ${preset.to})` }}
+              className={cn("flex items-center justify-center rounded-full", large ? "size-24 text-5xl sm:size-28" : "size-12 text-2xl sm:size-14")}
+              aria-hidden
+            >
+              {preset.emoji}
+            </span>
           ) : (
             <span className={cn("flex items-center justify-center rounded-full bg-accent/25 font-semibold text-accent-300", large ? "size-24 text-3xl sm:size-28 sm:text-4xl" : "size-12 text-base sm:size-14 sm:text-lg")}>
               {initials(name)}

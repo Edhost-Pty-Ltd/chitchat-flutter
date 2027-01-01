@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Video, VideoOff, Smartphone } from "lucide-react";
+import { Mic, MicOff, Video, VideoOff, Smartphone, ImagePlus } from "lucide-react";
 import { requestOtp, verifyOtp, signOut, type OtpChallenge, type Session } from "@chitchat/auth";
 import { errorMessage } from "@chitchat/firebase";
-import { initials, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
+import { GUEST_AVATARS, initials, uploadGuestAvatar, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
 import { Badge, Button, Card, Logo, cn } from "@chitchat/ui";
 
 export interface DeviceChoices { audio: boolean; video: boolean; }
@@ -12,7 +12,7 @@ const field = "w-full rounded-2xl bg-ink-800 px-4 py-3 text-sm text-fg ring-1 ri
 
 // ── Lobby ─────────────────────────────────────────────────────────────────────
 
-export function Lobby({ meetingId, preview, session, choices, onChoices, error, notice, onJoinInvited, onRejoin, onRequest }: {
+export function Lobby({ meetingId, preview, session, choices, onChoices, error, notice, onJoinInvited, onRejoin, onRequest, onGuest }: {
   meetingId: string;
   preview: MeetingPreview;
   session: Session;
@@ -23,7 +23,9 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   onJoinInvited: () => void;
   onRejoin: () => void;
   onRequest: (accessCode: string, displayName?: string) => Promise<void>;
+  onGuest: (displayName: string, avatar?: string) => Promise<void>;
 }) {
+  const [guestMode, setGuestMode] = useState(false);
   const isUser = session.status === "user";
   const profile = useProfile(isUser ? session.uid : null);
   const variant = preview.organizerApp === "business" ? "business" : "messenger";
@@ -61,14 +63,35 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
         Ask to join
       </Button>
     );
+  } else if (guestMode) {
+    action = (
+      <GuestForm
+        meetingId={meetingId}
+        uid={session.status === "guest" ? session.uid : null}
+        onBack={() => setGuestMode(false)}
+        onSubmit={onGuest}
+      />
+    );
   } else {
     // Not signed in — show phone OTP form so we can identify them.
     action = (
-      <OtpSignInForm
-        onSignedIn={() => {
-          // onRequest will be called by the useEffect above once isUser becomes true.
-        }}
-      />
+      <div className="space-y-4">
+        <OtpSignInForm
+          onSignedIn={() => {
+            // onRequest will be called by the useEffect above once isUser becomes true.
+          }}
+        />
+        <div className="flex items-center gap-3 text-xs text-muted">
+          <span className="h-px flex-1 bg-fg/10" /> or <span className="h-px flex-1 bg-fg/10" />
+        </div>
+        <button
+          type="button"
+          onClick={() => setGuestMode(true)}
+          className="w-full rounded-2xl bg-fg/8 py-3 text-sm font-semibold text-fg ring-1 ring-fg/12 transition hover:bg-fg/14"
+        >
+          Continue as a guest
+        </button>
+      </div>
     );
   }
 
@@ -258,6 +281,101 @@ function OtpSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
           </button>
         )}
       </div>
+    </form>
+  );
+}
+
+// ── Guest form ────────────────────────────────────────────────────────────────
+function GuestForm({ meetingId, uid, onBack, onSubmit }: {
+  meetingId: string; uid: string | null; onBack: () => void;
+  onSubmit: (displayName: string, avatar?: string) => Promise<void>;
+}) {
+  const [first, setFirst] = useState("");
+  const [last, setLast] = useState("");
+  const [presetId, setPresetId] = useState<string>(GUEST_AVATARS[0]!.id);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const pick = (f: File | undefined) => {
+    if (!f) return;
+    if (!f.type.startsWith("image/") || f.size > 2 * 1024 * 1024) {
+      setErr("Choose an image smaller than 2 MB.");
+      return;
+    }
+    setErr(null);
+    if (preview) URL.revokeObjectURL(preview);
+    setFile(f);
+    setPreview(URL.createObjectURL(f));
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      let avatar = `preset:${presetId}`;
+      if (file && uid) avatar = await uploadGuestAvatar(meetingId, uid, file);
+      await onSubmit(`${first.trim()} ${last.trim()}`.trim(), avatar);
+    } catch (e2) {
+      setErr(errorMessage(e2, "Could not join. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div className="grid grid-cols-2 gap-3">
+        <input className={field} placeholder="First name" value={first} onChange={(e) => setFirst(e.target.value)}
+          maxLength={30} autoComplete="given-name" required autoFocus aria-label="First name" />
+        <input className={field} placeholder="Surname" value={last} onChange={(e) => setLast(e.target.value)}
+          maxLength={29} autoComplete="family-name" required aria-label="Surname" />
+      </div>
+      <div>
+        <p className="mb-2 text-xs text-muted">Pick an avatar or upload your own</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {GUEST_AVATARS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => { setPresetId(a.id); setFile(null); }}
+              aria-label={`Avatar ${a.id}`}
+              aria-pressed={!file && presetId === a.id}
+              style={{ backgroundImage: `linear-gradient(135deg, ${a.from}, ${a.to})` }}
+              className={cn("flex size-11 items-center justify-center rounded-full text-xl transition",
+                !file && presetId === a.id ? "ring-2 ring-accent ring-offset-2 ring-offset-ink-900" : "opacity-80 hover:opacity-100")}
+            >
+              {a.emoji}
+            </button>
+          ))}
+          {uid && (
+            <label
+              className={cn("flex size-11 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-fg/8 text-muted ring-1 ring-fg/15 hover:text-fg",
+                file && "ring-2 ring-accent")}
+              title="Upload your own"
+            >
+              {preview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={preview} alt="Your avatar" className="size-full object-cover" />
+              ) : (
+                <ImagePlus className="size-5" aria-hidden />
+              )}
+              <input type="file" accept="image/*" className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+            </label>
+          )}
+        </div>
+      </div>
+      {err && <p className="text-sm text-danger" role="alert">{err}</p>}
+      <button
+        type="submit"
+        disabled={busy || !first.trim() || !last.trim()}
+        className="w-full rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
+      >
+        {busy ? "Asking to join…" : "Ask to join"}
+      </button>
+      <button type="button" onClick={onBack} className="w-full text-xs text-muted hover:text-fg">
+        ← Sign in with my phone number instead
+      </button>
     </form>
   );
 }
