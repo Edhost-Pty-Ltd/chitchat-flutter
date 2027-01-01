@@ -91,8 +91,13 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
   const requestJoin = async (accessCode: string, displayName?: string) => {
     setJoinError(null);
     try {
-      // Empty code = phone-lookup path: use knockMeeting which bypasses
-      // guestAccess and puts the person in the waiting room for the host.
+      // Invited ChitChat user (organizer or invitee): go straight to joinRoom.
+      // The server admits invitees on the spot in joinMeetingRoom.
+      if (!accessCode && (preview?.invited || preview?.isHost)) {
+        await enterRoom();
+        return;
+      }
+      // Empty code = phone-lookup path: knock into waiting room.
       const { state } = accessCode
         ? await meetingsApi.requestJoin(id, accessCode, displayName)
         : await meetingsApi.knock(id, displayName);
