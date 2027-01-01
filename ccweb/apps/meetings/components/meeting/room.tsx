@@ -43,11 +43,13 @@ export interface RoomEvents {
   onLeft: (name: string) => void;
   onConnection: (state: "reconnecting" | "reconnected") => void;
   onReaction: (emoji: string, name: string, mine: boolean) => void;
+  onMutedByHost: () => void;
 }
 const REACTION_TOPIC = "reaction";
 function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void, events: RoomEvents) {
   const roomRef = useRef<Room | null>(null);
   const eventsRef = useRef(events);
+  const selfMuting = useRef(false);
   eventsRef.current = events;
   const unmounting = useRef(false);
   const [state, setState] = useState<RoomState>({
@@ -105,7 +107,10 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
       .on(RoomEvent.TrackUnpublished, onAny)
       .on(RoomEvent.TrackSubscribed, onAny)
       .on(RoomEvent.TrackUnsubscribed, onAny)
-      .on(RoomEvent.TrackMuted, onAny)
+      .on(RoomEvent.TrackMuted, (pub, p) => {
+        onAny();
+        if (p.isLocal && pub.source === Track.Source.Microphone && !selfMuting.current) eventsRef.current.onMutedByHost();
+      })
       .on(RoomEvent.TrackUnmuted, onAny)
       .on(RoomEvent.LocalTrackPublished, onAny)
       .on(RoomEvent.LocalTrackUnpublished, onAny)
@@ -133,7 +138,9 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
     const room = roomRef.current;
     if (!room) return;
     try {
+      selfMuting.current = true;
       await room.localParticipant.setMicrophoneEnabled(!room.localParticipant.isMicrophoneEnabled);
+      setTimeout(() => { selfMuting.current = false; }, 500);
       sync(room);
     } catch { /* camera/mic blocked */ }
   }, [sync]);
@@ -224,6 +231,7 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction } = useRoom(access, choices, onLeft, {
     onJoined: (name) => { sounds.join(); toast(`${name} joined`, "join"); },
     onLeft: (name) => { sounds.leave(); toast(`${name} left`); },
+    onMutedByHost: () => toast("A host muted you. Tap the mic to unmute."),
     onConnection: (c) => {
       if (c === "reconnecting") { setOffline(true); sounds.offline(); }
       else { setOffline(false); sounds.online(); toast("You're back online", "join"); }
@@ -287,6 +295,10 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const { shown, more } = visibleTiles(others, 6);
 
   const online = useMemo(() => new Set(state.participants.map((p) => p.identity)), [state.participants]);
+  const micOn = useMemo(() => new Set(state.participants.filter((p) => {
+    const mic = p.getTrackPublication(Track.Source.Microphone);
+    return !!mic && !mic.isMuted;
+  }).map((p) => p.identity)), [state.participants]);
   const waiting = people.data.filter((p) => p.state === "waiting");
   // New message from someone else: sound, plus a toast when the chat is closed.
   const lastChatId = useRef<string | null | undefined>(undefined);
@@ -392,7 +404,7 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="rounded-full p-1.5 text-muted hover:bg-fg/8 hover:text-fg"><X className="size-4" /></button>
           </div>
           {panel === "chat" && <ErrorBoundary compact><ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} /></ErrorBoundary>}
-          {panel === "people" && <ErrorBoundary compact><PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} isHost={isHost} meeting={meeting.data} /></ErrorBoundary>}
+          {panel === "people" && <ErrorBoundary compact><PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} micOn={micOn} isHost={isHost} meeting={meeting.data} /></ErrorBoundary>}
           {panel === "info" && <ErrorBoundary compact><InfoPanel meetingId={meetingId} preview={preview} meeting={meeting.data} isHost={isHost} isOrganizer={isOrganizer} onEnded={() => disconnect()} /></ErrorBoundary>}
         </aside>
       )}

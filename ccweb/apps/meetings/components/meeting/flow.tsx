@@ -155,9 +155,14 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     );
   }
   if (phase === "left") {
+    const removed = preview.myState === "removed";
     return (
-      <FullScreenMessage title="You left the meeting" body={preview.title}>
-        <Button onClick={() => void enterRoom()}>Rejoin</Button>
+      <FullScreenMessage
+        title={removed ? "A host removed you from the meeting" : "You left the meeting"}
+        body={removed ? `You can ask to join "${preview.title}" again. A host will let you back in.` : preview.title}
+      >
+        <Button onClick={() => void (removed ? requestJoin("") : enterRoom())}>{removed ? "Ask to rejoin" : "Rejoin"}</Button>
+        {joinError && <p className="w-full text-center text-sm text-danger" role="alert">{joinError}</p>}
         <Link href="/" className="rounded-full bg-fg/8 px-5 py-2.5 text-sm text-fg ring-1 ring-fg/12">Home</Link>
       </FullScreenMessage>
     );

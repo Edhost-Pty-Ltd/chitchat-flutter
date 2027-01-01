@@ -1,20 +1,24 @@
 "use client";
 import { useState } from "react";
-import { Check, Crown, UserMinus, X } from "lucide-react";
+import { Check, Crown, Mic, MicOff, UserMinus, X } from "lucide-react";
 import { errorMessage } from "@chitchat/firebase";
 import { initials, meetingsApi, type Meeting, type Participant } from "@chitchat/meetings";
 import { cn } from "@chitchat/ui";
 
-export function PeoplePanel({ meetingId, me, people, online, isHost, meeting }: {
+export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meeting }: {
   meetingId: string;
   me: Participant | null;
   people: Participant[];
   online: Set<string>;
+  /** Identities whose microphone is live right now. */
+  micOn: Set<string>;
   isHost: boolean;
   /** Invitees and hosts can read it; guests cannot. */
   meeting: Meeting | null;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<Participant | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const run = async (fn: () => Promise<unknown>) => {
     setError(null);
     try { await fn(); } catch (err) { setError(errorMessage(err)); }
@@ -26,6 +30,26 @@ export function PeoplePanel({ meetingId, me, people, online, isHost, meeting }: 
   return (
     <div className="scroll-thin flex-1 space-y-6 overflow-y-auto p-4">
       {error && <p className="text-xs text-danger" role="alert">{error}</p>}
+      {notice && <p className="text-xs text-success" role="status">{notice}</p>}
+      {confirmRemove && (
+        <div role="alertdialog" aria-modal="true" aria-labelledby="rm-title"
+          className="animate-toast-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setConfirmRemove(null)}>
+          <div className="w-full max-w-sm rounded-panel bg-ink-900 p-6 ring-1 ring-fg/10" onClick={(e) => e.stopPropagation()}>
+            <h2 id="rm-title" className="text-base font-semibold text-fg">Remove {confirmRemove.displayName}?</h2>
+            <p className="mt-2 text-sm text-muted">
+              They will be taken out of the meeting. They can ask to rejoin, and you decide whether to let them back in.
+            </p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" autoFocus onClick={() => setConfirmRemove(null)}
+                className="rounded-full bg-fg/8 px-4 py-2 text-sm text-fg ring-1 ring-fg/12 hover:bg-fg/14">Cancel</button>
+              <button type="button"
+                onClick={() => { const p = confirmRemove; setConfirmRemove(null); void run(() => meetingsApi.remove(meetingId, p.id)); }}
+                className="rounded-full bg-danger px-4 py-2 text-sm font-medium text-white hover:brightness-110">Remove</button>
+            </div>
+          </div>
+        </div>
+      )}
       {isHost && waiting.length > 0 && (
         <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-warning">Waiting ({waiting.length})</h3>
@@ -40,7 +64,20 @@ export function PeoplePanel({ meetingId, me, people, online, isHost, meeting }: 
         </section>
       )}
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">In this meeting ({inside.filter((p) => online.has(p.uid)).length} online)</h3>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">In this meeting ({inside.filter((p) => online.has(p.uid)).length} online)</h3>
+          {isHost && (
+            <button type="button"
+              onClick={() => void run(async () => {
+                const r = await meetingsApi.muteAll(meetingId);
+                setNotice(r.muted > 0 ? `Muted ${r.muted} ${r.muted === 1 ? "person" : "people"}` : "Everyone is already muted");
+                setTimeout(() => setNotice(null), 2500);
+              })}
+              className="inline-flex items-center gap-1.5 rounded-full bg-fg/8 px-3 py-1.5 text-xs text-fg ring-1 ring-fg/12 hover:bg-fg/14">
+              <MicOff className="size-3.5" aria-hidden /> Mute all
+            </button>
+          )}
+        </div>
         <ul className="space-y-2">
           {inside.map((p) => (
             <Row key={p.id} p={p} online={online.has(p.uid)} me={p.uid === me?.uid}>
@@ -51,8 +88,15 @@ export function PeoplePanel({ meetingId, me, people, online, isHost, meeting }: 
                   onClick={() => run(() => meetingsApi.setHost(meetingId, p.id, p.role !== "host"))}
                 ><Crown className="size-4" /></IconBtn>
               )}
+              {isHost && p.uid !== me?.uid && online.has(p.uid) && (
+                micOn.has(p.uid) ? (
+                  <IconBtn label={`Mute ${p.displayName}`} onClick={() => run(() => meetingsApi.mute(meetingId, p.id))}><Mic className="size-4" /></IconBtn>
+                ) : (
+                  <span title="Muted" aria-label={`${p.displayName} is muted`} className="flex size-8 items-center justify-center text-danger"><MicOff className="size-4" /></span>
+                )
+              )}
               {isHost && p.uid !== me?.uid && p.uid !== organizerId && p.role !== "host" && (
-                <IconBtn label={`Remove ${p.displayName}`} className="hover:bg-danger/20 hover:text-danger" onClick={() => run(() => meetingsApi.remove(meetingId, p.id))}><UserMinus className="size-4" /></IconBtn>
+                <IconBtn label={`Remove ${p.displayName}`} className="hover:bg-danger/20 hover:text-danger" onClick={() => setConfirmRemove(p)}><UserMinus className="size-4" /></IconBtn>
               )}
             </Row>
           ))}

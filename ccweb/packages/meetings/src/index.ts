@@ -46,6 +46,8 @@ export const meetingsApi = {
   respond: (meetingId: string, participantId: string, admit: boolean) =>
     call('respondToJoinRequest', { meetingId, participantId, admit }),
   remove: (meetingId: string, participantId: string) => call('removeMeetingParticipant', { meetingId, participantId }),
+  mute: (meetingId: string, participantId: string) => call('muteMeetingParticipant', { meetingId, participantId }),
+  muteAll: (meetingId: string) => call<{ meetingId: string }, { muted: number }>('muteAllMeetingParticipants', { meetingId }),
   settings: (meetingId: string, s: { locked?: boolean; guestAccess?: boolean; rotateAccessCode?: boolean }) =>
     call('updateMeetingSettings', { meetingId, ...s }),
   setHost: (meetingId: string, participantId: string, host: boolean) => call('setMeetingHost', { meetingId, participantId, host }),

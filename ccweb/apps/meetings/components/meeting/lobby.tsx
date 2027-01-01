@@ -47,7 +47,12 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   if (preview.myState === "denied") {
     action = <StatusNote>A host declined your request to join.</StatusNote>;
   } else if (preview.myState === "removed") {
-    action = <StatusNote>A host removed you from this meeting.</StatusNote>;
+    action = (
+      <div className="space-y-3">
+        <StatusNote>A host removed you from this meeting. You can ask to join again.</StatusNote>
+        <Button className="w-full" onClick={() => void onRequest("", undefined)}>Ask to rejoin</Button>
+      </div>
+    );
   } else if (preview.myState === "admitted" || preview.invited) {
     action = (
       <Button className="w-full" onClick={preview.myState === "admitted" ? onRejoin : onJoinInvited}>
