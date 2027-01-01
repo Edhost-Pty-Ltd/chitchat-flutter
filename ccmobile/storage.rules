@@ -54,6 +54,13 @@ service firebase.storage {
       allow read: if signedIn();
       allow create: if signedIn() && upload(2, 'image/.*');
     }
+    // Meeting chat file attachments (sendChatFile in meetings/src/index.ts).
+    // Any session (including anonymous guest sessions) may upload and read —
+    // the meeting lobby already gate-keeps who can even reach the chat.
+    match /meetings/{meetingId}/chat/{file} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && upload(25, '.*');
+    }
     // Stickers: only the owner writes (image or muted clip, up to 20 MB, the
     // same as StickerRepository.maxBytes). Any signed-in user can read them,
     // as with chat media, because a sticker sent in a chat is shown to its
