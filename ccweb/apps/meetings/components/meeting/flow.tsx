@@ -58,10 +58,13 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
   }, [session.status, uid, urlSignIn, loadPreview]);
 
   // Reloaded the page while waiting: go back to the waiting room.
+  // If we are now invited/host (signed in after knocking), enter immediately.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the server state
-    if (preview?.myState === "waiting") setPhase((p) => (p === "lobby" ? "waiting" : p));
-  }, [preview?.myState]);
+    if (preview?.myState === "waiting" && !preview?.invited && !preview?.isHost) {
+      setPhase((p) => (p === "lobby" ? "waiting" : p));
+    }
+  }, [preview?.myState, preview?.invited, preview?.isHost]);
 
   const enterRoom = useCallback(async () => {
     setPhase("connecting");
@@ -78,6 +81,12 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
 
   // Waiting room: my participants row changes when a host decides.
   useEffect(() => {
+    // If the preview re-fetched and we are now the host/invitee while waiting,
+    // enter the room immediately — organizers should never wait for themselves.
+    if ((preview?.invited || preview?.isHost) && phase === "waiting") {
+      void enterRoom();
+      return;
+    }
     if (phase !== "waiting" || !mine.data) return;
     if (mine.data.state === "admitted") {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- the host admitted us
@@ -86,7 +95,7 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
       setPhase("lobby");
       void loadPreview();
     }
-  }, [phase, mine.data, enterRoom, loadPreview]);
+  }, [phase, mine.data, enterRoom, loadPreview, preview?.invited, preview?.isHost]);
 
   const requestJoin = async (accessCode: string, displayName?: string) => {
     setJoinError(null);
@@ -94,6 +103,14 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
       // Invited ChitChat user (organizer or invitee): go straight to joinRoom.
       // The server admits invitees on the spot in joinMeetingRoom.
       if (!accessCode && (preview?.invited || preview?.isHost)) {
+        await enterRoom();
+        return;
+      }
+      // Re-fetch preview to check if signing in made us the host.
+      // (user signed in via OTP while on the lobby page)
+      const fresh = await meetingsApi.preview(id);
+      if (fresh.invited || fresh.isHost) {
+        setPreview(fresh);
         await enterRoom();
         return;
       }
@@ -155,6 +172,15 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
         body={phase === "waiting" ? `You asked to join "${preview.title}". A host will let you in soon.` : preview.title}
       >
         <Loader2 className="size-6 animate-spin text-accent" aria-hidden />
+        {phase === "waiting" && (
+          <button
+            type="button"
+            onClick={() => void requestJoin("")}
+            className="mt-2 rounded-full bg-fg/8 px-5 py-2 text-sm text-fg ring-1 ring-fg/12 hover:bg-fg/14"
+          >
+            Try joining again
+          </button>
+        )}
       </FullScreenMessage>
     );
   }
