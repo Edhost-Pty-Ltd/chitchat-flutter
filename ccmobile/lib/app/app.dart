@@ -28,6 +28,7 @@ import '../features/calls/providers/call_controller.dart';
 import '../features/calls/services/incoming_calls.dart';
 import '../features/calls/widgets/floating_call.dart';
 import '../features/calendar/data/calendar_chat.dart';
+import '../features/auth/data/alerts_chat.dart';
 import '../core/widgets/keyboard_swipe_dismiss.dart';
 import '../features/business/data/business_plan.dart';
 import '../features/chats/data/chat_archive.dart';
@@ -79,6 +80,8 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
     ref.read(callPipProvider).start();
     // The ChitChat Calendar chat, and reminders kept on the server for it.
     ref.read(calendarChatProvider).start();
+    // The ChitChat Alerts chat: OTP codes and security notifications.
+    ref.read(alertsChatProvider).start();
     ref.read(incomingShareWatcherProvider).start();
     // Keep Android Sharing Shortcuts and iOS donations in sync with the inbox.
     ref.listenManual(shortcutSyncProvider, (_, _) {}, fireImmediately: true);

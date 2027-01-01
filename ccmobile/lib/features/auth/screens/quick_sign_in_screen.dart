@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/brand_config.dart';
 import '../../../core/errors/app_exception.dart';
+import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/routing/routes.dart';
 import '../../../core/storage/local_prefs.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -36,7 +37,11 @@ const List<_Feature> _businessFeatures = [
     color: Color(0xFFA78BFA),
   ),
   (icon: Icons.donut_large_rounded, label: 'Status', color: Color(0xFFFCD34D)),
-  (icon: Icons.verified_user_rounded, label: 'Face Login', color: Color(0xFF67E8F9)),
+  (
+    icon: Icons.verified_user_rounded,
+    label: 'Face Login',
+    color: Color(0xFF67E8F9),
+  ),
   (icon: Icons.notifications_rounded, label: 'Push', color: Color(0xFFFCA5A5)),
 ];
 const List<_Feature> _messengerFeatures = [
@@ -50,7 +55,11 @@ const List<_Feature> _messengerFeatures = [
     color: Color(0xFFA78BFA),
   ),
   (icon: Icons.people_rounded, label: 'Contacts', color: Color(0xFF6EE7B7)),
-  (icon: Icons.verified_user_rounded, label: 'Face Login', color: Color(0xFF67E8F9)),
+  (
+    icon: Icons.verified_user_rounded,
+    label: 'Face Login',
+    color: Color(0xFF67E8F9),
+  ),
   (icon: Icons.notifications_rounded, label: 'Push', color: Color(0xFFFCA5A5)),
 ];
 
@@ -123,11 +132,23 @@ class _QuickSignInScreenState extends ConsumerState<QuickSignInScreen>
       _error = null;
     });
     try {
-      final challenge = await ref
-          .read(authRepositoryProvider)
-          .requestOtp(number);
-      ref.read(pendingOtpProvider.notifier).set(challenge);
-      if (mounted) context.push(Routes.otp);
+      final auth = ref.read(authRepositoryProvider);
+      final currentUser = ref.read(firebaseAuthProvider).currentUser;
+      // If the user is already signed in (same or other app) with this number,
+      // switch apps directly — no OTP needed.
+      final isAlreadySignedIn =
+          currentUser != null &&
+          !currentUser.isAnonymous &&
+          ref.read(localPrefsProvider).lastAppForNumber(number) != null;
+      if (isAlreadySignedIn) {
+        await auth.switchApp();
+        // The router watches session state and navigates automatically —
+        // to profile setup if new, to chats if existing account.
+      } else {
+        final challenge = await auth.requestOtp(number);
+        ref.read(pendingOtpProvider.notifier).set(challenge);
+        if (mounted) context.push(Routes.otp);
+      }
     } on AppException catch (e) {
       HapticFeedback.heavyImpact();
       setState(
@@ -364,8 +385,12 @@ class _QuickSignInScreenState extends ConsumerState<QuickSignInScreen>
                             _rise(
                               0.68,
                               TextButton.icon(
-                                onPressed: _sending ? null : () => context.push(Routes.linkThisDevice),
-                                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                                onPressed: _sending
+                                    ? null
+                                    : () => context.push(Routes.linkThisDevice),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                ),
                                 icon: const Icon(Icons.qr_code_2_rounded),
                                 label: const Text('Link as Companion Device'),
                               ),

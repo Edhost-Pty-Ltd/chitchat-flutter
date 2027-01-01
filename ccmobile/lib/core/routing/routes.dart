@@ -10,6 +10,7 @@ abstract final class Routes {
   static const start = '/start';
   static const signIn = '/sign-in';
   static const otp = '/verify';
+  static const otpCode = '/otp-code';
   static const setupProfile = '/setup-profile';
 
   /// Login face check after the OTP (RN FaceEnrollment, recovery mode).

@@ -26,8 +26,20 @@ export async function devicesFor(uids: string[]): Promise<DeviceRow[]> {
   const rows: DeviceRow[] = [];
   await Promise.all(
     uids.map(async (uid) => {
+      // Read the user's activeApp so we only push to the app they're signed
+      // into right now — both Messenger and Business share one uid but the
+      // user is only active in one at a time.
+      const userSnap = await db.collection('users').doc(uid).get();
+      const activeApp = (userSnap.get('activeApp') as string | undefined) ?? null;
       const snap = await db.collection(`users/${uid}/devices`).get();
-      snap.forEach((d) => rows.push({ id: d.id, uid, ...(d.data() as Omit<DeviceRow, 'id' | 'uid'>) }));
+      snap.forEach((d) => {
+        const row = { id: d.id, uid, ...(d.data() as Omit<DeviceRow, 'id' | 'uid'>) };
+        // Only include devices for the app the user is currently signed into.
+        // Fall back to all devices when activeApp is not set (legacy accounts).
+        if (!activeApp || row.app === activeApp) {
+          rows.push(row);
+        }
+      });
     }),
   );
   return rows;

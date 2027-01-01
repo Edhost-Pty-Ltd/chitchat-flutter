@@ -15,8 +15,10 @@ import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/reaction_overlay.dart';
 import '../../chats/data/chat_repository.dart';
 import '../../chats/widgets/chat_wallpaper.dart';
-import '../../../core/routing/routes.dart';
+import '../../../core/firebase/session_claims.dart' show isCompanionProvider;
 import '../../../core/firebase/firebase_providers.dart';
+import '../../../core/routing/routes.dart';
+import '../widgets/call_switch_modal.dart';
 import '../data/call_data_mode.dart';
 import '../providers/call_controller.dart';
 import '../widgets/call_grid.dart';
@@ -889,6 +891,7 @@ class _TopBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = ref.read(callControllerProvider.notifier);
+    final isCompanion = ref.watch(isCompanionProvider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.md, Gap.sm, Gap.md, 0),
       child: Row(
@@ -915,6 +918,17 @@ class _TopBar extends ConsumerWidget {
                 ),
                 const SizedBox(height: 2),
                 _CallStatus(session: session),
+                // Show "Switch to this device" when on companion or phone
+                // and the call is connected/ringing on another device.
+                if (session.phase == CallPhase.connected ||
+                    session.phase == CallPhase.connecting)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _SwitchDeviceButton(
+                      session: session,
+                      isCompanion: isCompanion,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -2038,6 +2052,77 @@ class _NoiseSheet extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Switch device button ──────────────────────────────────────────────────────
+
+/// Shown in the call top bar when the user is on a companion device (or their
+/// primary phone while a companion is active). Tapping it shows the animated
+/// confirmation modal and then moves the call to this device.
+class _SwitchDeviceButton extends ConsumerWidget {
+  const _SwitchDeviceButton({required this.session, required this.isCompanion});
+  final CallSession session;
+  final bool isCompanion;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = ref.read(callControllerProvider.notifier);
+    // Label changes depending on which device we're on.
+    final label = isCompanion ? 'Switch to this device' : 'Move call here';
+    final icon = isCompanion ? Icons.smartphone_rounded : Icons.devices_rounded;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.elasticOut,
+      builder: (ctx, v, child) => Transform.scale(scale: v, child: child),
+      child: GestureDetector(
+        onTap: () async {
+          final confirmed = await showCallSwitchModal(
+            context,
+            otherName: session.otherName,
+            otherPhotoPath: session.otherPhotoPath,
+            fromCompanion: isCompanion,
+          );
+          if (confirmed && context.mounted) {
+            await c.switchToThisDevice(context);
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF6C63FF), Color(0xFF4ECDC4)],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF6C63FF).withValues(alpha: 0.4),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: Colors.white),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

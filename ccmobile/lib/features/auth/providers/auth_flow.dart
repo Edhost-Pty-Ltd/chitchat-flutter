@@ -9,7 +9,21 @@ class PendingOtp extends Notifier<OtpChallenge?> {
   void set(OtpChallenge? value) => state = value;
 }
 
-final pendingOtpProvider = NotifierProvider<PendingOtp, OtpChallenge?>(PendingOtp.new);
+final pendingOtpProvider = NotifierProvider<PendingOtp, OtpChallenge?>(
+  PendingOtp.new,
+);
+
+/// A code delivered via push notification that the OTP screen should auto-fill.
+class PendingOtpCode extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String? code) => state = code;
+  void clear() => state = null;
+}
+
+final pendingOtpCodeProvider = NotifierProvider<PendingOtpCode, String?>(
+  PendingOtpCode.new,
+);
 
 /// Whether this install has accepted the current terms (drives Welcome).
 class TermsAccepted extends Notifier<bool> {

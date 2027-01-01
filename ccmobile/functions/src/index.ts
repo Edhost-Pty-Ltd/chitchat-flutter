@@ -5,7 +5,8 @@ import { setGlobalOptions } from 'firebase-functions/v2';
 
 setGlobalOptions({ maxInstances: 50, memory: '256MiB' });
 
-export { requestOtp, verifyOtp, confirmNumberChange } from './auth/auth.controller';
+export { requestOtp, verifyOtp, confirmNumberChange, switchApp } from './auth/auth.controller';
+export { openAlertsChat } from './auth/alerts_bot';
 export { confirmFaceVerification } from './auth/face.service';
 export {
   createDeviceLink,

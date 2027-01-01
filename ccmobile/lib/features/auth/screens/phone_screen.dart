@@ -27,7 +27,9 @@ class PhoneScreen extends ConsumerStatefulWidget {
 
 class _PhoneScreenState extends ConsumerState<PhoneScreen> {
   final _controller = TextEditingController();
-  late Country _country = countryByCode(ref.read(localPrefsProvider).lastCountry ?? kDefaultCountryCode);
+  late Country _country = countryByCode(
+    ref.read(localPrefsProvider).lastCountry ?? kDefaultCountryCode,
+  );
   bool _sending = false;
   String? _error;
   late bool _useDifferent = widget.newNumber;
@@ -49,7 +51,11 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
       ref.read(pendingOtpProvider.notifier).set(challenge);
       if (mounted) context.push(Routes.otp);
     } on AppException catch (e) {
-      setState(() => _error = e.retryAfterSeconds != null ? 'Please wait ${e.retryAfterSeconds}s before requesting another code.' : e.message);
+      setState(
+        () => _error = e.retryAfterSeconds != null
+            ? 'Please wait ${e.retryAfterSeconds}s before requesting another code.'
+            : e.message,
+      );
     } catch (e) {
       setState(() => _error = AppException.from(e).message);
     } finally {
@@ -80,13 +86,18 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
           child: ListView(
             children: [
               Gap.h8,
-              Text(showKnown ? 'Welcome back' : 'Enter your phone number', style: theme.textTheme.headlineSmall),
+              Text(
+                showKnown ? 'Welcome back' : 'Enter your phone number',
+                style: theme.textTheme.headlineSmall,
+              ),
               Gap.h8,
               Text(
                 showKnown
                     ? 'Continue with a number you used on this phone before.'
-                    : '${brand.appName} will send you an SMS with a 6-digit code to verify your number.',
-                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    : '${brand.appName} will send a 6-digit code to your ChitChat app. It expires in 5 minutes.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
               Gap.h24,
               if (showKnown) ...[
@@ -101,14 +112,25 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                         ),
                         title: Text(prettyPhone(number)),
                         subtitle: const Text('Tap to get a code'),
-                        trailing: _sending ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator.adaptive(strokeWidth: 2)) : const Icon(Icons.chevron_right),
+                        trailing: _sending
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator.adaptive(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.chevron_right),
                         onTap: _sending ? null : () => _send(number),
                       ),
                     ),
                   ),
                 if (_error != null) _ErrorText(_error!),
                 Gap.h8,
-                TextButton(onPressed: () => setState(() => _useDifferent = true), child: const Text('Use a different number')),
+                TextButton(
+                  onPressed: () => setState(() => _useDifferent = true),
+                  child: const Text('Use a different number'),
+                ),
               ] else ...[
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -116,19 +138,33 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                     InkWell(
                       borderRadius: BorderRadius.circular(Radii.md),
                       onTap: () async {
-                        final c = await pickCountry(context, selected: _country);
+                        final c = await pickCountry(
+                          context,
+                          selected: _country,
+                        );
                         if (c != null) setState(() => _country = c);
                       },
                       child: Container(
                         height: 52,
                         padding: const EdgeInsets.symmetric(horizontal: Gap.md),
-                        decoration: BoxDecoration(color: theme.inputDecorationTheme.fillColor, borderRadius: BorderRadius.circular(Radii.md)),
-                        child: Row(children: [
-                          Text(_country.flag, style: const TextStyle(fontSize: 22)),
-                          Gap.w8,
-                          Text('+${_country.dial}', style: theme.textTheme.titleMedium),
-                          const Icon(Icons.arrow_drop_down),
-                        ]),
+                        decoration: BoxDecoration(
+                          color: theme.inputDecorationTheme.fillColor,
+                          borderRadius: BorderRadius.circular(Radii.md),
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              _country.flag,
+                              style: const TextStyle(fontSize: 22),
+                            ),
+                            Gap.w8,
+                            Text(
+                              '+${_country.dial}',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            const Icon(Icons.arrow_drop_down),
+                          ],
+                        ),
                       ),
                     ),
                     Gap.w8,
@@ -138,27 +174,57 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                         autofocus: true,
                         keyboardType: TextInputType.phone,
                         textInputAction: TextInputAction.done,
-                        autofillHints: const [AutofillHints.telephoneNumberNational],
-                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d\s]')), LengthLimitingTextInputFormatter(16)],
-                        decoration: InputDecoration(hintText: 'Phone number', errorText: _error),
+                        autofillHints: const [
+                          AutofillHints.telephoneNumberNational,
+                        ],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d\s]')),
+                          LengthLimitingTextInputFormatter(16),
+                        ],
+                        decoration: InputDecoration(
+                          hintText: 'Phone number',
+                          errorText: _error,
+                        ),
                         onSubmitted: (_) => _submit(),
                       ),
                     ),
                   ],
                 ),
                 Gap.h8,
-                Text(_country.name, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                Text(
+                  _country.name,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
                 Gap.h32,
                 FilledButton(
                   onPressed: _sending ? null : _submit,
-                  child: _sending ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator.adaptive(strokeWidth: 2.4, valueColor: AlwaysStoppedAnimation<Color>(Colors.white))) : const Text('Send code'),
+                  child: _sending
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator.adaptive(
+                            strokeWidth: 2.4,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              Colors.white,
+                            ),
+                          ),
+                        )
+                      : const Text('Send code'),
                 ),
-                if (known.isNotEmpty) TextButton(onPressed: () => setState(() => _useDifferent = false), child: const Text('Back to saved numbers')),
+                if (known.isNotEmpty)
+                  TextButton(
+                    onPressed: () => setState(() => _useDifferent = false),
+                    child: const Text('Back to saved numbers'),
+                  ),
                 Gap.h16,
                 Text(
-                  'Carrier SMS charges may apply.',
+                  'The code appears as a ChitChat notification. Valid for 5 minutes.',
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ],
@@ -174,7 +240,10 @@ class _ErrorText extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: Gap.sm),
-        child: Text(text, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      );
+    padding: const EdgeInsets.symmetric(vertical: Gap.sm),
+    child: Text(
+      text,
+      style: TextStyle(color: Theme.of(context).colorScheme.error),
+    ),
+  );
 }

@@ -21,6 +21,7 @@ import '../../../core/device/device_identity.dart';
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/routing/routes.dart';
 import '../../../core/storage/local_prefs.dart';
+import '../../auth/providers/auth_flow.dart';
 import '../../calls/providers/call_controller.dart';
 import '../../calls/services/caller_label.dart';
 import '../widgets/in_app_banner.dart';
@@ -188,7 +189,9 @@ Future<void> handleCallPush(Map<String, dynamic> data) async {
       ),
       ios: IOSParams(
         // The plain number or name in the Phone app's Recents (see CallKitHandle).
-        handleType: CallKitHandle.typeOf(phone?.isNotEmpty == true ? phone! : label),
+        handleType: CallKitHandle.typeOf(
+          phone?.isNotEmpty == true ? phone! : label,
+        ),
         normalHandle: 1,
         supportsVideo: true,
         // Call waiting: "Hold & Accept" while on another call.
@@ -431,6 +434,14 @@ class PushService {
       await handleCallPush(data);
       return;
     }
+    // OTP code delivered via push: auto-fill into the OTP screen if it's open.
+    if (data['type'] == 'otp') {
+      final code = data['code'] as String?;
+      if (code != null && code.length == 6) {
+        ref.read(pendingOtpCodeProvider.notifier).set(code);
+      }
+      return; // no banner needed
+    }
     _showInApp(data, title: m.notification?.title, body: m.notification?.body);
   }
 
@@ -482,6 +493,14 @@ class PushService {
   void _openData(Map<String, dynamic> data) {
     final router = ref.read(goRouterProvider);
     final chatId = data['chatId'] as String?;
+    // OTP code tapped from background/terminated: set it so the OTP screen auto-fills.
+    if (data['type'] == 'otp') {
+      final code = data['code'] as String?;
+      if (code != null && code.length == 6) {
+        ref.read(pendingOtpCodeProvider.notifier).set(code);
+      }
+      return;
+    }
     switch (data['type']) {
       case 'message':
       case 'reaction':

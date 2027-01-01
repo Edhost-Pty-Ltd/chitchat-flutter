@@ -375,6 +375,16 @@ class CallController extends Notifier<CallSession?> {
     }
   }
 
+  /// Switch the active call from the other device to this one.
+  /// Shows a confirmation modal first (handled in the UI). On confirm,
+  /// rejoins the same call on this device — `joinOngoing` gets a fresh
+  /// LiveKit token and the other device is disconnected from the room.
+  Future<void> switchToThisDevice(BuildContext context) async {
+    final s = state;
+    if (s == null || !s.live) return;
+    await joinOngoing(context, s.callId, title: s.otherName);
+  }
+
   /// Join a call that is still going, from call history (I was added to it
   /// and missed the ringing). [title] is the people on it ("A, B & C").
   Future<void> joinOngoing(
@@ -1427,12 +1437,17 @@ class CallController extends Notifier<CallSession?> {
     return true;
   }
 
-
   /// Join a call link room (link_<code>). No call doc; LiveKit tracks who is in.
-  Future<void> joinCallLink(String code, {required String myName, required bool video}) async {
+  Future<void> joinCallLink(
+    String code, {
+    required String myName,
+    required bool video,
+  }) async {
     await _teardown();
     if (!await _ensurePermissions(video: video)) {
-      throw Exception('Allow microphone\${video ? \' and camera\' : \'\'} access to join.');
+      throw Exception(
+        'Allow microphone\${video ? \' and camera\' : \'\'} access to join.',
+      );
     }
     final roomName = 'link_\$code';
     state = CallSession(

@@ -61,6 +61,7 @@ import 'forward_screen.dart';
 import '../../media/screens/chat_media_viewer.dart';
 import '../providers/chat_wallpaper_store.dart';
 import '../../calendar/data/calendar_chat.dart' show isCalendarAccount;
+import '../../auth/data/alerts_chat.dart' show isAlertsAccount;
 import '../widgets/task_list.dart' show ActiveTasksBar;
 import '../../business/screens/business_catalog_screen.dart';
 import '../../business/widgets/order_widgets.dart' show OrderStatusBar;
@@ -1293,7 +1294,7 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
     } else if (other?.isBusiness ?? false) {
       subtitle = 'Business account';
     }
-    if (isCalendarAccount(otherUid) && typing.isEmpty && recording.isEmpty)
+    if ((isCalendarAccount(otherUid) || isAlertsAccount(otherUid)) && typing.isEmpty && recording.isEmpty)
       subtitle = 'Official ChitChat account';
     if (self) subtitle = 'Message yourself';
     final blocked =
@@ -1472,7 +1473,7 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                     onTap: openInfo,
                     child: Row(
                       children: [
-                        if (isCalendarAccount(otherUid))
+                        if ((isCalendarAccount(otherUid) || isAlertsAccount(otherUid)))
                           const CalendarAvatar(size: 40)
                         else
                           StatusAvatar(
@@ -1504,7 +1505,7 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                                       ),
                                     ),
                                   ),
-                                  if (isCalendarAccount(otherUid))
+                                  if ((isCalendarAccount(otherUid) || isAlertsAccount(otherUid)))
                                     const VerifiedBadge(size: 16),
                                   if (other?.verifiedBusiness == true)
                                     const Padding(
@@ -1552,7 +1553,7 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                       // No calls to the official account.
                       if (!info.isGroup &&
                           otherUid != null &&
-                          !isCalendarAccount(otherUid) &&
+                          !(isCalendarAccount(otherUid) || isAlertsAccount(otherUid)) &&
                           !self &&
                           !blocked &&
                           uid != null) ...[

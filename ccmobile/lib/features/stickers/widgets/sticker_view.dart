@@ -10,12 +10,13 @@ import '../../../core/storage/media_service.dart';
 import '../domain/sticker.dart';
 import 'pack_sticker_view.dart';
 
-/// A sticker: image or muted looping video.
+/// A sticker: image or looping video with a speaker toggle.
 ///
 /// [animate] = false (default): images render instantly from cache; video
 /// stickers show a placeholder icon. Use this in lists and grids.
 ///
-/// [animate] = true: video stickers play silently. Use this in previews.
+/// [animate] = true: video stickers play silently until the user taps the
+/// speaker button, then play with sound. Use this in previews and chat.
 class StickerView extends ConsumerStatefulWidget {
   const StickerView({
     super.key,
@@ -230,6 +231,7 @@ class _StickerClipState extends State<_StickerClip> {
   Duration _start = Duration.zero;
   Duration? _end;
   bool _initiated = false;
+  bool _soundOn = false; // muted by default; user taps speaker to unmute
 
   @override
   void initState() {
@@ -256,7 +258,7 @@ class _StickerClipState extends State<_StickerClip> {
     _c = c;
     try {
       await c.initialize();
-      await c.setVolume(0);
+      await c.setVolume(0); // starts muted
       _start = widget.sticker.windowStart ?? Duration.zero;
       _end = widget.sticker.windowEnd;
       if (_end != null && _end! > c.value.duration) _end = c.value.duration;
@@ -277,6 +279,14 @@ class _StickerClipState extends State<_StickerClip> {
     if (c.value.position >= end) unawaited(c.seekTo(_start));
   }
 
+  Future<void> _toggleSound() async {
+    final c = _c;
+    if (c == null) return;
+    final next = !_soundOn;
+    await c.setVolume(next ? 1.0 : 0.0);
+    if (mounted) setState(() => _soundOn = next);
+  }
+
   @override
   void dispose() {
     _c?.removeListener(_onTick);
@@ -292,13 +302,40 @@ class _StickerClipState extends State<_StickerClip> {
           ? _Shimmer(size: widget.sticker.width.toDouble())
           : _Placeholder(size: widget.sticker.width.toDouble());
     }
-    return FittedBox(
-      fit: BoxFit.contain,
-      child: SizedBox(
-        width: c.value.size.width,
-        height: c.value.size.height,
-        child: VideoPlayer(c),
-      ),
+    return Stack(
+      alignment: Alignment.bottomRight,
+      children: [
+        FittedBox(
+          fit: BoxFit.contain,
+          child: SizedBox(
+            width: c.value.size.width,
+            height: c.value.size.height,
+            child: VideoPlayer(c),
+          ),
+        ),
+        // Speaker toggle — only shown when the sticker is animating (in view)
+        if (widget.animate)
+          Positioned(
+            right: 4,
+            bottom: 4,
+            child: GestureDetector(
+              onTap: _toggleSound,
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  _soundOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                  color: Colors.white,
+                  size: 16,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

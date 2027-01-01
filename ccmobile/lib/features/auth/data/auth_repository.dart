@@ -12,7 +12,12 @@ import '../../../core/storage/media_service.dart';
 import '../../../core/utils/formatters.dart';
 
 class OtpChallenge {
-  const OtpChallenge({required this.id, required this.phone, required this.sentAt, required this.resendAfter});
+  const OtpChallenge({
+    required this.id,
+    required this.phone,
+    required this.sentAt,
+    required this.resendAfter,
+  });
   final String id;
   final String phone;
   final DateTime sentAt;
@@ -37,7 +42,24 @@ class AuthRepository {
 
   Future<OtpChallenge> requestOtp(String e164) async {
     final r = await _api.requestOtp(e164, app: _brand.appKey);
-    return OtpChallenge(id: r.challengeId, phone: r.phone, sentAt: DateTime.now(), resendAfter: Duration(seconds: r.resendAfterSeconds));
+    return OtpChallenge(
+      id: r.challengeId,
+      phone: r.phone,
+      sentAt: DateTime.now(),
+      resendAfter: Duration(seconds: r.resendAfterSeconds),
+    );
+  }
+
+  /// Switch to a different app variant without OTP — only works when the user
+  /// is already signed in on the same phone number in the other app.
+  /// Returns true when the account has a profile; false means it's new.
+  Future<bool> switchApp() async {
+    final current = _auth.currentUser;
+    if (current == null) throw const AppException('You are not signed in.');
+    final r = await _api.switchApp(_brand.appKey);
+    final phone = r.phone.isNotEmpty ? r.phone : (current.phoneNumber ?? '');
+    await _signInWithToken(r.customToken, phone);
+    return r.hasProfile;
   }
 
   /// Verifies the code and signs in. Returns whether the account already has a profile.
@@ -55,7 +77,10 @@ class AuthRepository {
   /// Second step of a sign-in on a new phone: the PIN trades the ticket for the token.
   Future<void> completePinSignIn(PinRequired pending, String pin) async {
     final r = await _api.verifyTwoStepPin(pending.ticket, pin);
-    await _signInWithToken(r.customToken, r.phone.isNotEmpty ? r.phone : pending.phone);
+    await _signInWithToken(
+      r.customToken,
+      r.phone.isNotEmpty ? r.phone : pending.phone,
+    );
   }
 
   Future<void> _signInWithToken(String customToken, String phone) async {
@@ -73,7 +98,11 @@ class AuthRepository {
     try {
       await _auth.signInWithCustomToken(customToken);
     } on FirebaseAuthException catch (e) {
-      throw AppException(e.message ?? 'Sign-in failed. Please try again.', code: e.code, cause: e);
+      throw AppException(
+        e.message ?? 'Sign-in failed. Please try again.',
+        code: e.code,
+        cause: e,
+      );
     }
     await _prefs.rememberNumber(phone);
     await _prefs.setLastAppForNumber(phone, _brand.appKey);
@@ -90,11 +119,19 @@ class AuthRepository {
     String? industry,
   }) async {
     final uid = _auth.currentUser?.uid;
-    if (uid == null) throw const AppException('Your session expired. Verify your number again.', code: 'unauthenticated');
+    if (uid == null)
+      throw const AppException(
+        'Your session expired. Verify your number again.',
+        code: 'unauthenticated',
+      );
     String? photoPath;
     if (photo != null) {
       final compressed = await _media.compressImage(photo, maxEdge: 800);
-      photoPath = (await _media.upload(compressed, folder: 'avatars/$uid', maxBytes: MediaLimits.avatarBytes)).path;
+      photoPath = (await _media.upload(
+        compressed,
+        folder: 'avatars/$uid',
+        maxBytes: MediaLimits.avatarBytes,
+      )).path;
     }
     await _api.completeRegistration({
       'app': _brand.appKey,
@@ -116,18 +153,34 @@ class AuthRepository {
   }
 
   Future<OtpChallenge> requestNumberChange(String newE164) async {
-    final r = await _api.requestOtp(newE164, app: _brand.appKey, purpose: 'changeNumber');
-    return OtpChallenge(id: r.challengeId, phone: r.phone, sentAt: DateTime.now(), resendAfter: Duration(seconds: r.resendAfterSeconds));
+    final r = await _api.requestOtp(
+      newE164,
+      app: _brand.appKey,
+      purpose: 'changeNumber',
+    );
+    return OtpChallenge(
+      id: r.challengeId,
+      phone: r.phone,
+      sentAt: DateTime.now(),
+      resendAfter: Duration(seconds: r.resendAfterSeconds),
+    );
   }
 
-  Future<String> confirmNumberChange(OtpChallenge challenge, String code) async {
+  Future<String> confirmNumberChange(
+    OtpChallenge challenge,
+    String code,
+  ) async {
     final oldPhone = _auth.currentUser?.phoneNumber ?? '';
     final r = await _api.confirmNumberChange(challenge.id, code);
     if (r.customToken != null) {
       try {
         await _auth.signInWithCustomToken(r.customToken!);
       } on FirebaseAuthException catch (e) {
-        throw AppException(e.message ?? 'Your number changed. Please sign in again.', code: e.code, cause: e);
+        throw AppException(
+          e.message ?? 'Your number changed. Please sign in again.',
+          code: e.code,
+          cause: e,
+        );
       }
     }
     await _prefs.forgetNumber(oldPhone);
@@ -140,10 +193,12 @@ class AuthRepository {
   String prettyKnown(String e164) => prettyPhone(e164);
 }
 
-final authRepositoryProvider = Provider<AuthRepository>((ref) => AuthRepository(
-      ref.watch(firebaseAuthProvider),
-      ref.watch(functionsApiProvider),
-      ref.watch(mediaServiceProvider),
-      ref.watch(localPrefsProvider),
-      ref.watch(brandProvider),
-    ));
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => AuthRepository(
+    ref.watch(firebaseAuthProvider),
+    ref.watch(functionsApiProvider),
+    ref.watch(mediaServiceProvider),
+    ref.watch(localPrefsProvider),
+    ref.watch(brandProvider),
+  ),
+);

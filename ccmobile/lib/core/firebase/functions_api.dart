@@ -51,6 +51,19 @@ class FunctionsApi {
   }
 
   // ── Auth ──
+  Future<
+    ({String customToken, bool hasProfile, String phone, bool faceRequired})
+  >
+  switchApp(String app) async {
+    final r = await _call('switchApp', {'app': app});
+    return (
+      customToken: r['customToken'] as String,
+      hasProfile: r['hasProfile'] == true,
+      phone: (r['phone'] as String?) ?? '',
+      faceRequired: r['faceRequired'] != false,
+    );
+  }
+
   Future<({String challengeId, String phone, int resendAfterSeconds})>
   requestOtp(
     String phone, {
@@ -254,6 +267,9 @@ class FunctionsApi {
   /// The ChitChat Calendar chat (created, with a hello, the first time).
   Future<String?> openCalendarChat() async =>
       (await _call('openCalendarChat'))['chatId'] as String?;
+
+  Future<String?> openAlertsChat() async =>
+      (await _call('openAlertsChat'))['chatId'] as String?;
 
   // ── Chats ──
   Future<String> createDirectChat(String otherUid) async =>

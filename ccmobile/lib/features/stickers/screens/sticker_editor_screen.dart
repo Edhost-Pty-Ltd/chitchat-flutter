@@ -22,8 +22,9 @@ import '../domain/sticker.dart';
 ///
 /// Photo: pinch to zoom out or in (up to 10x), drag to place, and what is
 /// inside the square is exported as a 512 px PNG (transparency is kept).
-/// Video: pick which 5 seconds to use; it is cut and muted on the phone
-/// (VideoEdit.trim with mute) and previewed silently on a loop.
+/// Video: pick which 5 seconds to use; the clip keeps its original audio.
+/// The sticker plays silently by default; the viewer can tap the speaker
+/// button to hear the sound.
 class StickerEditorScreen extends ConsumerStatefulWidget {
   const StickerEditorScreen({
     super.key,
@@ -47,7 +48,6 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
   final _boundary = GlobalKey();
   final _viewer = TransformationController();
 
-
   // Video.
   VideoPlayerController? _video;
   List<Uint8List> _frames = const [];
@@ -59,7 +59,10 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
   bool _videoReady = false;
   String? _videoError;
 
-  Duration get _end { final e = _start + _duration; return e < Duration.zero ? Duration.zero : (e > _length ? _length : e); }
+  Duration get _end {
+    final e = _start + _duration;
+    return e < Duration.zero ? Duration.zero : (e > _length ? _length : e);
+  }
 
   @override
   void initState() {
@@ -69,7 +72,6 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
     }
   }
 
-
   Future<void> _initVideo() async {
     final c = VideoPlayerController.file(
       widget.file,
@@ -78,7 +80,9 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
     _video = c;
     try {
       await c.initialize();
-      await c.setVolume(0); // A sticker never has sound.
+      await c.setVolume(
+        0,
+      ); // Preview is muted in the editor; sound plays in the viewer.
       _length = c.value.duration;
       // Default duration: 5 seconds or video length, whichever is shorter.
       setState(() {
@@ -117,7 +121,9 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
 
   void _setDuration(Duration d) {
     final minD = const Duration(seconds: _minVideoSeconds);
-    final maxD = Duration(seconds: _maxVideoSeconds) > _length ? _length : const Duration(seconds: _maxVideoSeconds);
+    final maxD = Duration(seconds: _maxVideoSeconds) > _length
+        ? _length
+        : const Duration(seconds: _maxVideoSeconds);
     final clamped = d < minD ? minD : (d > maxD ? maxD : d);
     setState(() {
       _duration = clamped;
@@ -148,7 +154,7 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
       int? endMs;
       if (VideoEdit.supported) {
         await _video?.pause();
-        out = await VideoEdit.trim(widget.file.path, _start, _end, mute: true);
+        out = await VideoEdit.trim(widget.file.path, _start, _end);
       } else {
         // No cutter on this platform: keep the video and play only the window.
         startMs = _start.inMilliseconds;
@@ -291,8 +297,8 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
                   child: Text(
                     widget.isVideo
                         ? (_length > _duration
-                              ? 'Drag to choose ${_duration.inSeconds}s clip. Stickers have no sound.'
-                              : 'Stickers have no sound.')
+                              ? 'Drag to choose ${_duration.inSeconds}s clip. Tap the speaker when viewing to hear sound.'
+                              : 'Tap the speaker when viewing to hear sound.')
                         : 'Pinch to zoom, drag to move. Everything inside the square is your sticker.',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white70, fontSize: 13),
