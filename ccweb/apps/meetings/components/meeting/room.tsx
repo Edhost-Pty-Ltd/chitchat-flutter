@@ -6,7 +6,7 @@ import {
   Room, RoomEvent, Track,
   type Participant, type TrackPublication, type RemoteTrackPublication,
 } from "livekit-client";
-import { Copy, Info, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
+import { Copy, Info, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
 import { sounds } from "../../lib/sounds";
 import type { Session } from "@chitchat/auth";
 import { meetingUrl } from "@chitchat/config";
@@ -19,6 +19,7 @@ import { Logo, cn } from "@chitchat/ui";
 import type { DeviceChoices } from "./lobby";
 import type { TrackRef } from "./tile";
 import { Tile } from "./tile";
+import { PipView, usePictureInPicture } from "./pip";
 import { ErrorBoundary } from "../error-boundary";
 import { ChatPanel } from "./chat-panel";
 import { PeoplePanel } from "./people-panel";
@@ -89,7 +90,7 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
   }, [buildTracks]);
 
   useEffect(() => {
-    const room = new Room({ adaptiveStream: true, dynacast: true });
+    const room = new Room({ adaptiveStream: { pauseVideoInBackground: false }, dynacast: true });
     roomRef.current = room;
 
     const onAny = () => sync(room);
@@ -294,6 +295,7 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const others = tracks.filter((t) => t !== main);
   const { shown, more } = visibleTiles(others, 6);
 
+  const pip = usePictureInPicture();
   const online = useMemo(() => new Set(state.participants.map((p) => p.identity)), [state.participants]);
   const micOn = useMemo(() => new Set(state.participants.filter((p) => {
     const mic = p.getTrackPublication(Track.Source.Microphone);
@@ -347,6 +349,7 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             <Tile
               trackRef={main}
               large
+              mainTile
               className="size-full"
               onClick={pinned ? () => setPinned(null) : undefined}
             />
@@ -360,7 +363,22 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             onToggleScreen={() => void toggleScreen()}
             onLeave={() => disconnect()}
             onReact={sendReaction}
+            pip={pip.supported ? { active: pip.active, toggle: () => void (pip.active ? pip.close() : pip.open()) } : undefined}
           />
+          {pip.pipWindow && (
+            <PipView
+              pipWindow={pip.pipWindow}
+              main={main}
+              others={others}
+              title={preview.title}
+              isMicEnabled={state.isMicEnabled}
+              isCamEnabled={state.isCamEnabled}
+              onToggleMic={() => void toggleMic()}
+              onToggleCam={() => void toggleCam()}
+              onLeave={() => { pip.close(); disconnect(); }}
+              onBack={() => { window.focus(); pip.close(); }}
+            />
+          )}
           <Reactions items={floaters} />
           <Toasts items={toasts} />
           {offline && (
@@ -529,10 +547,11 @@ function ReactionButton({ onReact, className }: { onReact: (emoji: string) => vo
     </div>
   );
 }
-function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave, onReact }: {
+function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave, onReact, pip }: {
   isMicEnabled: boolean; isCamEnabled: boolean; isScreenSharing: boolean;
   onToggleMic: () => void; onToggleCam: () => void; onToggleScreen: () => void; onLeave: () => void;
   onReact: (emoji: string) => void;
+  pip?: { active: boolean; toggle: () => void };
 }) {
   const btn = "flex size-11 items-center justify-center rounded-full transition sm:size-12";
   return (
@@ -551,6 +570,13 @@ function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, on
           <MonitorUp className="size-5" />
         </button>
         <ReactionButton onReact={onReact} className={btn} />
+        {pip && (
+          <button type="button" aria-pressed={pip.active} aria-label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"}
+            title={pip.active ? "Close picture-in-picture" : "Keep the call in a floating window"} onClick={pip.toggle}
+            className={cn(btn, "hidden sm:flex", pip.active ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
+            <PictureInPicture2 className="size-5" />
+          </button>
+        )}
         <button type="button" aria-label="Leave" onClick={onLeave} className={cn(btn, "w-16 bg-danger text-white hover:brightness-110")}>
           <PhoneOff className="size-5" />
         </button>

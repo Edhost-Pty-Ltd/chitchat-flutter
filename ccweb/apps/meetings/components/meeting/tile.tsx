@@ -23,8 +23,8 @@ export interface TrackRef {
 }
 
 /** One person (or a screen share) tile — uses livekit-client directly, no @livekit/components-react. */
-export function Tile({ trackRef, large, className, onClick }: {
-  trackRef: TrackRef; large?: boolean; className?: string; onClick?: () => void;
+export function Tile({ trackRef, large, mainTile, className, onClick }: {
+  trackRef: TrackRef; large?: boolean; mainTile?: boolean; className?: string; onClick?: () => void;
 }) {
   const p = trackRef.participant;
   const pub = trackRef.publication;
@@ -54,6 +54,7 @@ export function Tile({ trackRef, large, className, onClick }: {
 
   return (
     <div
+      data-main-tile={mainTile ? "" : undefined}
       onClick={onClick}
       className={cn(
         "group relative overflow-hidden bg-ink-800 ring-1 transition",
