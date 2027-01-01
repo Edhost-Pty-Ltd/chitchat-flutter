@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
-import { Check, Crown, Mic, MicOff, UserMinus, X } from "lucide-react";
+import { Check, Crown, Hourglass, Mic, MicOff, UserMinus, X } from "lucide-react";
 import { errorMessage } from "@chitchat/firebase";
 import { initials, meetingsApi, type Meeting, type Participant } from "@chitchat/meetings";
 import { cn } from "@chitchat/ui";
+import { Tip } from "../tip";
 
 export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meeting }: {
   meetingId: string;
@@ -52,7 +53,7 @@ export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meet
       )}
       {isHost && waiting.length > 0 && (
         <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-warning">Waiting ({waiting.length})</h3>
+          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-warning"><Hourglass className="size-3.5" aria-hidden />Waiting ({waiting.length})</h3>
           <ul className="space-y-2">
             {waiting.map((p) => (
               <Row key={p.id} p={p}>
@@ -67,6 +68,7 @@ export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meet
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">In this meeting ({inside.filter((p) => online.has(p.uid)).length} online)</h3>
           {isHost && (
+            <Tip label="Mute everyone except you" side="left">
             <button type="button"
               onClick={() => void run(async () => {
                 const r = await meetingsApi.muteAll(meetingId);
@@ -76,6 +78,7 @@ export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meet
               className="inline-flex items-center gap-1.5 rounded-full bg-fg/8 px-3 py-1.5 text-xs text-fg ring-1 ring-fg/12 hover:bg-fg/14">
               <MicOff className="size-3.5" aria-hidden /> Mute all
             </button>
+            </Tip>
           )}
         </div>
         <ul className="space-y-2">
@@ -92,7 +95,7 @@ export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meet
                 micOn.has(p.uid) ? (
                   <IconBtn label={`Mute ${p.displayName}`} onClick={() => run(() => meetingsApi.mute(meetingId, p.id))}><Mic className="size-4" /></IconBtn>
                 ) : (
-                  <span title="Muted" aria-label={`${p.displayName} is muted`} className="flex size-8 items-center justify-center text-danger"><MicOff className="size-4" /></span>
+                  <Tip label="Muted" side="left"><span aria-label={`${p.displayName} is muted`} className="flex size-8 items-center justify-center text-danger"><MicOff className="size-4" /></span></Tip>
                 )
               )}
               {isHost && p.uid !== me?.uid && p.uid !== organizerId && p.role !== "host" && (
@@ -124,8 +127,10 @@ function Row({ p, online, me, children }: { p: Participant; online?: boolean; me
 
 function IconBtn({ label, className, onClick, children }: { label: string; className?: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" aria-label={label} title={label} onClick={onClick} className={cn("flex size-8 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg", className)}>
-      {children}
-    </button>
+    <Tip label={label} side="left">
+      <button type="button" aria-label={label} onClick={onClick} className={cn("flex size-8 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg", className)}>
+        {children}
+      </button>
+    </Tip>
   );
 }

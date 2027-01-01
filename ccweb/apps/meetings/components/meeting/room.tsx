@@ -6,7 +6,7 @@ import {
   Room, RoomEvent, Track,
   type Participant, type TrackPublication, type RemoteTrackPublication,
 } from "livekit-client";
-import { Copy, Info, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
+import { Copy, Info, LogIn, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
 import { sounds } from "../../lib/sounds";
 import type { Session } from "@chitchat/auth";
 import { meetingUrl } from "@chitchat/config";
@@ -20,6 +20,8 @@ import type { DeviceChoices } from "./lobby";
 import type { TrackRef } from "./tile";
 import { Tile } from "./tile";
 import { PipView, usePictureInPicture } from "./pip";
+import { OtpSignInForm } from "./lobby";
+import { Tip } from "../tip";
 import { ErrorBoundary } from "../error-boundary";
 import { ChatPanel } from "./chat-panel";
 import { PeoplePanel } from "./people-panel";
@@ -217,9 +219,13 @@ function AudioRenderer({ participants }: { participants: Participant[] }) {
 
 // ── Main room export ──────────────────────────────────────────────────────────
 
-export function MeetingRoom({ meetingId, preview, session, access, choices, onLeft }: {
+export function MeetingRoom({ meetingId, preview, session, access, choices, onLeft, onChoicesChange, onGuestSignedIn }: {
   meetingId: string; preview: MeetingPreview; session: Session;
   access: RoomAccess; choices: DeviceChoices; onLeft: () => void;
+  /** Keeps the lobby choices in step, so a reconnect keeps mic/camera as they are. */
+  onChoicesChange: (c: DeviceChoices) => void;
+  /** A guest signed in during the call: swap to their ChitChat seat. */
+  onGuestSignedIn: (ticket: string, pendingStickerId: string | null) => Promise<void>;
 }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [offline, setOffline] = useState(false);
@@ -245,6 +251,42 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
       setTimeout(() => setFloaters((f) => f.filter((x) => x.id !== id)), 3200);
     },
   });
+  useEffect(() => {
+    onChoicesChange({ audio: state.isMicEnabled, video: state.isCamEnabled });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.isMicEnabled, state.isCamEnabled]);
+
+  // ── Guest signs in without leaving (stickers need a ChitChat account) ──
+  const signedIn = session.status === "user";
+  const [signIn, setSignIn] = useState<{ ticket: string; pending: string | null } | null>(null);
+  const startSignIn = useCallback(async (pending: string | null) => {
+    try {
+      const { ticket } = await meetingsApi.guestUpgradeTicket(meetingId);
+      setSignIn({ ticket, pending });
+    } catch (err) {
+      toast(errorMessage(err, "Could not start sign-in. Please try again."));
+    }
+  }, [meetingId, toast]);
+  const saveSticker = useCallback(async (messageId: string) => {
+    if (!signedIn) { await startSignIn(messageId); return; }
+    try {
+      const r = await meetingsApi.saveSticker(meetingId, messageId);
+      toast(r.saved ? "Sticker saved to your ChitChat stickers" : r.reason === "yours" ? "This is already your sticker" : "You already have this sticker", "join");
+    } catch (err) {
+      toast(errorMessage(err, "Could not save the sticker."));
+    }
+  }, [signedIn, startSignIn, meetingId, toast]);
+  // After the sign-in swap the room remounts: finish the sticker they wanted.
+  useEffect(() => {
+    // Only in the room that runs under the new account (not the guest one).
+    if (!signedIn || session.status !== "user" || session.uid !== access.identity) return;
+    const key = `cc-save-sticker:${meetingId}`;
+    const pending = sessionStorage.getItem(key);
+    if (!pending) return;
+    sessionStorage.removeItem(key);
+    void saveSticker(pending);
+  }, [signedIn, session, access.identity, meetingId, saveSticker]);
+
   // Browser-level network loss (before LiveKit notices).
   useEffect(() => {
     const down = () => { setOffline(true); sounds.offline(); };
@@ -310,7 +352,7 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
     lastChatId.current = last?.id ?? null;
     if (prev === undefined || !last || last.id === prev || last.senderId === access.identity) return;
     sounds.message();
-    if (panel !== "chat") toast(`${last.senderName}: ${last.text || last.fileName || "sent a file"}`, "message");
+    if (panel !== "chat") toast(`${last.senderName}: ${last.text || last.fileName || (last.sticker ? "sent a sticker" : "sent a file")}`, "message");
   }, [chat.data, panel, access.identity, toast]);
   const unread = panel === "chat" ? 0 : Math.max(0, chat.data.length - seenChat);
   useEffect(() => {
@@ -380,6 +422,39 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             />
           )}
           <Reactions items={floaters} />
+          {signIn && (
+            <div role="dialog" aria-modal="true" aria-labelledby="in-call-signin"
+              className="animate-toast-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+              onClick={() => setSignIn(null)}>
+              <div className="w-full max-w-sm rounded-panel bg-ink-900 p-6 ring-1 ring-fg/10" onClick={(e) => e.stopPropagation()}>
+                <div className="mb-4 flex items-start gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent/20 text-accent-300"><LogIn className="size-5" aria-hidden /></span>
+                  <div className="min-w-0 flex-1">
+                    <h2 id="in-call-signin" className="font-semibold text-fg">Sign in to ChitChat</h2>
+                    <p className="mt-1 text-xs text-muted">
+                      {signIn.pending ? "Save this sticker to your collection." : "Use your own ChitChat stickers."} You stay in the meeting while you sign in.
+                    </p>
+                  </div>
+                  <Tip label="Close" side="left">
+                    <button type="button" onClick={() => setSignIn(null)} aria-label="Close" className="rounded-full p-1.5 text-muted hover:bg-fg/8 hover:text-fg"><X className="size-4" /></button>
+                  </Tip>
+                </div>
+                <OtpSignInForm
+                  submitLabel="Verify and continue"
+                  onSignedIn={async () => {
+                    const s = signIn;
+                    setSignIn(null);
+                    if (s.pending) sessionStorage.setItem(`cc-save-sticker:${meetingId}`, s.pending);
+                    try {
+                      await onGuestSignedIn(s.ticket, s.pending);
+                    } catch (err) {
+                      toast(`Signed in, but your seat could not be moved: ${errorMessage(err)}`);
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          )}
           <Toasts items={toasts} />
           {offline && (
             <div role="status" className="absolute inset-x-0 top-5 z-20 mx-auto flex w-fit items-center gap-2 rounded-full bg-warning/90 px-4 py-2 text-xs font-medium text-night shadow-lg">
@@ -419,9 +494,9 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
                 </button>
               ))}
             </div>
-            <button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="rounded-full p-1.5 text-muted hover:bg-fg/8 hover:text-fg"><X className="size-4" /></button>
+            <Tip label="Close panel" side="left"><button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="rounded-full p-1.5 text-muted hover:bg-fg/8 hover:text-fg"><X className="size-4" /></button></Tip>
           </div>
-          {panel === "chat" && <ErrorBoundary compact><ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} /></ErrorBoundary>}
+          {panel === "chat" && <ErrorBoundary compact><ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} signedIn={signedIn} onSaveSticker={(id) => void saveSticker(id)} onSignIn={() => void startSignIn(null)} /></ErrorBoundary>}
           {panel === "people" && <ErrorBoundary compact><PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} micOn={micOn} isHost={isHost} meeting={meeting.data} /></ErrorBoundary>}
           {panel === "info" && <ErrorBoundary compact><InfoPanel meetingId={meetingId} preview={preview} meeting={meeting.data} isHost={isHost} isOrganizer={isOrganizer} onEnded={() => disconnect()} /></ErrorBoundary>}
         </aside>
@@ -430,7 +505,7 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
       {/* Small screens panel buttons */}
       <div className="fixed right-4 top-1/3 z-20 flex flex-col gap-2 sm:hidden">
         {tabs.map((t) => (
-          <RailButton key={t.id} active={panel === t.id} label={t.label} badge={t.badge} onClick={() => setPanel(panel === t.id ? null : t.id)}>
+          <RailButton side="top" key={t.id} active={panel === t.id} label={t.label} badge={t.badge} onClick={() => setPanel(panel === t.id ? null : t.id)}>
             <t.icon className="size-5" aria-hidden />
           </RailButton>
         ))}
@@ -441,17 +516,19 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function RailButton({ active, label, badge, onClick, children }: {
-  active: boolean; label: string; badge?: number; onClick: () => void; children: React.ReactNode;
+function RailButton({ active, label, badge, onClick, children, side = "right" }: {
+  active: boolean; label: string; badge?: number; onClick: () => void; children: React.ReactNode; side?: "right" | "top";
 }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={active}
+    <Tip label={label} side={side}>
+    <button type="button" onClick={onClick} aria-label={label} aria-pressed={active}
       className={cn("relative flex size-11 items-center justify-center rounded-2xl transition", active ? "bg-accent text-white shadow-glow" : "bg-ink-900/90 text-muted hover:bg-fg/8 hover:text-fg")}>
       {children}
       {!!badge && badge > 0 && (
         <span className="absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold text-white">{badge}</span>
       )}
     </button>
+    </Tip>
   );
 }
 
@@ -480,14 +557,14 @@ function Header({ title, elapsed, meetingId, people }: {
         ))}
         {people.length > faces.length && <span className="flex size-8 items-center justify-center rounded-full bg-ink-700 text-[11px] text-fg ring-2 ring-ink-900">+{people.length - faces.length}</span>}
       </div>
-      <button type="button" onClick={() => void copy()} aria-label="Copy meeting link" className="inline-flex shrink-0 items-center gap-2 rounded-full bg-fg/8 px-3 py-2 text-xs text-fg ring-1 ring-fg/10 hover:bg-fg/14 sm:px-4">
+      <Tip label="Copy meeting link" side="bottom"><button type="button" onClick={() => void copy()} aria-label="Copy meeting link" className="inline-flex shrink-0 items-center gap-2 rounded-full bg-fg/8 px-3 py-2 text-xs text-fg ring-1 ring-fg/10 hover:bg-fg/14 sm:px-4">
         <Copy className="size-3.5" aria-hidden /> <span className="hidden sm:inline">{copied ? "Link copied" : "Copy link"}</span>
-      </button>
+      </button></Tip>
       {typeof navigator !== "undefined" && "share" in navigator && (
-        <button type="button" aria-label="Share" onClick={() => void navigator.share({ title, url: meetingUrl(meetingId, window.location.origin) }).catch(() => undefined)}
+        <Tip label="Share" side="bottom"><button type="button" aria-label="Share" onClick={() => void navigator.share({ title, url: meetingUrl(meetingId, window.location.origin) }).catch(() => undefined)}
           className="inline-flex shrink-0 items-center rounded-full bg-fg/8 p-2 text-fg ring-1 ring-fg/10 hover:bg-fg/14">
           <Share2 className="size-3.5" aria-hidden />
-        </button>
+        </button></Tip>
       )}
     </header>
   );
@@ -540,10 +617,12 @@ function ReactionButton({ onReact, className }: { onReact: (emoji: string) => vo
           ))}
         </div>
       )}
+      <Tip label="Send a reaction" side="top">
       <button type="button" aria-label="Send a reaction" aria-expanded={open} onClick={() => setOpen((o) => !o)}
         className={cn(className, open ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
         <SmilePlus className="size-5" />
       </button>
+      </Tip>
     </div>
   );
 }
@@ -557,29 +636,28 @@ function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, on
   return (
     <div className="absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 sm:bottom-5">
       <div className="flex items-center gap-2 rounded-full bg-night/70 p-1.5 ring-1 ring-white/10 backdrop-blur-xl sm:gap-3 sm:p-2">
-        <button type="button" aria-pressed={isMicEnabled} aria-label={isMicEnabled ? "Mute" : "Unmute"} onClick={onToggleMic}
+        <Tip label={isMicEnabled ? "Mute" : "Unmute"} side="top"><button type="button" aria-pressed={isMicEnabled} aria-label={isMicEnabled ? "Mute microphone" : "Unmute microphone"} onClick={onToggleMic}
           className={cn(btn, isMicEnabled ? "bg-white/12 text-white hover:bg-white/20" : "bg-danger text-white")}>
           {isMicEnabled ? <Mic className="size-5" /> : <MicOff className="size-5" />}
-        </button>
-        <button type="button" aria-pressed={isCamEnabled} aria-label={isCamEnabled ? "Camera off" : "Camera on"} onClick={onToggleCam}
+        </button></Tip>
+        <Tip label={isCamEnabled ? "Camera off" : "Camera on"} side="top"><button type="button" aria-pressed={isCamEnabled} aria-label={isCamEnabled ? "Turn camera off" : "Turn camera on"} onClick={onToggleCam}
           className={cn(btn, isCamEnabled ? "bg-white/12 text-white hover:bg-white/20" : "bg-danger text-white")}>
           {isCamEnabled ? <Video className="size-5" /> : <VideoOff className="size-5" />}
-        </button>
-        <button type="button" aria-pressed={isScreenSharing} aria-label={isScreenSharing ? "Stop sharing" : "Share screen"} onClick={onToggleScreen}
+        </button></Tip>
+        <Tip label={isScreenSharing ? "Stop sharing" : "Share screen"} side="top"><button type="button" aria-pressed={isScreenSharing} aria-label={isScreenSharing ? "Stop sharing" : "Share screen"} onClick={onToggleScreen}
           className={cn(btn, isScreenSharing ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
           <MonitorUp className="size-5" />
-        </button>
+        </button></Tip>
         <ReactionButton onReact={onReact} className={btn} />
         {pip && (
-          <button type="button" aria-pressed={pip.active} aria-label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"}
-            title={pip.active ? "Close picture-in-picture" : "Keep the call in a floating window"} onClick={pip.toggle}
+          <Tip label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"} side="top"><button type="button" aria-pressed={pip.active} aria-label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"} onClick={pip.toggle}
             className={cn(btn, "hidden sm:flex", pip.active ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
             <PictureInPicture2 className="size-5" />
-          </button>
+          </button></Tip>
         )}
-        <button type="button" aria-label="Leave" onClick={onLeave} className={cn(btn, "w-16 bg-danger text-white hover:brightness-110")}>
+        <Tip label="Leave" side="top"><button type="button" aria-label="Leave meeting" onClick={onLeave} className={cn(btn, "w-16 bg-danger text-white hover:brightness-110")}>
           <PhoneOff className="size-5" />
-        </button>
+        </button></Tip>
       </div>
     </div>
   );

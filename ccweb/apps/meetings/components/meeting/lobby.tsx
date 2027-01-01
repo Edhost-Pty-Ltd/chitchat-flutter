@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Video, VideoOff, Smartphone, ImagePlus } from "lucide-react";
+import { Hand, ImagePlus, Mic, MicOff, RotateCcw, Send, ShieldCheck, Smartphone, UserRound, Video, VideoOff } from "lucide-react";
 import { requestOtp, verifyOtp, signOut, type OtpChallenge, type Session } from "@chitchat/auth";
 import { errorMessage } from "@chitchat/firebase";
 import { GUEST_AVATARS, initials, uploadGuestAvatar, useProfile, type MeetingPreview, type Profile } from "@chitchat/meetings";
@@ -45,18 +45,23 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
   let action: React.ReactNode;
 
   if (preview.myState === "denied") {
-    action = <StatusNote>A host declined your request to join.</StatusNote>;
+    action = (
+      <div className="space-y-3">
+        <StatusNote>A host declined your request to join. You can ask again.</StatusNote>
+        <Button className="w-full" onClick={() => void onRequest("", undefined)}><RotateCcw className="size-4" aria-hidden /> Ask again</Button>
+      </div>
+    );
   } else if (preview.myState === "removed") {
     action = (
       <div className="space-y-3">
         <StatusNote>A host removed you from this meeting. You can ask to join again.</StatusNote>
-        <Button className="w-full" onClick={() => void onRequest("", undefined)}>Ask to rejoin</Button>
+        <Button className="w-full" onClick={() => void onRequest("", undefined)}><RotateCcw className="size-4" aria-hidden /> Ask to rejoin</Button>
       </div>
     );
   } else if (preview.myState === "admitted" || preview.invited) {
     action = (
       <Button className="w-full" onClick={preview.myState === "admitted" ? onRejoin : onJoinInvited}>
-        {preview.isHost ? "Start meeting" : "Join now"}
+        <Video className="size-4" aria-hidden /> {preview.isHost ? "Start meeting" : "Join now"}
       </Button>
     );
   } else if (preview.locked) {
@@ -65,7 +70,7 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
     // Signed-in user who is not an invitee — knock them in.
     action = (
       <Button className="w-full" onClick={() => void onRequest("", undefined)}>
-        Ask to join
+        <Hand className="size-4" aria-hidden /> Ask to join
       </Button>
     );
   } else if (guestMode) {
@@ -92,9 +97,9 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
         <button
           type="button"
           onClick={() => setGuestMode(true)}
-          className="w-full rounded-2xl bg-fg/8 py-3 text-sm font-semibold text-fg ring-1 ring-fg/12 transition hover:bg-fg/14"
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-fg/8 py-3 text-sm font-semibold text-fg ring-1 ring-fg/12 transition hover:bg-fg/14"
         >
-          Continue as a guest
+          <UserRound className="size-4" aria-hidden /> Continue as a guest
         </button>
       </div>
     );
@@ -144,7 +149,7 @@ export function Lobby({ meetingId, preview, session, choices, onChoices, error, 
 
 type OtpStep = "phone" | "code";
 
-function OtpSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
+export function OtpSignInForm({ onSignedIn, submitLabel = "Verify and join" }: { onSignedIn: () => void | Promise<void>; submitLabel?: string }) {
   const [step, setStep] = useState<OtpStep>("phone");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
@@ -187,7 +192,7 @@ function OtpSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
       await verifyOtp(challenge, code.trim());
       // Firebase Auth state updates → session.status becomes "user" →
       // parent Lobby re-renders → useEffect triggers onRequest → into room.
-      onSignedIn();
+      await onSignedIn();
     } catch (err) {
       setOtpError(errorMessage(err, "Incorrect code. Please try again."));
       setCode("");
@@ -234,9 +239,9 @@ function OtpSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
         <button
           type="submit"
           disabled={busy || !phone.trim()}
-          className="w-full rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
         >
-          {busy ? "Sending…" : "Send verification code"}
+          <Send className="size-4" aria-hidden /> {busy ? "Sending…" : "Send verification code"}
         </button>
         <p className="text-center text-xs text-muted">
           A 6-digit code will appear in your ChitChat Alerts.
@@ -270,9 +275,9 @@ function OtpSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
       <button
         type="submit"
         disabled={busy || code.length !== 6}
-        className="w-full rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
+        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
       >
-        {busy ? "Verifying…" : "Verify and join"}
+        <ShieldCheck className="size-4" aria-hidden /> {busy ? "Verifying…" : submitLabel}
       </button>
       <div className="flex items-center justify-between text-xs text-muted">
         <button type="button" onClick={() => { setStep("phone"); setCode(""); setOtpError(null); }} className="hover:text-fg">
@@ -374,9 +379,9 @@ function GuestForm({ meetingId, uid, onBack, onSubmit }: {
       <button
         type="submit"
         disabled={busy || !first.trim() || !last.trim()}
-        className="w-full rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
+        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent py-3 text-sm font-semibold text-white transition hover:bg-accent-400 disabled:opacity-50"
       >
-        {busy ? "Asking to join…" : "Ask to join"}
+        <Hand className="size-4" aria-hidden /> {busy ? "Asking to join…" : "Ask to join"}
       </button>
       <button type="button" onClick={onBack} className="w-full text-xs text-muted hover:text-fg">
         ← Sign in with my phone number instead

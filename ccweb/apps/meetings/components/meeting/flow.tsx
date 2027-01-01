@@ -97,6 +97,15 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     }
   }, [phase, mine.data, enterRoom, loadPreview, preview?.invited, preview?.isHost]);
 
+  // A guest signed in during the call: take over the seat under the ChitChat
+  // account, then reconnect with a fresh token. The room remounts (key) and
+  // rejoins on its own; the person never goes back through the lobby.
+  const upgradeGuest = useCallback(async (ticket: string) => {
+    await meetingsApi.claimGuestSeat(ticket);
+    const r = await meetingsApi.joinRoom(id);
+    setAccess({ token: r.token, url: r.url, role: r.role, identity: r.identity });
+    void loadPreview();
+  }, [id, loadPreview]);
   const requestJoin = async (accessCode: string, displayName?: string, avatar?: string) => {
     setJoinError(null);
     try {
@@ -144,12 +153,15 @@ export function MeetingFlow({ params }: { params: Promise<{ id: string }> }) {
     return (
       <ErrorBoundary>
         <MeetingRoom
+          key={access.identity}
           meetingId={id}
           preview={preview}
           session={session}
           access={access}
           choices={choices}
           onLeft={() => { setAccess(null); setPhase("left"); void loadPreview(); }}
+          onChoicesChange={setChoices}
+          onGuestSignedIn={upgradeGuest}
         />
       </ErrorBoundary>
     );

@@ -54,6 +54,22 @@ export interface Participant {
   requestedAt: number | null;
 }
 
+/** The `sticker` map on a message, same shape as in ChitChat chats. */
+export interface StickerRef {
+  path: string;
+  kind: 'image' | 'video';
+  w: number;
+  h: number;
+  startMs?: number;
+  endMs?: number;
+}
+
+/** One sticker in my ChitChat collection (users/{uid}/stickers). */
+export interface MySticker extends StickerRef {
+  id: string;
+  url: string;
+}
+
 export interface ChatMessage {
   id: string;
   senderId: string;
@@ -64,6 +80,10 @@ export interface ChatMessage {
   fileUrl?: string;
   fileName?: string;
   fileType?: string;
+  /** A ChitChat sticker from the sender's collection. */
+  sticker?: StickerRef;
+  /** Download URL of the sticker file (guests cannot read Storage directly). */
+  stickerUrl?: string;
   /** uid → emoji. */
   reactions: Record<string, string>;
   createdAt: number | null;

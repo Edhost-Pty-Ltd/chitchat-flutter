@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, FileText, Maximize2, Paperclip, SendHorizontal, X } from "lucide-react";
+import { BookmarkPlus, Download, FileText, LogIn, Maximize2, Paperclip, SendHorizontal, Sticker, X } from "lucide-react";
 import { errorMessage } from "@chitchat/firebase";
-import { REACTIONS, reactToMessage, sendChat, sendChatFile, type ChatMessage, type Participant } from "@chitchat/meetings";
+import { REACTIONS, reactToMessage, sendChat, sendChatFile, sendSticker, useMyStickers, type ChatMessage, type MySticker, type Participant } from "@chitchat/meetings";
+import { Tip } from "../tip";
+import { StickerView } from "./sticker-view";
 import { cn } from "@chitchat/ui";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -29,10 +31,10 @@ function Lightbox({ url, name, video, onClose }: { url: string; name?: string; v
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4" role="dialog" aria-modal="true" aria-label={name ?? "Media preview"} onClick={onClose}>
       <div className="absolute right-4 top-4 flex gap-2" onClick={(e) => e.stopPropagation()}>
-        <a href={url} download={name} target="_blank" rel="noopener noreferrer" aria-label="Download"
-          className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><Download className="size-5" /></a>
-        <button type="button" onClick={onClose} aria-label="Close"
-          className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><X className="size-5" /></button>
+        <Tip label="Download" side="bottom"><a href={url} download={name} target="_blank" rel="noopener noreferrer" aria-label="Download"
+          className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><Download className="size-5" /></a></Tip>
+        <Tip label="Close (Esc)" side="bottom"><button type="button" onClick={onClose} aria-label="Close"
+          className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><X className="size-5" /></button></Tip>
       </div>
       <div onClick={(e) => e.stopPropagation()} className="flex max-h-full max-w-full items-center justify-center">
         {video ? (
@@ -66,12 +68,29 @@ function ReactionChips({ m, myUid, onToggle }: { m: ChatMessage; myUid: string |
   );
 }
 
-export function ChatPanel({ meetingId, me, messages, canSend }: {
+export function ChatPanel({ meetingId, me, messages, canSend, signedIn, onSaveSticker, onSignIn }: {
   meetingId: string;
   me: Participant | null;
   messages: ChatMessage[];
   canSend: boolean;
+  /** Signed in with a ChitChat account (not a guest). */
+  signedIn: boolean;
+  onSaveSticker: (messageId: string) => void;
+  /** Guest wants a ChitChat feature: sign in without leaving the call. */
+  onSignIn: () => void;
 }) {
+  const [stickersOpen, setStickersOpen] = useState(false);
+  const myStickers = useMyStickers(signedIn && stickersOpen ? me?.uid ?? null : null);
+  const pickSticker = async (st: MySticker) => {
+    if (!me) return;
+    setStickersOpen(false);
+    setError(null);
+    try {
+      await sendSticker(meetingId, me, st);
+    } catch (err) {
+      setError(errorMessage(err, "Sticker not sent. Please try again."));
+    }
+  };
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -222,8 +241,20 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
                 </span>
               )}
 
-              {/* Image preview inline */}
-              {m.fileUrl && isImage(m.fileType) ? (
+              {/* Sticker: no bubble, like in ChitChat chats */}
+              {m.sticker && m.stickerUrl ? (
+                <div className={cn("flex items-end gap-1.5", mine && "flex-row-reverse")}>
+                  <StickerView sticker={m.sticker} url={m.stickerUrl} />
+                  {!mine && (
+                    <Tip label={signedIn ? "Save to my stickers" : "Sign in to save this sticker"}>
+                      <button type="button" onClick={() => onSaveSticker(m.id)} aria-label="Save sticker"
+                        className="flex size-8 items-center justify-center rounded-full bg-ink-700 text-muted ring-1 ring-fg/10 transition hover:bg-accent hover:text-white">
+                        <BookmarkPlus className="size-4" />
+                      </button>
+                    </Tip>
+                  )}
+                </div>
+              ) : m.fileUrl && isImage(m.fileType) ? (
                 <button type="button" onClick={() => setViewing({ url: m.fileUrl!, name: m.fileName, video: false })} aria-label={`Open ${m.fileName ?? "image"}`}
                   className="group relative block max-w-[85%] overflow-hidden rounded-2xl ring-1 ring-fg/10 transition hover:ring-accent">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -240,8 +271,10 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
               ) : m.fileUrl && isVideo(m.fileType) ? (
                 <div className="relative max-w-[85%] overflow-hidden rounded-2xl ring-1 ring-fg/10">
                   <video src={m.fileUrl} controls preload="metadata" playsInline className="block max-h-64 w-full bg-black" />
-                  <button type="button" onClick={() => setViewing({ url: m.fileUrl!, name: m.fileName, video: true })} aria-label="View fullscreen"
-                    className="absolute right-2 top-2 rounded-full bg-night/70 p-1.5 text-white hover:bg-night"><Maximize2 className="size-3.5" /></button>
+                  <Tip label="Full screen" side="left" className="absolute right-2 top-2">
+                    <button type="button" onClick={() => setViewing({ url: m.fileUrl!, name: m.fileName, video: true })} aria-label="View fullscreen"
+                      className="rounded-full bg-night/70 p-1.5 text-white hover:bg-night"><Maximize2 className="size-3.5" /></button>
+                  </Tip>
                 </div>
               ) : m.fileUrl ? (
                 /* Non-image file */
@@ -280,7 +313,41 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
       </div>
 
       {/* Compose */}
-      <form onSubmit={send} className="border-t border-fg/6 p-3 space-y-2">
+      <form onSubmit={send} className="relative border-t border-fg/6 p-3 space-y-2">
+        {stickersOpen && (
+          <div className="animate-toast-in absolute inset-x-3 bottom-full mb-2 max-h-72 overflow-hidden rounded-panel bg-ink-800 shadow-2xl ring-1 ring-fg/10">
+            <div className="flex items-center justify-between border-b border-fg/6 px-3 py-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-fg"><Sticker className="size-3.5 text-accent-300" aria-hidden /> My ChitChat stickers</span>
+              <Tip label="Close" side="left">
+                <button type="button" onClick={() => setStickersOpen(false)} aria-label="Close stickers" className="rounded-full p-1 text-muted hover:bg-fg/10 hover:text-fg"><X className="size-3.5" /></button>
+              </Tip>
+            </div>
+            {!signedIn ? (
+              <div className="flex flex-col items-center gap-3 p-5 text-center">
+                <p className="text-xs text-muted">Sign in with your ChitChat number to use your stickers. The meeting keeps going while you sign in.</p>
+                <button type="button" onClick={() => { setStickersOpen(false); onSignIn(); }}
+                  className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-400">
+                  <LogIn className="size-3.5" aria-hidden /> Sign in
+                </button>
+              </div>
+            ) : myStickers.loading ? (
+              <div className="grid grid-cols-4 gap-2 p-3">
+                {Array.from({ length: 8 }, (_, i) => <span key={i} className="aspect-square animate-pulse rounded-xl bg-ink-700" />)}
+              </div>
+            ) : myStickers.data.length === 0 ? (
+              <p className="p-5 text-center text-xs text-muted">No stickers yet. Make some in the ChitChat app and they will show up here.</p>
+            ) : (
+              <div className="scroll-thin grid max-h-60 grid-cols-4 gap-2 overflow-y-auto p-3">
+                {myStickers.data.map((st) => (
+                  <button key={st.id} type="button" onClick={() => void pickSticker(st)} aria-label="Send sticker"
+                    className="flex aspect-square items-center justify-center rounded-xl p-1 transition hover:scale-105 hover:bg-fg/8">
+                    <StickerView sticker={st} url={st.url} size={64} showSpeaker={false} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {error && (
           <p className="rounded-2xl bg-danger/10 px-3 py-2 text-xs text-danger ring-1 ring-danger/20" role="alert">
             {error}
@@ -318,15 +385,29 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
 
         <div className="flex items-center gap-2 rounded-full bg-ink-800 p-1.5 pl-4 ring-1 ring-fg/10 focus-within:ring-accent">
           <input ref={fileRef} type="file" className="sr-only" aria-label="Attach file" onChange={pickFile} disabled={!canSend || uploading} />
-          <button
-            type="button"
-            aria-label="Attach a file"
-            disabled={!canSend || uploading}
-            onClick={() => fileRef.current?.click()}
-            className="shrink-0 text-muted hover:text-fg disabled:opacity-40"
-          >
-            <Paperclip className="size-4" aria-hidden />
-          </button>
+          <Tip label="Attach a photo, video or file">
+            <button
+              type="button"
+              aria-label="Attach a file"
+              disabled={!canSend || uploading}
+              onClick={() => fileRef.current?.click()}
+              className="shrink-0 text-muted hover:text-fg disabled:opacity-40"
+            >
+              <Paperclip className="size-4" aria-hidden />
+            </button>
+          </Tip>
+          <Tip label="Stickers">
+            <button
+              type="button"
+              aria-label="Stickers"
+              aria-expanded={stickersOpen}
+              disabled={!canSend || uploading}
+              onClick={() => setStickersOpen((o) => !o)}
+              className={cn("shrink-0 hover:text-fg disabled:opacity-40", stickersOpen ? "text-accent-300" : "text-muted")}
+            >
+              <Sticker className="size-4" aria-hidden />
+            </button>
+          </Tip>
 
           <label htmlFor="chat-input" className="sr-only">Message</label>
           <input
@@ -339,6 +420,7 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
             className="min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-muted focus:outline-none disabled:opacity-60"
           />
 
+          <Tip label={uploading ? "Uploading…" : "Send"}>
           <button
             type="submit"
             disabled={!canSend || uploading || (!text.trim() && !pendingFile)}
@@ -351,6 +433,7 @@ export function ChatPanel({ meetingId, me, messages, canSend }: {
               <SendHorizontal className="size-4" aria-hidden />
             )}
           </button>
+          </Tip>
         </div>
       </form>
     </div>

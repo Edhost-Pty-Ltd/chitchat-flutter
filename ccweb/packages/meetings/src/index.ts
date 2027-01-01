@@ -6,7 +6,7 @@ import {
 } from 'firebase/firestore';
 import { getDownloadURL, getStorage, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { call, firebase, storageUrl } from '@chitchat/firebase';
-import type { ChatMessage, Meeting, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
+import type { ChatMessage, Meeting, MySticker, StickerRef, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
 
 export * from './model';
 
@@ -46,6 +46,14 @@ export const meetingsApi = {
   respond: (meetingId: string, participantId: string, admit: boolean) =>
     call('respondToJoinRequest', { meetingId, participantId, admit }),
   remove: (meetingId: string, participantId: string) => call('removeMeetingParticipant', { meetingId, participantId }),
+  /** Copy a sticker from the meeting chat into my ChitChat collection. */
+  saveSticker: (meetingId: string, messageId: string) =>
+    call<object, { saved: boolean; reason: 'yours' | 'exists' | null }>('saveMeetingSticker', { meetingId, messageId }),
+  /** As a guest, before signing in: a one-time ticket that keeps my seat. */
+  guestUpgradeTicket: (meetingId: string) =>
+    call<{ meetingId: string }, { ticket: string }>('createGuestUpgradeTicket', { meetingId }),
+  /** After signing in: take over the guest seat under my ChitChat account. */
+  claimGuestSeat: (ticket: string) => call<{ ticket: string }, { meetingId: string }>('claimGuestSeat', { ticket }),
   mute: (meetingId: string, participantId: string) => call('muteMeetingParticipant', { meetingId, participantId }),
   muteAll: (meetingId: string) => call<{ meetingId: string }, { muted: number }>('muteAllMeetingParticipants', { meetingId }),
   settings: (meetingId: string, s: { locked?: boolean; guestAccess?: boolean; rotateAccessCode?: boolean }) =>
@@ -140,6 +148,8 @@ export function useChat(meetingId: string, enabled: boolean): Live<ChatMessage[]
         return {
           id: d.id, senderId: m.senderId, senderName: m.senderName, senderKind: m.senderKind === 'user' ? 'user' : 'guest',
           text: m.text ?? '', fileUrl: m.fileUrl, fileName: m.fileName, fileType: m.fileType,
+          sticker: m.sticker && typeof m.sticker.path === 'string' ? (m.sticker as StickerRef) : undefined,
+          stickerUrl: typeof m.stickerUrl === 'string' ? m.stickerUrl : undefined,
           reactions: (m.reactions && typeof m.reactions === 'object' ? m.reactions : {}) as Record<string, string>,
           createdAt: millis(m.createdAt),
         } satisfies ChatMessage;
@@ -155,6 +165,42 @@ export async function sendChat(meetingId: string, me: Participant, text: string)
   await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
     senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: body, createdAt: serverTimestamp(),
   });
+}
+
+/** Send one of my ChitChat stickers to the meeting chat. */
+export async function sendSticker(meetingId: string, me: Participant, s: MySticker): Promise<void> {
+  const sticker: StickerRef = {
+    path: s.path, kind: s.kind, w: s.w, h: s.h,
+    ...(s.startMs !== undefined ? { startMs: s.startMs } : {}),
+    ...(s.endMs !== undefined ? { endMs: s.endMs } : {}),
+  };
+  await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
+    senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: '',
+    sticker, stickerUrl: s.url, createdAt: serverTimestamp(),
+  });
+}
+
+/** My sticker collection from the ChitChat app, newest first, with file URLs. */
+export function useMyStickers(uid: string | null): Live<MySticker[]> {
+  return useLive<MySticker[]>([], uid ? (next, fail) =>
+    onSnapshot(
+      query(collection(firebase().db, `users/${uid}/stickers`), orderBy('createdAt', 'desc'), limit(200)),
+      (q) => {
+        void Promise.all(q.docs.map(async (d) => {
+          const m = d.data();
+          const path = typeof m.path === 'string' ? m.path : '';
+          const url = path ? await storageUrl(path) : null;
+          if (!url) return null;
+          return {
+            id: d.id, path, url, kind: m.kind === 'video' ? 'video' : 'image',
+            w: typeof m.width === 'number' ? m.width : 512, h: typeof m.height === 'number' ? m.height : 512,
+            ...(typeof m.startMs === 'number' ? { startMs: m.startMs } : {}),
+            ...(typeof m.endMs === 'number' ? { endMs: m.endMs } : {}),
+          } satisfies MySticker;
+        })).then((list) => next(list.filter((x): x is MySticker => x !== null)));
+      },
+      fail,
+    ) : null, [uid]);
 }
 
 /** Set (or clear with null) my reaction on a chat message. */
