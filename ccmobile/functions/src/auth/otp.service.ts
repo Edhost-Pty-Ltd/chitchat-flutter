@@ -29,6 +29,7 @@ interface ChallengeDoc {
   codeHash: string;
   attempts: number;
   consumed: boolean;
+  web?: boolean;
   createdAt: Timestamp;
   expiresAt: Timestamp;
 }
@@ -59,6 +60,7 @@ export async function createChallenge(input: {
   app: AppVariant;
   uid: string | null;
   ip: string;
+  appOnly?: boolean;
 }): Promise<{ challengeId: string; expiresAt: number; resendAfterSeconds: number }> {
   const allowed = OTP_ALLOWED_REGIONS.value().split(',').map((r) => r.trim().toUpperCase());
   if (!input.region || !allowed.includes(input.region)) {
@@ -84,6 +86,7 @@ export async function createChallenge(input: {
     codeHash: hmac(pepper(), `${challengeId}:${code}`),
     attempts: 0,
     consumed: false,
+    ...(input.appOnly ? { web: true } : {}),
     createdAt: Timestamp.fromMillis(now),
     expiresAt: Timestamp.fromMillis(expiresAt),
   };
@@ -141,6 +144,11 @@ export async function createChallenge(input: {
     }
 
     // 3. Fall back to SMS only when the user has no registered app device.
+    if (!deliveredToApp && input.appOnly) {
+      // Web sign-in codes never go by SMS: a SIM swap would hand over the account.
+      await db.collection('otpChallenges').doc(challengeId).delete();
+      throw new HttpsError('failed-precondition', 'We could not reach ChitChat on your phone. Open the app on your phone and try again.');
+    }
     if (!deliveredToApp) {
       const provider = smsProvider();
       try {

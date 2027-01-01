@@ -788,7 +788,16 @@ service cloud.firestore {
             (str(request.resource.data.text, 2000) && request.resource.data.text.size() > 0)
             || (request.resource.data.get('fileUrl', '').size() > 0)
           );
-        allow update, delete: if false;
+        // Reactions: an admitted person may only set or clear their own entry.
+        allow update: if admitted()
+          && meetingDoc().status in ['scheduled', 'active']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          && request.resource.data.reactions is map
+          && request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+          && (!(request.auth.uid in request.resource.data.reactions)
+              || (request.resource.data.reactions[request.auth.uid] is string
+                  && request.resource.data.reactions[request.auth.uid].size() <= 8));
+        allow delete: if false;
       }
     }
 

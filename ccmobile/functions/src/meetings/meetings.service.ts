@@ -19,7 +19,7 @@
 import { onCall, HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { FieldValue, Timestamp, type DocumentSnapshot } from 'firebase-admin/firestore';
-import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
+import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk';
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { auth, db } from '../config/firebase_admin';
@@ -367,10 +367,10 @@ export const joinMeetingRoom = onCall({ region: REGION, maxInstances: 50, secret
   const token = new AccessToken(key, secret, {
     identity: authUid,
     name: mine.get('displayName') as string,
-    metadata: JSON.stringify({ kind: mine.get('kind'), role, photoPath }),
+    metadata: JSON.stringify({ kind: mine.get('kind'), role, photoPath, avatar: (mine.get('avatar') as string | undefined) ?? null }),
     ttl: '2h',
   });
-  token.addGrant({ roomJoin: true, room: m.get('room') as string, canPublish: true, canSubscribe: true, canPublishData: false });
+  token.addGrant({ roomJoin: true, room: m.get('room') as string, canPublish: true, canSubscribe: true, canPublishData: true });
   await ref.update({ lastJoinedAt: FieldValue.serverTimestamp() });
   return { token: await token.toJwt(), url, room: m.get('room') as string, role, identity: authUid };
 });
@@ -413,6 +413,7 @@ const knockSchema = z.object({
   meetingId: idSchema,
   displayName: z.string().trim().min(1).max(60).optional(),
   phone: z.string().max(32).optional(),
+  avatar: z.string().max(200).optional(),
 }).strict();
 
 /**
@@ -453,8 +454,9 @@ export const knockMeeting = onCall({ region: REGION, maxInstances: 50 }, async (
   const ref = participantRef(input.meetingId, authUid);
 
   // Invited users go straight through requestMeetingJoin — this is for everyone else.
-  if (uid !== null && arr(m.get('participants')).includes(uid)) {
-    if (removed.includes(uid)) throw new HttpsError('permission-denied', 'A host removed you from this meeting');
+  const isInvitee = uid !== null && arr(m.get('participants')).includes(uid);
+  // A removed invitee may knock again; a host decides in the waiting room.
+  if (isInvitee && !removed.includes(uid)) {
     await ref.set({
       uid, kind: 'user', displayName: await displayNameOf(uid), role: hostsOf(m).includes(uid) ? 'host' : 'participant',
       state: 'admitted', invited: true, admittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
@@ -462,22 +464,35 @@ export const knockMeeting = onCall({ region: REGION, maxInstances: 50 }, async (
     return { state: 'admitted' as const };
   }
 
-  const displayName = uid !== null ? await displayNameOf(uid) : input.displayName;
+  const previous = await ref.get();
+  const displayName = uid !== null ? await displayNameOf(uid) : (input.displayName ?? (previous.get('displayName') as string | undefined));
   if (!displayName) throw new HttpsError('invalid-argument', 'Enter your name');
 
   if (m.get('locked') === true) throw new HttpsError('failed-precondition', 'This meeting is locked');
+
+  // A guest avatar is a built-in preset or a file they uploaded for this meeting.
+  let guestAvatar: string | null = null;
+  if (uid === null && input.avatar) {
+    const okPreset = /^preset:[a-z0-9-]{1,30}$/.test(input.avatar);
+    const okPath = input.avatar.startsWith(`path:meetings/${input.meetingId}/avatars/${authUid}`) && !input.avatar.includes('..');
+    if (!okPreset && !okPath) throw new HttpsError('invalid-argument', 'Choose a valid avatar');
+    guestAvatar = input.avatar;
+  }
 
   const state = await db.runTransaction(async (tx) => {
     const [fresh, mine] = await Promise.all([tx.get(m.ref), tx.get(ref)]);
     const current = mine.get('state') as ParticipantState | undefined;
     if (current === 'admitted' || current === 'waiting') return current;
-    if (current === 'removed' || current === 'denied') {
-      throw new HttpsError('permission-denied', current === 'removed' ? 'A host removed you from this meeting' : 'A host declined your request');
-    }
+    // Removed people can ask again as often as they like; denied ones cannot.
+    if (current === 'denied') throw new HttpsError('permission-denied', 'A host declined your request');
     if (fresh.get('locked') === true) throw new HttpsError('failed-precondition', 'This meeting is locked');
+    const avatar = guestAvatar ?? (mine.get('avatar') as string | undefined) ?? null;
     tx.set(ref, {
-      uid: authUid, kind: uid !== null ? 'user' : 'guest', displayName, role: 'guest',
-      state: 'waiting', invited: false, requestedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      uid: authUid, kind: uid !== null ? 'user' : 'guest', displayName,
+      role: isInvitee ? 'participant' : 'guest',
+      ...(avatar ? { avatar } : {}),
+      ...(current === 'removed' ? { rejoinRequest: true } : {}),
+      state: 'waiting', invited: isInvitee, requestedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
     return 'waiting' as const;
   });
@@ -498,6 +513,8 @@ export const respondToJoinRequest = onCall({ region: REGION }, async (request) =
       ...(input.admit ? { admittedAt: FieldValue.serverTimestamp() } : { deniedAt: FieldValue.serverTimestamp() }),
       updatedAt: FieldValue.serverTimestamp(),
     });
+    // Admitting someone who was removed earlier lifts the removal.
+    if (input.admit) tx.update(meetings().doc(input.meetingId), { removed: FieldValue.arrayRemove(input.participantId) });
   });
   return { ok: true };
 });
@@ -517,6 +534,44 @@ export const removeMeetingParticipant = onCall({ region: REGION, secrets: LIVEKI
   await batch.commit();
   await roomService()?.removeParticipant(meeting.get('room') as string, input.participantId).catch(() => undefined);
   return { ok: true };
+});
+
+/** Mute one person's microphone. They can unmute themselves again. */
+async function muteMic(svc: RoomServiceClient, room: string, identity: string): Promise<boolean> {
+  const p = await svc.getParticipant(room, identity).catch(() => null);
+  if (!p) return false;
+  let muted = false;
+  for (const t of p.tracks) {
+    if (t.source === TrackSource.MICROPHONE && !t.muted) {
+      await svc.mutePublishedTrack(room, identity, t.sid, true);
+      muted = true;
+    }
+  }
+  return muted;
+}
+
+export const muteMeetingParticipant = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, async (request) => {
+  const input = parse(participantSchema, request.data);
+  const { uid, meeting } = await requireHost(request, input.meetingId);
+  if (input.participantId === uid) throw new HttpsError('invalid-argument', 'Use your own mute button');
+  const svc = roomService();
+  if (!svc) throw new HttpsError('failed-precondition', 'Meetings are not configured on the server');
+  await muteMic(svc, meeting.get('room') as string, input.participantId);
+  return { ok: true };
+});
+
+/** Mute everyone except the host who asked. */
+export const muteAllMeetingParticipants = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, async (request) => {
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  const { uid, meeting } = await requireHost(request, meetingId);
+  const svc = roomService();
+  if (!svc) throw new HttpsError('failed-precondition', 'Meetings are not configured on the server');
+  const room = meeting.get('room') as string;
+  const everyone = await svc.listParticipants(room).catch(() => []);
+  const results = await Promise.all(
+    everyone.filter((p) => p.identity !== uid).map((p) => muteMic(svc, room, p.identity).catch(() => false)),
+  );
+  return { muted: results.filter(Boolean).length };
 });
 
 export const updateMeetingSettings = onCall({ region: REGION }, async (request) => {

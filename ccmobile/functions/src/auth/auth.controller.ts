@@ -16,7 +16,7 @@ import {
   FACE_LOGIN_REQUIRED,
   FACE_LOGIN_EXEMPT_PHONES,
 } from '../config/environment';
-import { FACE_OK_CLAIM } from './session_gate';
+import { FACE_OK_CLAIM, forgetCompanion } from './session_gate';
 import { appVariantSchema, normalizePhone, parse, requirePrimaryDevice, requireUid } from '../utils/validators';
 import { log, maskPhone } from '../utils/logger';
 import { createChallenge, ipBucket, verifyChallenge } from './otp.service';
@@ -28,6 +28,7 @@ const requestSchema = z.object({
   phone: z.string().min(5).max(20),
   app: appVariantSchema,
   purpose: z.enum(['signIn', 'changeNumber']).default('signIn'),
+  web: z.boolean().default(false),
 });
 
 export const requestOtp = onCall(
@@ -51,6 +52,7 @@ export const requestOtp = onCall(
       app: input.app,
       uid,
       ip: ipBucket(request.rawRequest.ip),
+      appOnly: input.web && input.purpose === 'signIn',
     });
     log.info('OTP requested', { phone: maskPhone(e164), purpose: input.purpose, app: input.app });
     return { ...result, phone: e164 };
@@ -60,6 +62,13 @@ export const requestOtp = onCall(
 const verifySchema = z.object({
   challengeId: z.string().uuid(),
   code: z.string().regex(/^\d{6}$/),
+  web: z
+    .object({
+      deviceId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
+      deviceName: z.string().max(80).optional(),
+      os: z.string().max(40).optional(),
+    })
+    .optional(),
 });
 
 export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInstances: 20 }, async (request) => {
@@ -80,6 +89,36 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
   }
 
   const profile = await db.collection('users').doc(uid).get();
+  if (input.web) {
+    // Browser session: only for codes delivered inside the app, existing
+    // accounts without a PIN. It is a companion session, so no face check.
+    if (challenge.web !== true) {
+      throw new HttpsError('failed-precondition', 'Request a new code from the web page.');
+    }
+    if (!profile.exists) {
+      throw new HttpsError('failed-precondition', 'Create your ChitChat account in the app first.');
+    }
+    if (await isTwoStepEnabled(uid)) {
+      throw new HttpsError('failed-precondition', 'Two-step verification is on. Link this browser from the app instead.');
+    }
+    const appClaim = (profile.get('registeredApp') ?? profile.get('activeApp') ?? 'messenger') as string;
+    await db.collection('users').doc(uid).collection('linkedDevices').doc(input.web.deviceId).set(
+      {
+        name: input.web.deviceName ?? 'Web browser',
+        type: 'web',
+        os: input.web.os ?? '',
+        platform: 'web',
+        isCompanion: true,
+        linkedAt: FieldValue.serverTimestamp(),
+        lastActiveAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    forgetCompanion(uid, input.web.deviceId);
+    const webToken = await auth.createCustomToken(uid, { companion: true, deviceId: input.web.deviceId, app: appClaim });
+    log.info('OTP verified (web companion)', { phone: maskPhone(challenge.phone) });
+    return { customToken: webToken, uid, hasProfile: true, phone: challenge.phone, faceRequired: false, pinRequired: false, pinTicket: null };
+  }
 
   // ── App-variant enforcement ──────────────────────────────────────────────
   // On every sign-in (not only on first registration) we update the user

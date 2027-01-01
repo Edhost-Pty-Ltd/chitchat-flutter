@@ -1,6 +1,8 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/routing/routes.dart' show goRouterProvider;
 import '../data/security_repository.dart';
 import '../screens/pin_entry_screen.dart';
 
@@ -61,6 +63,8 @@ class _AppLockGuardState extends ConsumerState<AppLockGuard>
   }
 
   Future<void> _checkLock() async {
+    // Signed out: there is no account to protect, so the app stays usable.
+    if (FirebaseAuth.instance.currentUser == null) return;
     final pinEnabled =
         await ref.read(securityRepositoryProvider).isPinEnabled();
     if (!pinEnabled || !mounted) return;
@@ -69,8 +73,22 @@ class _AppLockGuardState extends ConsumerState<AppLockGuard>
   }
 
   Future<void> _showPinEntry() async {
+    // This widget sits above the app's Navigator (MaterialApp.builder), so the
+    // route must be pushed through the router's own navigator. It may not exist
+    // yet on a cold start: wait for it, otherwise the lock barrier would stay
+    // up with no PIN screen and block every tap.
+    NavigatorState? nav;
+    for (var i = 0; i < 50 && mounted; i++) {
+      nav = ref.read(goRouterProvider).routerDelegate.navigatorKey.currentState;
+      if (nav != null) break;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
     if (!mounted) return;
-    await Navigator.of(context, rootNavigator: true).push<bool>(
+    if (nav == null) {
+      setState(() => _locked = false);
+      return;
+    }
+    await nav.push<bool>(
       PageRouteBuilder<bool>(
         opaque: true,
         transitionDuration: const Duration(milliseconds: 300),

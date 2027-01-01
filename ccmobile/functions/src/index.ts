@@ -67,6 +67,8 @@ export {
   joinMeetingRoom,
   respondToJoinRequest,
   removeMeetingParticipant,
+  muteMeetingParticipant,
+  muteAllMeetingParticipants,
   updateMeetingSettings,
   setMeetingHost,
   expireMeetings,

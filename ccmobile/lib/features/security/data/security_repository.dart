@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -47,9 +48,31 @@ class SecurityRepository {
   final FlutterSecureStorage _secureStorage;
   final SharedPreferences _prefs;
 
-  static const _pinKey = 'app_pin';
-  static const _biometricsKey = 'biometrics_enabled';
-  static const _pinLengthKey = 'pin_length';
+  // The PIN belongs to the signed-in account, not to the phone: every key is
+  // suffixed with the uid, and nobody signed in means no PIN and no lock.
+  static const _legacyPinKey = 'app_pin';
+  static const _legacyBiometricsKey = 'biometrics_enabled';
+  static const _legacyPinLengthKey = 'pin_length';
+  static String? get _uid => FirebaseAuth.instance.currentUser?.uid;
+  static String get _pinKey => 'app_pin_${_uid ?? '-'}';
+  static String get _biometricsKey => 'biometrics_enabled_${_uid ?? '-'}';
+  static String get _pinLengthKey => 'pin_length_${_uid ?? '-'}';
+
+  /// Before accounts had their own PIN there was one per device. The first
+  /// account that reads it takes it over, then the device-wide copy is removed.
+  Future<void> _adoptLegacyPin() async {
+    if (_uid == null) return;
+    final legacy = await _secureStorage.read(key: _legacyPinKey);
+    if (legacy == null || legacy.isEmpty) return;
+    if ((await _secureStorage.read(key: _pinKey)) == null) {
+      await _secureStorage.write(key: _pinKey, value: legacy);
+      await _prefs.setBool(_biometricsKey, _prefs.getBool(_legacyBiometricsKey) ?? false);
+      await _prefs.setInt(_pinLengthKey, _prefs.getInt(_legacyPinLengthKey) ?? legacy.length);
+    }
+    await _secureStorage.delete(key: _legacyPinKey);
+    await _prefs.remove(_legacyBiometricsKey);
+    await _prefs.remove(_legacyPinLengthKey);
+  }
 
   /// Setup PIN for the first time
   Future<void> setupPin({
@@ -69,6 +92,8 @@ class SecurityRepository {
 
   /// Check if PIN is enabled
   Future<bool> isPinEnabled() async {
+    if (_uid == null) return false;
+    await _adoptLegacyPin();
     final pin = await _secureStorage.read(key: _pinKey);
     return pin != null && pin.isNotEmpty;
   }
