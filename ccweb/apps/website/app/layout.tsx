@@ -12,7 +12,6 @@ export const metadata: Metadata = {
   title: { default: "ChitChat – chat, call and meet", template: "%s · ChitChat" },
   description:
     "ChitChat and ChitChat Business: messaging, voice and video calls, meetings you can join from a browser, and tools for talking to customers.",
-  icons: { icon: "/brand/chitchat-logo.png" },
   openGraph: { type: "website", siteName: "ChitChat", images: ["/brand/chitchat-logo.png"] },
 };
 

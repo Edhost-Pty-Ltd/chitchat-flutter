@@ -11,7 +11,6 @@ export const metadata: Metadata = {
   metadataBase: new URL(urls.meetings),
   title: { default: "ChitChat Meetings", template: "%s · ChitChat Meetings" },
   description: "Video meetings for ChitChat users and guests.",
-  icons: { icon: "/brand/chitchat-logo.png" },
   // Meeting pages are private: keep them out of search results.
   robots: { index: false, follow: false },
 };
