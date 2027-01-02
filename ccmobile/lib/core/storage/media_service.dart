@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -132,9 +133,9 @@ class MediaService {
     String? fileName,
     void Function(double progress)? onProgress,
   }) async {
-    print('[MediaService] Starting upload: ${file.path}');
+    debugPrint('[MediaService] Starting upload: ${file.path}');
     final size = await file.length();
-    print('[MediaService] File size: ${size} bytes, max: ${maxBytes} bytes');
+    debugPrint('[MediaService] File size: $size bytes, max: $maxBytes bytes');
     if (size > maxBytes) {
       throw AppException(
         'This file is too large (max ${(maxBytes / 1024 / 1024).round()} MB).',
@@ -146,10 +147,10 @@ class MediaService {
         ? file.path.split('.').last.toLowerCase()
         : 'bin';
     final path = '$folder/${_uuid.v4()}.$ext';
-    print('[MediaService] Upload path: $path, mime: $mime');
+    debugPrint('[MediaService] Upload path: $path, mime: $mime');
     final ref = _storage.ref(path);
     try {
-      print('[MediaService] Creating putFile task...');
+      debugPrint('[MediaService] Creating putFile task...');
       final task = ref.putFile(
         file,
         SettableMetadata(
@@ -161,43 +162,44 @@ class MediaService {
       // upload so the caller can show Retry.
       var lastMove = DateTime.now();
       var lastBytes = -1;
-      print('[MediaService] Setting up listeners...');
+      debugPrint('[MediaService] Setting up listeners...');
       final sub = task.snapshotEvents.listen(
         (s) {
           if (s.bytesTransferred != lastBytes) {
             lastBytes = s.bytesTransferred;
             lastMove = DateTime.now();
-            print(
+            debugPrint(
               '[MediaService] Progress: ${s.bytesTransferred}/${s.totalBytes} bytes',
             );
           }
-          if (onProgress != null && s.totalBytes > 0)
+          if (onProgress != null && s.totalBytes > 0) {
             onProgress(s.bytesTransferred / s.totalBytes);
+          }
         },
         onError: (e) {
-          print('[MediaService] Upload error in listener: $e');
+          debugPrint('[MediaService] Upload error in listener: $e');
         },
       );
       final watchdog = Timer.periodic(const Duration(seconds: 10), (_) {
         final stalled = DateTime.now().difference(lastMove);
         if (stalled > const Duration(seconds: 90)) {
-          print(
+          debugPrint(
             '[MediaService] Upload stalled for ${stalled.inSeconds}s, cancelling...',
           );
           task.cancel();
         }
       });
       try {
-        print('[MediaService] Awaiting task completion...');
+        debugPrint('[MediaService] Awaiting task completion...');
         await task;
-        print('[MediaService] Upload complete!');
+        debugPrint('[MediaService] Upload complete!');
       } finally {
         watchdog.cancel();
         await sub.cancel();
       }
       return UploadResult(path: path, size: size, mimeType: mime);
     } catch (e) {
-      print('[MediaService] Upload failed: $e');
+      debugPrint('[MediaService] Upload failed: $e');
       if (e is FirebaseException && e.code == 'canceled') {
         throw AppException(
           'The upload stopped. Check your connection and try again.',

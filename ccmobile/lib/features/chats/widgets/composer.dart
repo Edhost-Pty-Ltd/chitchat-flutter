@@ -118,8 +118,6 @@ class _ComposerState extends ConsumerState<Composer>
   /// Anchors the desktop attach popover above the "+" button.
   final _plusKey = GlobalKey();
 
-  /// Anchors the desktop emoji popover above the emoji button.
-  final _emojiKey = GlobalKey();
   Timer? _typingTimer;
   bool _typing = false;
 
@@ -173,8 +171,9 @@ class _ComposerState extends ConsumerState<Composer>
     try {
       await _sfx.setAsset('assets/$asset');
       final done = _sfx.play();
-      if (wait)
+      if (wait) {
         await done.timeout(const Duration(milliseconds: 400), onTimeout: () {});
+      }
     } catch (_) {}
   }
 
@@ -202,8 +201,9 @@ class _ComposerState extends ConsumerState<Composer>
 
   void _saveDraft() {
     _draftTimer?.cancel();
-    if (!_drafts || ref.read(composerProvider(widget.chatId)).editing != null)
+    if (!_drafts || ref.read(composerProvider(widget.chatId)).editing != null) {
       return;
+    }
     ref.read(draftsProvider.notifier).save(widget.chatId, _text.text);
   }
 
@@ -321,8 +321,9 @@ class _ComposerState extends ConsumerState<Composer>
   /// The word being typed after "@" (groups), or null.
   String? _mentionQuery() {
     final sel = _text.selection;
-    if (!sel.isValid || !sel.isCollapsed || sel.baseOffset > _text.text.length)
+    if (!sel.isValid || !sel.isCollapsed || sel.baseOffset > _text.text.length) {
       return null;
+    }
     final before = _text.text.substring(0, sel.baseOffset);
     return RegExp(r'(?:^|\s)@([^\s@]{0,30})$').firstMatch(before)?.group(1);
   }
@@ -796,12 +797,13 @@ class _ComposerState extends ConsumerState<Composer>
             source: ImageSource.camera,
             maxDuration: const Duration(minutes: 3),
           );
-          if (x != null && mounted)
+          if (x != null && mounted) {
             await _previewMedia(
               [(file: File(x.path), isVideo: true, length: null)],
               reply,
               statusReply,
             );
+          }
         case 'file':
           final files = await FilePicker.pickFiles();
           final f = files.isEmpty ? null : files.first;
@@ -848,6 +850,8 @@ class _ComposerState extends ConsumerState<Composer>
                   uid: uid,
                   duration: picked.duration,
                   from: picked.from,
+                  destination: picked.destination,
+                  mode: picked.mode,
                 );
           } else if (picked is PickedPlace) {
             await ref
@@ -1056,7 +1060,7 @@ class _ComposerState extends ConsumerState<Composer>
   /// Desktop: the attach menu as a popover above "+" (WhatsApp for Mac).
   Future<String?> _showAttachPopover() {
     final box = _plusKey.currentContext?.findRenderObject() as RenderBox?;
-    final origin = box == null ? null : box.localToGlobal(Offset.zero);
+    final origin = box?.localToGlobal(Offset.zero);
     return showGeneralDialog<String>(
       context: context,
       barrierDismissible: true,
@@ -1092,65 +1096,6 @@ class _ComposerState extends ConsumerState<Composer>
     );
   }
 
-  /// Desktop: the emoji picker as a popover above its button (WhatsApp for
-  /// Mac). Picks go in at the cursor; the popover stays open for more.
-  Future<void> _showEmojiPopover() async {
-    final box = _emojiKey.currentContext?.findRenderObject() as RenderBox?;
-    final origin = box?.localToGlobal(Offset.zero);
-    final btnWidth = box?.size.width ?? 40;
-    const width = 360.0;
-    const height = 420.0;
-    await showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Close',
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 150),
-      pageBuilder: (ctx, _, _) {
-        final size = MediaQuery.sizeOf(ctx);
-        final dark = Theme.of(ctx).brightness == Brightness.dark;
-        final right =
-            size.width - ((origin?.dx ?? size.width - 60) + btnWidth) - 4;
-        return Stack(
-          children: [
-            Positioned(
-              right: right.clamp(8.0, size.width - width - 8),
-              bottom: size.height - (origin?.dy ?? size.height - 60) + 8,
-              width: width,
-              height: height.clamp(240.0, size.height - 80),
-              child: Material(
-                color: dark ? const Color(0xFF2B2B2B) : Colors.white,
-                elevation: 18,
-                shadowColor: Colors.black54,
-                clipBehavior: Clip.antiAlias,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(
-                    color: dark
-                        ? const Color(0xFF3D3D3D)
-                        : const Color(0xFFE5E2DE),
-                  ),
-                ),
-                child: EmojiPicker(textEditingController: _text),
-              ),
-            ),
-          ],
-        );
-      },
-      transitionBuilder: (_, a, _, child) {
-        final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
-        return FadeTransition(
-          opacity: c,
-          child: ScaleTransition(
-            alignment: Alignment.bottomRight,
-            scale: Tween(begin: 0.94, end: 1.0).animate(c),
-            child: child,
-          ),
-        );
-      },
-    );
-    if (mounted) _focus.requestFocus();
-  }
 
   Future<void> _shareContact() async {
     // Web and desktop: from the contacts the phone synced (ChitChat people).
@@ -1237,8 +1182,9 @@ class _ComposerState extends ConsumerState<Composer>
           closesAt: draft.closesAt,
           sendAt: draft.sendAt!,
         );
-        if (mounted)
+        if (mounted) {
           showSnack(context, 'Poll scheduled for ${pollWhen(draft.sendAt!)}');
+        }
         return;
       }
       await repo.sendPoll(
@@ -1321,12 +1267,13 @@ class _ComposerState extends ConsumerState<Composer>
   Future<void> _startRecording({bool locked = false}) async {
     if (_recording) return;
     if (!await _recorder.hasPermission()) {
-      if (mounted)
+      if (mounted) {
         showSnack(
           context,
           'Allow microphone access in Settings to record voice messages.',
           error: true,
         );
+      }
       return;
     }
     // Don't record over a voice note that is playing.
@@ -1429,8 +1376,9 @@ class _ComposerState extends ConsumerState<Composer>
     if (_preview.playing) {
       await _preview.pause();
     } else {
-      if (_preview.processingState == ProcessingState.completed)
+      if (_preview.processingState == ProcessingState.completed) {
         await _preview.seek(Duration.zero, index: 0);
+      }
       unawaited(_preview.play());
     }
     if (mounted) setState(() {});
@@ -1484,12 +1432,13 @@ class _ComposerState extends ConsumerState<Composer>
         file = await VideoEdit.concatAudio(parts);
         discard();
       } catch (e) {
-        if (mounted)
+        if (mounted) {
           showSnack(
             context,
             'The voice message could not be prepared. Try again.',
             error: true,
           );
+        }
         discard();
         return;
       }
@@ -1644,8 +1593,9 @@ class _ComposerState extends ConsumerState<Composer>
                   if (!sent || !mounted) return;
                   _text.clear();
                   _draftTimer?.cancel();
-                  if (_drafts)
+                  if (_drafts) {
                     ref.read(draftsProvider.notifier).clear(widget.chatId);
+                  }
                   _setTyping(false);
                   widget.onSent();
                 },

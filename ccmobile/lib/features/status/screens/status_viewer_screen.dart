@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+
 import 'dart:async';
 import 'dart:ui';
 
@@ -78,9 +80,11 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
   final _reply = TextEditingController();
   final _replyFocus = FocusNode();
   bool _paused = false;
+
   /// Paused with the centre button: stays paused until that button is tapped
   /// again (closing a menu or lifting a long press does not resume it).
   bool _userPaused = false;
+
   /// Where the video was when it paused, so resuming continues from there.
   Duration? _pausedAt;
 
@@ -101,6 +105,10 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
   int _burstSeq = 0;
 
   String get _owner => _owners[_ownerIdx];
+
+  /// 1 when moving to the next person, -1 to the previous (slide direction).
+  int _ownerDir = 1;
+  double _dragX = 0;
   bool get _isMine => _owner == ref.read(currentUidProvider);
 
   @override
@@ -151,8 +159,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     if (_openingChat) return;
     _openingChat = true;
     try {
-      final chatId =
-          await ref.read(chatRepositoryProvider).openDirectChat(ownerUid);
+      final chatId = await ref
+          .read(chatRepositoryProvider)
+          .openDirectChat(ownerUid);
       if (!mounted || _owner != ownerUid) return;
       setState(() {
         _replyChatId = chatId;
@@ -207,7 +216,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     if (on == _protected) return;
     _protected = on;
     final ns = NoScreenshot.instance;
-    unawaited((on ? ns.screenshotOff() : ns.screenshotOn()).catchError((_) => false));
+    unawaited(
+      (on ? ns.screenshotOff() : ns.screenshotOn()).catchError((_) => false),
+    );
   }
 
   /// Start showing [s]: reset the bar, load video, record the view.
@@ -238,11 +249,17 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     unawaited(_startAudio(s));
     if (!_isMine && widget.archived == null) {
       final me = ref.read(meProvider);
-      unawaited(ref
-          .read(statusRepositoryProvider)
-          .markViewed(s, me.uid, me.bestName,
-              recordOnServer: !ref.read(isCompanionProvider))
-          .then((_) => ref.read(viewedStatusesProvider.notifier).refresh()));
+      unawaited(
+        ref
+            .read(statusRepositoryProvider)
+            .markViewed(
+              s,
+              me.uid,
+              me.bestName,
+              recordOnServer: !ref.read(isCompanionProvider),
+            )
+            .then((_) => ref.read(viewedStatusesProvider.notifier).refresh()),
+      );
       // Pre-warm the direct chatId in the background so swipe-up is instant.
       unawaited(_ensureReplyChat(s.ownerId));
     }
@@ -263,11 +280,15 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
           final path = s.mediaPath!;
           // The app's container outlives this screen (the download may not).
           final container = ProviderScope.containerOf(context, listen: false);
-          unawaited(cache.fetch(path).then((f) async {
-            if (f != null && s.thumbPath == null && await cache.videoThumb(path) != null) {
-              container.invalidate(statusVideoThumbProvider(path));
-            }
-          }));
+          unawaited(
+            cache.fetch(path).then((f) async {
+              if (f != null &&
+                  s.thumbPath == null &&
+                  await cache.videoThumb(path) != null) {
+                container.invalidate(statusVideoThumbProvider(path));
+              }
+            }),
+          );
         }
         await c.initialize();
         if (!mounted || _shownId != s.id) {
@@ -277,8 +298,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
         if (s.muted) await c.setVolume(0);
         c.addListener(_syncVideoProgress);
         setState(() => _video = c);
-        _progress.duration =
-            c.value.duration > Duration.zero ? c.value.duration : s.showFor;
+        _progress.duration = c.value.duration > Duration.zero
+            ? c.value.duration
+            : s.showFor;
         if (!_paused) {
           await c.play();
           _progress.forward(from: 0);
@@ -298,7 +320,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
         if (local != null) {
           length = await p.setFilePath(local.path);
         } else {
-          length = await p.setUrl(await ref.read(mediaServiceProvider).url(s.mediaPath!));
+          length = await p.setUrl(
+            await ref.read(mediaServiceProvider).url(s.mediaPath!),
+          );
           unawaited(cache.fetch(s.mediaPath!));
         }
         if (!mounted || _shownId != s.id) {
@@ -346,8 +370,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     if (v == null) return;
     ratio = ratio.clamp(0.0, 0.995);
     _progress.value = ratio;
-    _queueSeek(Duration(
-        milliseconds: (v.value.duration.inMilliseconds * ratio).round()));
+    _queueSeek(
+      Duration(milliseconds: (v.value.duration.inMilliseconds * ratio).round()),
+    );
   }
 
   void _seekEnd(double ratio) {
@@ -393,7 +418,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     _paused = paused;
     final v = _video;
     if (paused) {
-      if (!was && v != null && v.value.isInitialized) _pausedAt = v.value.position;
+      if (!was && v != null && v.value.isInitialized) {
+        _pausedAt = v.value.position;
+      }
       _progress.stop();
       v?.pause();
       _voice?.pause();
@@ -403,13 +430,19 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
       // (it can reset while another screen or menu is on top), seek back.
       final at = _pausedAt;
       _pausedAt = null;
-      if (v != null && v.value.isInitialized && at != null &&
+      if (v != null &&
+          v.value.isInitialized &&
+          at != null &&
           v.value.position + const Duration(milliseconds: 600) < at) {
         final total = v.value.duration.inMilliseconds;
-        if (total > 0) _progress.value = (at.inMilliseconds / total).clamp(0.0, 1.0);
-        unawaited(v.seekTo(at).then((_) {
-          if (!_paused && identical(v, _video)) v.play();
-        }));
+        if (total > 0) {
+          _progress.value = (at.inMilliseconds / total).clamp(0.0, 1.0);
+        }
+        unawaited(
+          v.seekTo(at).then((_) {
+            if (!_paused && identical(v, _video)) v.play();
+          }),
+        );
       } else {
         v?.play();
       }
@@ -438,7 +471,10 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
       final start = s.audioStartMs ?? 0;
       final clip = s.audioMs ?? 15000;
       if (start > 0) {
-        await p.setClip(start: Duration(milliseconds: start), end: Duration(milliseconds: start + clip));
+        await p.setClip(
+          start: Duration(milliseconds: start),
+          end: Duration(milliseconds: start + clip),
+        );
       }
       await p.setLoopMode(LoopMode.one);
       if (!mounted || _shownId != s.id) {
@@ -463,12 +499,23 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     _setPaused(_userPaused || _replyActive || _replyFocus.hasFocus);
   }
 
+  /// Tap (right side) / status ended: this person's next status, and after
+  /// their last one the next person's.
   void _next() {
     final items = _items();
     if (_index < items.length - 1) {
       setState(() => _index++);
-    } else if (_ownerIdx < _owners.length - 1) {
+    } else {
+      _nextOwner();
+    }
+  }
+
+  /// Swipe left: straight to the next person (after the last one, close).
+  void _nextOwner() {
+    if (_ownerIdx < _owners.length - 1) {
+      HapticFeedback.selectionClick();
       setState(() {
+        _ownerDir = 1;
         _ownerIdx++;
         _index = 0;
         _replyChatId = null;
@@ -479,11 +526,12 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     }
   }
 
-  void _prev() {
-    if (_index > 0) {
-      setState(() => _index--);
-    } else if (_ownerIdx > 0) {
+  /// Swipe right: the previous person, from their first status.
+  void _prevOwner() {
+    if (_ownerIdx > 0) {
+      HapticFeedback.selectionClick();
       setState(() {
+        _ownerDir = -1;
         _ownerIdx--;
         _index = 0;
         _replyChatId = null;
@@ -491,6 +539,14 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
       });
     } else {
       _show(_items()[_index]);
+    }
+  }
+
+  void _prev() {
+    if (_index > 0) {
+      setState(() => _index--);
+    } else {
+      _prevOwner();
     }
   }
 
@@ -558,350 +614,454 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
           }
           d.globalPosition.dx < mediaQuery.size.width / 3 ? _prev() : _next();
         },
+        // Swipe sideways: next / previous person (taps stay within a person).
+        onHorizontalDragStart: isReplying ? null : (_) => _setPaused(true),
+        onHorizontalDragUpdate: isReplying
+            ? null
+            : (d) => setState(
+                () => _dragX = (_dragX + d.delta.dx).clamp(-160.0, 160.0),
+              ),
+        onHorizontalDragEnd: isReplying
+            ? null
+            : (d) {
+                final v = d.primaryVelocity ?? 0;
+                final dx = _dragX;
+                setState(() => _dragX = 0);
+                _setPaused(_userPaused);
+                if (dx < -60 || v < -450) {
+                  _nextOwner();
+                } else if (dx > 60 || v > 450) {
+                  _prevOwner();
+                }
+              },
+        onHorizontalDragCancel: () {
+          setState(() => _dragX = 0);
+          _setPaused(_userPaused);
+        },
         child: Transform.translate(
-          offset: Offset(0, _dragY > 0 && !isReplying ? _dragY : 0),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // 1. Main Media Content
-              _Content(item: s, video: _video),
-              // Poll, question, link and place stickers.
-              if (s.interactives.isNotEmpty && !isReplying)
-                Positioned.fill(
-                  child: StatusInteractiveLayer(
-                    item: s,
-                    isMine: _isMine,
-                    archived: widget.archived != null,
-                    onPause: _setPaused,
-                    onInsights: widget.archived == null ? () => _showInsights(s) : null,
-                  ),
-                ),
-
-              // 2. Top Vignette Scrim
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 150,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0x99000000), Colors.transparent],
-                      ),
+          offset: Offset(_dragX * 0.35, _dragY > 0 && !isReplying ? _dragY : 0),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 320),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) {
+              final incoming = child.key == ValueKey(_owner);
+              final from = Offset(
+                incoming ? _ownerDir.toDouble() : -_ownerDir.toDouble(),
+                0,
+              );
+              return SlideTransition(
+                position: Tween(begin: from, end: Offset.zero).animate(anim),
+                child: child,
+              );
+            },
+            child: Stack(
+              key: ValueKey(_owner),
+              fit: StackFit.expand,
+              children: [
+                // 1. Main Media Content
+                _Content(item: s, video: _video),
+                // Poll, question, link and place stickers.
+                if (s.interactives.isNotEmpty && !isReplying)
+                  Positioned.fill(
+                    child: StatusInteractiveLayer(
+                      item: s,
+                      isMine: _isMine,
+                      archived: widget.archived != null,
+                      onPause: _setPaused,
+                      onInsights: widget.archived == null
+                          ? () => _showInsights(s)
+                          : null,
                     ),
                   ),
-                ),
-              ),
 
-              // 3. Bottom Vignette Scrim
-              const Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                height: 200,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [Color(0xCC000000), Colors.transparent],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
-              // 4. Frosted blur scrim when reply composer / keyboard is open
-              if (isReplying && !_isMine && widget.archived == null)
-                Positioned.fill(
-                  child: GestureDetector(
-                    onTap: _closeReplyComposer,
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                      child: Container(color: const Color(0x55000000)),
-                    ),
-                  ),
-                ),
-
-              // 5. Floating Reaction Burst
-              if (_burstEmoji != null)
-                _ReactionBurst(
-                  key: ValueKey(_burstSeq),
-                  emoji: _burstEmoji!,
-                ),
-
-              // Centre play/pause (videos): stop on a frame to read the caption.
-              if (s.isVideo &&
-                  _video != null &&
-                  _video!.value.isInitialized &&
-                  !isReplying)
-                Center(
-                  child: _CentrePause(
-                    paused: _userPaused,
-                    onTap: _toggleUserPause,
-                  ),
-                ),
-
-              // 6. Mentions
-              if (s.mentionNames.isNotEmpty && !isReplying)
-                Positioned(
-                  left: Gap.md,
-                  right: Gap.md,
-                  bottom: mediaQuery.padding.bottom +
-                      (s.caption != null ? 132 : 84),
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      for (final n in s.mentionNames)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.16),
-                            ),
-                          ),
-                          child: Text(
-                            '@$n',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                          ),
+                // 2. Top Vignette Scrim
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 150,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x99000000), Colors.transparent],
                         ),
-                    ],
+                      ),
+                    ),
                   ),
                 ),
 
-              if (s.audioPath != null && s.audioName != null && !isReplying)
-                Positioned(
-                  left: 14,
-                  top: mediaQuery.padding.top + 104,
-                  child: IgnorePointer(child: StatusAudioChip(name: s.audioName!)),
+                // 3. Bottom Vignette Scrim
+                const Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  height: 200,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [Color(0xCC000000), Colors.transparent],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              // 7. Top: progress bars and header
-              Positioned(
-                top: mediaQuery.padding.top + 6,
-                left: 10,
-                right: 10,
-                child: Column(
-                  children: [
-                    Row(children: [
-                      for (var i = 0; i < items.length; i++)
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                            child: AnimatedBuilder(
-                              animation: _progress,
-                              builder: (_, _) => ClipRRect(
-                                borderRadius: BorderRadius.circular(2),
-                                child: LinearProgressIndicator(
-                                  value: i < _index
-                                      ? 1
-                                      : (i == _index ? _progress.value : 0),
-                                  minHeight: 2.5,
-                                  backgroundColor:
-                                      Colors.white.withValues(alpha: 0.34),
-                                  color: Colors.white,
+
+                // 4. Frosted blur scrim when reply composer / keyboard is open
+                if (isReplying && !_isMine && widget.archived == null)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: _closeReplyComposer,
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                        child: Container(color: const Color(0x55000000)),
+                      ),
+                    ),
+                  ),
+
+                // 5. Floating Reaction Burst
+                if (_burstEmoji != null)
+                  _ReactionBurst(key: ValueKey(_burstSeq), emoji: _burstEmoji!),
+
+                // Centre play/pause (videos): stop on a frame to read the caption.
+                if (s.isVideo &&
+                    _video != null &&
+                    _video!.value.isInitialized &&
+                    !isReplying)
+                  Center(
+                    child: _CentrePause(
+                      paused: _userPaused,
+                      onTap: _toggleUserPause,
+                    ),
+                  ),
+
+                // 6. Mentions
+                if (s.mentionNames.isNotEmpty && !isReplying)
+                  Positioned(
+                    left: Gap.md,
+                    right: Gap.md,
+                    bottom:
+                        mediaQuery.padding.bottom +
+                        (s.caption != null ? 132 : 84),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (final n in s.mentionNames)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.16),
+                              ),
+                            ),
+                            child: Text(
+                              '@$n',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+
+                if (s.audioPath != null && s.audioName != null && !isReplying)
+                  Positioned(
+                    left: 14,
+                    top: mediaQuery.padding.top + 104,
+                    child: IgnorePointer(
+                      child: StatusAudioChip(name: s.audioName!),
+                    ),
+                  ),
+                // 7. Top: progress bars and header
+                Positioned(
+                  top: mediaQuery.padding.top + 6,
+                  left: 10,
+                  right: 10,
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          for (var i = 0; i < items.length; i++)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                ),
+                                child: AnimatedBuilder(
+                                  animation: _progress,
+                                  builder: (_, _) => ClipRRect(
+                                    borderRadius: BorderRadius.circular(2),
+                                    child: LinearProgressIndicator(
+                                      value: i < _index
+                                          ? 1
+                                          : (i == _index ? _progress.value : 0),
+                                      minHeight: 2.5,
+                                      backgroundColor: Colors.white.withValues(
+                                        alpha: 0.34,
+                                      ),
+                                      color: Colors.white,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                    ]),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      IconButton(
-                        onPressed: _close,
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(
-                          Ionicons.chevronBack,
-                          color: Colors.white,
-                          size: 28,
-                        ),
+                        ],
                       ),
-                      Avatar(name: name, photoPath: photo, size: 38),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15.5,
-                                shadows: [
-                                  Shadow(color: Colors.black38, blurRadius: 4),
-                                ],
-                              ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          IconButton(
+                            onPressed: _close,
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(
+                              Ionicons.chevronBack,
+                              color: Colors.white,
+                              size: 28,
                             ),
-                            Row(mainAxisSize: MainAxisSize.min, children: [
-                              Flexible(
-                                child: Text(
-                                  widget.archived != null
-                                      ? 'Archived · ${chatListStamp(s.createdAt)}'
-                                      : chatListStamp(s.createdAt),
+                          ),
+                          Avatar(name: name, photoPath: photo, size: 38),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12.5,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 15.5,
                                     shadows: [
-                                      Shadow(color: Colors.black38, blurRadius: 4),
+                                      Shadow(
+                                        color: Colors.black38,
+                                        blurRadius: 4,
+                                      ),
                                     ],
                                   ),
                                 ),
-                              ),
-                              if (s.closeFriends) ...const [
-                                Text('  ·  ', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
-                                Icon(Icons.star_rounded, size: 14, color: Color(0xFF22C55E)),
-                                SizedBox(width: 2),
-                                Text(
-                                  'Close friends',
-                                  style: TextStyle(
-                                    color: Color(0xFF22C55E),
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    shadows: [Shadow(color: Colors.black38, blurRadius: 4)],
-                                  ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        widget.archived != null
+                                            ? 'Archived · ${chatListStamp(s.createdAt)}'
+                                            : chatListStamp(s.createdAt),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12.5,
+                                          shadows: [
+                                            Shadow(
+                                              color: Colors.black38,
+                                              blurRadius: 4,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    if (s.closeFriends) ...const [
+                                      Text(
+                                        '  ·  ',
+                                        style: TextStyle(
+                                          color: Colors.white54,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.star_rounded,
+                                        size: 14,
+                                        color: Color(0xFF22C55E),
+                                      ),
+                                      SizedBox(width: 2),
+                                      Text(
+                                        'Close friends',
+                                        style: TextStyle(
+                                          color: Color(0xFF22C55E),
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          shadows: [
+                                            Shadow(
+                                              color: Colors.black38,
+                                              blurRadius: 4,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                    // A reshare of someone's status: repeat icon + "Reshared".
+                                    if (s.resharedFrom != null) ...const [
+                                      Text(
+                                        '  ·  ',
+                                        style: TextStyle(
+                                          color: Colors.white54,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.repeat_rounded,
+                                        size: 14,
+                                        color: Colors.white70,
+                                        shadows: [
+                                          Shadow(
+                                            color: Colors.black38,
+                                            blurRadius: 4,
+                                          ),
+                                        ],
+                                      ),
+                                      SizedBox(width: 3),
+                                      Text(
+                                        'Reshared',
+                                        style: TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          shadows: [
+                                            Shadow(
+                                              color: Colors.black38,
+                                              blurRadius: 4,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                              ],
-                              // A reshare of someone's status: repeat icon + "Reshared".
-                              if (s.resharedFrom != null) ...const [
-                                Text('  ·  ', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
-                                Icon(Icons.repeat_rounded, size: 14, color: Colors.white70,
-                                    shadows: [Shadow(color: Colors.black38, blurRadius: 4)]),
-                                SizedBox(width: 3),
-                                Text(
-                                  'Reshared',
-                                  style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    shadows: [Shadow(color: Colors.black38, blurRadius: 4)],
-                                  ),
-                                ),
-                              ],
-                            ]),
-                          ],
-                        ),
-                      ),
-                      if (widget.archived == null)
-                        _Menu(
-                          item: s,
-                          mine: _isMine,
-                          ownerName: name,
-                          onAction: (action) => _menuAction(context, action, s),
-                          onPause: _setPaused,
-                          onDeleted: () {
-                            if (items.length == 1) _close();
-                          },
-                        ),
-                    ]),
-                  ],
-                ),
-              ),
-
-              // 8. Bottom: scrubber, caption, views (owner) or transparent Composer / Reply bar
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: SafeArea(
-                  top: false,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (s.isVideo &&
-                          _video != null &&
-                          _video!.value.isInitialized &&
-                          !isReplying)
-                        _VideoSeeker(
-                          controller: _video!,
-                          onStart: _seekStart,
-                          onChanged: _seekUpdate,
-                          onEnd: _seekEnd,
-                        ),
-                      if (!s.isText &&
-                          !s.isVoice &&
-                          s.caption != null &&
-                          s.caption!.trim().isNotEmpty &&
-                          !isReplying) ...[
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                          child: Text(
-                            s.caption!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 17.5,
-                              fontWeight: FontWeight.w500,
-                              height: 1.3,
-                              shadows: [
-                                Shadow(color: Colors.black54, blurRadius: 8),
                               ],
                             ),
                           ),
-                        ),
-                        Container(
-                          height: 0.5,
-                          margin: const EdgeInsets.symmetric(horizontal: 12),
-                          color: Colors.white.withValues(alpha: 0.25),
-                        ),
-                      ],
-                      if (widget.archived != null)
-                        Padding(
-                          padding: const EdgeInsets.all(Gap.md),
-                          child: TextButton.icon(
-                            onPressed: () => showStatusInsightsSheet(context, s),
-                            style: TextButton.styleFrom(foregroundColor: Colors.white70),
-                            icon: const Icon(Icons.insights_rounded, size: 18),
-                            label: Text('${s.viewCount ?? 0} ${(s.viewCount ?? 0) == 1 ? 'view' : 'views'} · Insights'),
-                          ),
-                        )
-                      else if (_isMine)
-                        _ViewsButton(
-                          item: s,
-                          onTap: () => _showViews(s),
-                          onInsights: () => _showInsights(s),
-                          prominent: ref.watch(brandProvider).isBusiness,
-                          // My own status: always mine to post again. The
-                          // "allow reshare" setting is about other people.
-                          onReshare: () => _handleReshare(context, ref, s),
-                        )
-                      else
-                        _ReplyBar(
-                          item: s,
-                          chatId: _replyChatOwner == s.ownerId
-                              ? _replyChatId
-                              : null,
-                          isReplying: isReplying,
-                          controller: _reply,
-                          focus: _replyFocus,
-                          ownerName: name,
-                          onOpenReply: _openReplyComposer,
-                          onCloseReply: _closeReplyComposer,
-                          onBurst: _triggerBurst,
-                          onReshare: () => _handleReshare(context, ref, s),
-                        ),
+                          if (widget.archived == null)
+                            _Menu(
+                              item: s,
+                              mine: _isMine,
+                              ownerName: name,
+                              onAction: (action) =>
+                                  _menuAction(context, action, s),
+                              onPause: _setPaused,
+                              onDeleted: () {
+                                if (items.length == 1) _close();
+                              },
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
-              ),
-            ],
+
+                // 8. Bottom: scrubber, caption, views (owner) or transparent Composer / Reply bar
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (s.isVideo &&
+                            _video != null &&
+                            _video!.value.isInitialized &&
+                            !isReplying)
+                          _VideoSeeker(
+                            controller: _video!,
+                            onStart: _seekStart,
+                            onChanged: _seekUpdate,
+                            onEnd: _seekEnd,
+                          ),
+                        if (!s.isText &&
+                            !s.isVoice &&
+                            s.caption != null &&
+                            s.caption!.trim().isNotEmpty &&
+                            !isReplying) ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                            child: Text(
+                              s.caption!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.3,
+                                shadows: [
+                                  Shadow(color: Colors.black54, blurRadius: 8),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Container(
+                            height: 0.5,
+                            margin: const EdgeInsets.symmetric(horizontal: 12),
+                            color: Colors.white.withValues(alpha: 0.25),
+                          ),
+                        ],
+                        if (widget.archived != null)
+                          Padding(
+                            padding: const EdgeInsets.all(Gap.md),
+                            child: TextButton.icon(
+                              onPressed: () =>
+                                  showStatusInsightsSheet(context, s),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white70,
+                              ),
+                              icon: const Icon(
+                                Icons.insights_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                '${s.viewCount ?? 0} ${(s.viewCount ?? 0) == 1 ? 'view' : 'views'} · Insights',
+                              ),
+                            ),
+                          )
+                        else if (_isMine)
+                          _ViewsButton(
+                            item: s,
+                            onTap: () => _showViews(s),
+                            onInsights: () => _showInsights(s),
+                            prominent: ref.watch(brandProvider).isBusiness,
+                            // No reshare button on my own status: people
+                            // cannot reshare their own updates.
+                          )
+                        else
+                          _ReplyBar(
+                            item: s,
+                            chatId: _replyChatOwner == s.ownerId
+                                ? _replyChatId
+                                : null,
+                            isReplying: isReplying,
+                            controller: _reply,
+                            focus: _replyFocus,
+                            ownerName: name,
+                            onOpenReply: _openReplyComposer,
+                            onCloseReply: _closeReplyComposer,
+                            onBurst: _triggerBurst,
+                            onReshare: () => _handleReshare(context, ref, s),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -910,7 +1070,11 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
 
   /// Save / Forward from the menu (only offered when the owner allows
   /// resharing, or for my own status).
-  Future<void> _menuAction(BuildContext context, String action, StatusItem s) async {
+  Future<void> _menuAction(
+    BuildContext context,
+    String action,
+    StatusItem s,
+  ) async {
     _setPaused(true);
     try {
       switch (action) {
@@ -929,6 +1093,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
     WidgetRef ref,
     StatusItem s,
   ) async {
+    // My own status can't be reshared (the button is hidden; this guards
+    // any other path).
+    if (s.ownerId == ref.read(currentUidProvider)) return;
     // Nothing is posted from here: the reshare opens the same preview as a
     // new status (caption editable), so a stray tap never reposts it.
     _setPaused(true);
@@ -946,22 +1113,26 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
             label: 'Preparing...',
           );
           if (file == null || !context.mounted) return;
-          await nav.push(MaterialPageRoute<void>(
-            builder: (_) => StatusMediaComposer(
-              file: file,
-              isVideo: s.isVideo,
-              initialCaption: s.caption,
-              resharedFrom: s.id,
+          await nav.push(
+            MaterialPageRoute<void>(
+              builder: (_) => StatusMediaComposer(
+                file: file,
+                isVideo: s.isVideo,
+                initialCaption: s.caption,
+                resharedFrom: s.id,
+              ),
             ),
-          ));
+          );
         case StatusType.text:
-          await nav.push(MaterialPageRoute<void>(
-            builder: (_) => StatusComposerScreen(
-              initialText: s.text,
-              initialBackground: s.backgroundColor,
-              resharedFrom: s.id,
+          await nav.push(
+            MaterialPageRoute<void>(
+              builder: (_) => StatusComposerScreen(
+                initialText: s.text,
+                initialBackground: s.backgroundColor,
+                resharedFrom: s.id,
+              ),
             ),
-          ));
+          );
         case StatusType.voice:
           final path = s.mediaPath;
           if (path == null) return;
@@ -978,7 +1149,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
             label: 'Preparing...',
           );
           if (file == null) return;
-          ref.read(statusUploadsProvider.notifier).postVoice(
+          ref
+              .read(statusUploadsProvider.notifier)
+              .postVoice(
                 file: file,
                 durationMs: s.durationMs ?? 15000,
                 backgroundColor: s.backgroundColor ?? kStatusColours.first.bg,
@@ -1027,28 +1200,28 @@ class _ReactionBurstState extends State<_ReactionBurst>
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        child: Center(
-          child: AnimatedBuilder(
-            animation: _c,
-            builder: (_, child) {
-              final t = _c.value;
-              final scale = t < 0.25
-                  ? Curves.easeOutBack.transform(t / 0.25) * 1.15
-                  : 1.15 - ((t - 0.25) * 0.25);
-              final opacity = t < 0.65 ? 1.0 : (1.0 - (t - 0.65) / 0.35);
-              final dy = -60.0 * Curves.easeOut.transform(t);
-              return Transform.translate(
-                offset: Offset(0, dy),
-                child: Transform.scale(
-                  scale: scale.clamp(0.0, 2.0),
-                  child: Opacity(opacity: opacity.clamp(0.0, 1.0), child: child),
-                ),
-              );
-            },
-            child: Text(widget.emoji, style: const TextStyle(fontSize: 78)),
-          ),
-        ),
-      );
+    child: Center(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, child) {
+          final t = _c.value;
+          final scale = t < 0.25
+              ? Curves.easeOutBack.transform(t / 0.25) * 1.15
+              : 1.15 - ((t - 0.25) * 0.25);
+          final opacity = t < 0.65 ? 1.0 : (1.0 - (t - 0.65) / 0.35);
+          final dy = -60.0 * Curves.easeOut.transform(t);
+          return Transform.translate(
+            offset: Offset(0, dy),
+            child: Transform.scale(
+              scale: scale.clamp(0.0, 2.0),
+              child: Opacity(opacity: opacity.clamp(0.0, 1.0), child: child),
+            ),
+          );
+        },
+        child: Text(widget.emoji, style: const TextStyle(fontSize: 78)),
+      ),
+    ),
+  );
 }
 
 /// Scrubber for video statuses.
@@ -1076,117 +1249,130 @@ class _VideoSeekerState extends State<_VideoSeeker> {
       '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<VideoPlayerValue>(
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: widget.controller,
         builder: (_, v, _) {
           final total = v.duration;
           final ms = total.inMilliseconds;
-          final ratio = _drag ??
-              (ms <= 0 ? 0.0 : (v.position.inMilliseconds / ms).clamp(0.0, 1.0));
+          final ratio =
+              _drag ??
+              (ms <= 0
+                  ? 0.0
+                  : (v.position.inMilliseconds / ms).clamp(0.0, 1.0));
           final shown = Duration(milliseconds: (ms * ratio).round());
           return Padding(
             padding: const EdgeInsets.fromLTRB(Gap.md, 0, Gap.md, Gap.xs),
-            child: Row(children: [
-              SizedBox(
-                width: 40,
-                child: Text(
-                  _t(shown),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              Expanded(
-                child: LayoutBuilder(builder: (_, box) {
-                  double at(Offset p) => (p.dx / box.maxWidth).clamp(0.0, 1.0);
-                  void start(Offset p) {
-                    widget.onStart();
-                    setState(() => _drag = at(p));
-                    widget.onChanged(_drag!);
-                  }
-
-                  void move(Offset p) {
-                    setState(() => _drag = at(p));
-                    widget.onChanged(_drag!);
-                  }
-
-                  void end() {
-                    final r = _drag ?? ratio;
-                    setState(() => _drag = null);
-                    widget.onEnd(r);
-                  }
-
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragStart: (d) => start(d.localPosition),
-                    onHorizontalDragUpdate: (d) => move(d.localPosition),
-                    onHorizontalDragEnd: (_) => end(),
-                    onHorizontalDragCancel: end,
-                    onTapDown: (d) => start(d.localPosition),
-                    onTapUp: (_) => end(),
-                    onTapCancel: () {
-                      if (_drag != null) end();
-                    },
-                    child: SizedBox(
-                      height: 32,
-                      child: Stack(
-                        alignment: Alignment.centerLeft,
-                        clipBehavior: Clip.none,
-                        children: [
-                          Container(
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: Colors.white30,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                          FractionallySizedBox(
-                            widthFactor: ratio,
-                            child: Container(
-                              height: 3,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: (box.maxWidth * ratio) -
-                                (_drag != null ? 9 : 6),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 120),
-                              width: _drag != null ? 18 : 12,
-                              height: _drag != null ? 18 : 12,
-                              decoration: const BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(color: Colors.black38, blurRadius: 4)
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 40,
+                  child: Text(
+                    _t(shown),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontFeatures: [FontFeature.tabularFigures()],
                     ),
-                  );
-                }),
-              ),
-              SizedBox(
-                width: 40,
-                child: Text(
-                  _t(total),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
-              ),
-            ]),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (_, box) {
+                      double at(Offset p) =>
+                          (p.dx / box.maxWidth).clamp(0.0, 1.0);
+                      void start(Offset p) {
+                        widget.onStart();
+                        setState(() => _drag = at(p));
+                        widget.onChanged(_drag!);
+                      }
+
+                      void move(Offset p) {
+                        setState(() => _drag = at(p));
+                        widget.onChanged(_drag!);
+                      }
+
+                      void end() {
+                        final r = _drag ?? ratio;
+                        setState(() => _drag = null);
+                        widget.onEnd(r);
+                      }
+
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragStart: (d) => start(d.localPosition),
+                        onHorizontalDragUpdate: (d) => move(d.localPosition),
+                        onHorizontalDragEnd: (_) => end(),
+                        onHorizontalDragCancel: end,
+                        onTapDown: (d) => start(d.localPosition),
+                        onTapUp: (_) => end(),
+                        onTapCancel: () {
+                          if (_drag != null) end();
+                        },
+                        child: SizedBox(
+                          height: 32,
+                          child: Stack(
+                            alignment: Alignment.centerLeft,
+                            clipBehavior: Clip.none,
+                            children: [
+                              Container(
+                                height: 3,
+                                decoration: BoxDecoration(
+                                  color: Colors.white30,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                              FractionallySizedBox(
+                                widthFactor: ratio,
+                                child: Container(
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left:
+                                    (box.maxWidth * ratio) -
+                                    (_drag != null ? 9 : 6),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 120),
+                                  width: _drag != null ? 18 : 12,
+                                  height: _drag != null ? 18 : 12,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black38,
+                                        blurRadius: 4,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 40,
+                  child: Text(
+                    _t(total),
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           );
         },
       );
@@ -1230,53 +1416,66 @@ class _Content extends StatelessWidget {
       return Container(
         color: Color(item.backgroundColor ?? kStatusColours.first.bg),
         alignment: Alignment.center,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.18),
-              shape: BoxShape.circle,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 120,
+              height: 120,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.18),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.mic_rounded,
+                color: Colors.white,
+                size: 64,
+              ),
             ),
-            child: const Icon(Icons.mic_rounded, color: Colors.white, size: 64),
-          ),
-          Gap.h16,
-          Text(
-            durationLabel(item.showFor),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
+            Gap.h16,
+            Text(
+              durationLabel(item.showFor),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-          Gap.h4,
-          const Text('Voice status', style: TextStyle(color: Colors.white70)),
-        ]),
+            Gap.h4,
+            const Text('Voice status', style: TextStyle(color: Colors.white70)),
+          ],
+        ),
       );
     }
     if (item.isVideo) {
       final v = video;
       if (v == null || !v.value.isInitialized) {
         // The video's picture while it opens, not a black screen.
-        return Stack(fit: StackFit.expand, children: [
-          StatusVideoThumb(item: item, fit: BoxFit.contain),
-          const Center(
-            child: CircularProgressIndicator.adaptive(
-              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            StatusVideoThumb(item: item, fit: BoxFit.contain),
+            const Center(
+              child: CircularProgressIndicator.adaptive(
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+              ),
             ),
-          ),
-        ]);
+          ],
+        );
       }
       return Center(
         child: AspectRatio(
           aspectRatio: v.value.aspectRatio,
-          child: Stack(fit: StackFit.expand, children: [
-            VideoPlayer(v),
-            if (item.overlayPath != null)
-              IgnorePointer(
-                child: StorageImage(item.overlayPath!, fit: BoxFit.fill),
-              ),
-          ]),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              VideoPlayer(v),
+              if (item.overlayPath != null)
+                IgnorePointer(
+                  child: StorageImage(item.overlayPath!, fit: BoxFit.fill),
+                ),
+            ],
+          ),
         ),
       );
     }
@@ -1295,31 +1494,34 @@ class _CentrePause extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: paused ? 'Play' : 'Pause',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 180),
-            opacity: paused ? 1 : 0.55,
-            child: Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.38),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 1.2),
-              ),
-              child: Icon(
-                paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                color: Colors.white,
-                size: 38,
-              ),
+    button: true,
+    label: paused ? 'Play' : 'Pause',
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 180),
+        opacity: paused ? 1 : 0.55,
+        child: Container(
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.38),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.5),
+              width: 1.2,
             ),
           ),
+          child: Icon(
+            paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+            color: Colors.white,
+            size: 38,
+          ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _Menu extends ConsumerWidget {
@@ -1336,126 +1538,155 @@ class _Menu extends ConsumerWidget {
   final String ownerName;
   final void Function(bool paused) onPause;
   final VoidCallback onDeleted;
+
   /// save | forward (handled by the viewer, which owns the pause state).
   final Future<void> Function(String action) onAction;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Kept live so the menu shows the right "notifications" item.
-    final alerts = !mine && (ref.watch(statusAlertsProvider(item.ownerId)).value ?? false);
+    final alerts =
+        !mine && (ref.watch(statusAlertsProvider(item.ownerId)).value ?? false);
     return GlassMenuButton<String>(
-        icon: Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.14),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.5),
-              width: 1.2,
-            ),
-          ),
-          child: const Icon(
-            Icons.more_horiz_rounded,
-            color: Colors.white,
-            size: 20,
+      icon: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.14),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.5),
+            width: 1.2,
           ),
         ),
-        onOpened: () => onPause(true),
-        onCanceled: () => onPause(false),
-        onSelected: (v) async {
-          final repo = ref.read(statusRepositoryProvider);
-          final uid = ref.read(currentUidProvider)!;
-          switch (v) {
-            case 'caption':
-              final text = await promptText(
+        child: const Icon(
+          Icons.more_horiz_rounded,
+          color: Colors.white,
+          size: 20,
+        ),
+      ),
+      onOpened: () => onPause(true),
+      onCanceled: () => onPause(false),
+      onSelected: (v) async {
+        final repo = ref.read(statusRepositoryProvider);
+        final uid = ref.read(currentUidProvider)!;
+        switch (v) {
+          case 'caption':
+            final text = await promptText(
+              context,
+              title: 'Edit caption',
+              initial: item.caption,
+              hint: 'Add a caption…',
+              maxLength: 700,
+            );
+            if (text != null && context.mounted) {
+              await runWithProgress(
                 context,
-                title: 'Edit caption',
-                initial: item.caption,
-                hint: 'Add a caption…',
-                maxLength: 700,
+                () => repo.updateCaption(item.id, text),
               );
-              if (text != null && context.mounted) {
-                await runWithProgress(
-                    context, () => repo.updateCaption(item.id, text));
-              }
-            case 'delete':
-              final ok = await confirm(
+            }
+          case 'delete':
+            final ok = await confirm(
+              context,
+              title: 'Delete status',
+              message: 'Are you sure you want to delete this status? This cannot be undone.',
+              confirmLabel: 'Delete',
+              destructive: true,
+            );
+            if (ok && context.mounted) {
+              onDeleted();
+              await runWithProgress(context, () => repo.delete(item));
+            }
+          case 'mute':
+            final ok = await confirm(
+              context,
+              title: 'Hide updates',
+              message: "Stop seeing $ownerName's status updates?",
+              confirmLabel: 'Hide',
+            );
+            if (ok) {
+              await repo.setMuted(uid, item.ownerId, true);
+              if (context.mounted) context.pop();
+            }
+          case 'report':
+            await showReportSheet(context, ref, reportedId: item.ownerId);
+          case 'save' || 'forward':
+            await onAction(v);
+          case 'notify':
+            final on = alerts;
+            await repo.setStatusAlerts(item.ownerId, uid, !on);
+            if (context.mounted) {
+              showSnack(
                 context,
-                title: 'Delete status',
-                message:
-                    'Are you sure you want to delete this status? This cannot be undone.',
-                confirmLabel: 'Delete',
-                destructive: true,
+                on
+                    ? "You won't be notified about $ownerName's updates"
+                    : "You'll be notified when $ownerName posts",
               );
-              if (ok && context.mounted) {
-                onDeleted();
-                await runWithProgress(context, () => repo.delete(item));
-              }
-            case 'mute':
-              final ok = await confirm(
-                context,
-                title: 'Hide updates',
-                message: "Stop seeing $ownerName's status updates?",
-                confirmLabel: 'Hide',
-              );
-              if (ok) {
-                await repo.setMuted(uid, item.ownerId, true);
-                if (context.mounted) context.pop();
-              }
-            case 'report':
-              await showReportSheet(context, ref, reportedId: item.ownerId);
-            case 'save' || 'forward':
-              await onAction(v);
-            case 'notify':
-              final on = alerts;
-              await repo.setStatusAlerts(item.ownerId, uid, !on);
-              if (context.mounted) {
-                showSnack(context, on ? "You won't be notified about $ownerName's updates" : "You'll be notified when $ownerName posts");
-              }
-          }
-          onPause(false);
-        },
-        items: () => [
-          // The owner allows resharing (or it is mine): save and forward it.
-          // Photos and videos (the gallery takes no audio).
-          if ((mine || item.allowReshare) && (item.type == StatusType.image || item.isVideo) && item.mediaPath != null)
-            const GlassMenuItem('save', 'Save', icon: Ionicons.downloadOutline),
-          if (mine || item.allowReshare)
-            const GlassMenuItem('forward', 'Forward', icon: Ionicons.arrowRedoOutline),
-          if (!mine)
-            GlassMenuItem(
-              'notify',
-              alerts ? 'Turn off notifications' : 'Get notifications',
-              icon: alerts ? Ionicons.notificationsOffOutline : Ionicons.notificationsOutline,
-            ),
-          if (mine && !item.isText && !ref.read(isCompanionProvider))
-            const GlassMenuItem('caption', 'Edit caption',
-                icon: Ionicons.createOutline),
-          if (mine && !ref.read(isCompanionProvider))
-            const GlassMenuItem('delete', 'Delete',
-                icon: Ionicons.trashOutline, destructive: true),
-          if (!mine)
-            GlassMenuItem('mute', 'Hide $ownerName',
-                icon: Ionicons.eyeOffOutline),
-          if (!mine)
-            const GlassMenuItem('report', 'Report',
-                icon: Ionicons.warningOutline, destructive: true),
-        ],
-      );
+            }
+        }
+        onPause(false);
+      },
+      items: () => [
+        // The owner allows resharing (or it is mine): save and forward it.
+        // Photos and videos (the gallery takes no audio).
+        if ((mine || item.allowReshare) &&
+            (item.type == StatusType.image || item.isVideo) &&
+            item.mediaPath != null)
+          const GlassMenuItem('save', 'Save', icon: Ionicons.downloadOutline),
+        if (mine || item.allowReshare)
+          const GlassMenuItem(
+            'forward',
+            'Forward',
+            icon: Ionicons.arrowRedoOutline,
+          ),
+        if (!mine)
+          GlassMenuItem(
+            'notify',
+            alerts ? 'Turn off notifications' : 'Get notifications',
+            icon: alerts
+                ? Ionicons.notificationsOffOutline
+                : Ionicons.notificationsOutline,
+          ),
+        if (mine && !item.isText && !ref.read(isCompanionProvider))
+          const GlassMenuItem(
+            'caption',
+            'Edit caption',
+            icon: Ionicons.createOutline,
+          ),
+        if (mine && !ref.read(isCompanionProvider))
+          const GlassMenuItem(
+            'delete',
+            'Delete',
+            icon: Ionicons.trashOutline,
+            destructive: true,
+          ),
+        if (!mine)
+          GlassMenuItem(
+            'mute',
+            'Hide $ownerName',
+            icon: Ionicons.eyeOffOutline,
+          ),
+        if (!mine)
+          const GlassMenuItem(
+            'report',
+            'Report',
+            icon: Ionicons.warningOutline,
+            destructive: true,
+          ),
+      ],
+    );
   }
 }
+
 class _ViewsButton extends ConsumerWidget {
   const _ViewsButton({
     required this.item,
     required this.onTap,
-    this.onReshare,
     this.onInsights,
     this.prominent = false,
   });
   final StatusItem item;
   final VoidCallback onTap;
-  final VoidCallback? onReshare;
   final VoidCallback? onInsights;
 
   /// Business accounts: Insights is a labelled button, not just an icon.
@@ -1464,7 +1695,8 @@ class _ViewsButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final views = ref.watch(statusViewsProvider(item.id)).value?.length ?? 0;
-    final likes = ref
+    final likes =
+        ref
             .watch(statusReactionsProvider(item.id))
             .value
             ?.where((r) => r.liked || r.emoji != null)
@@ -1480,30 +1712,34 @@ class _ViewsButton extends ConsumerWidget {
               tooltip: 'Insights',
               onPressed: onInsights,
               icon: const Icon(Icons.insights_rounded, color: Colors.white),
-            )
-          else if (onReshare != null)
-            const SizedBox(width: 44),
+            ),
           Expanded(
             child: Center(
-              child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
-                TextButton.icon(
-                  onPressed: onTap,
-                  style: TextButton.styleFrom(foregroundColor: Colors.white),
-                  icon: const Icon(Icons.keyboard_arrow_up),
-                  label: Text(
-                    '$views ${views == 1 ? 'view' : 'views'}${likes > 0 ? '  ·  ♥ $likes' : ''}',
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: onTap,
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    icon: const Icon(Icons.keyboard_arrow_up),
+                    label: Text(
+                      '$views ${views == 1 ? 'view' : 'views'}${likes > 0 ? '  ·  ♥ $likes' : ''}',
+                    ),
                   ),
-                ),
-                if (prominent && onInsights != null)
-                  FilledButton.tonalIcon(
-                    onPressed: onInsights,
-                    icon: const Icon(Icons.insights_rounded, size: 18),
-                    label: const Text('Insights'),
-                  ),
-              ]),
+                  if (prominent && onInsights != null)
+                    FilledButton.tonalIcon(
+                      onPressed: onInsights,
+                      icon: const Icon(Icons.insights_rounded, size: 18),
+                      label: const Text('Insights'),
+                    ),
+                ],
+              ),
             ),
           ),
-          if (onReshare != null) _ReshareButton(onTap: onReshare!),
+          // Keeps the views label centred opposite the Insights icon.
+          if (onInsights != null && !prominent) const SizedBox(width: 48),
         ],
       ),
     );
@@ -1517,46 +1753,44 @@ class _ReshareButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.16),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.22),
-              width: 0.8,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: const Icon(
-            Ionicons.repeat,
-            color: Colors.white,
-            size: 22,
-          ),
+    onTap: onTap,
+    child: Container(
+      width: 42,
+      height: 42,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.16),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.22),
+          width: 0.8,
         ),
-      );
+      ),
+      alignment: Alignment.center,
+      child: const Icon(Ionicons.repeat, color: Colors.white, size: 22),
+    ),
+  );
 }
 
-final statusViewsProvider =
-    StreamProvider.autoDispose.family<List<StatusView>, String>(
-  (ref, id) => ref.watch(statusRepositoryProvider).watchViews(id),
-);
+final statusViewsProvider = StreamProvider.autoDispose
+    .family<List<StatusView>, String>(
+      (ref, id) => ref.watch(statusRepositoryProvider).watchViews(id),
+    );
+
 /// Who reshared a status of mine (repeat icon in the viewers list).
-final statusResharesProvider = StreamProvider.autoDispose.family<Set<String>, String>(
-  (ref, id) => ref.watch(statusRepositoryProvider).watchReshares(id),
-);
-final statusReactionsProvider =
-    StreamProvider.autoDispose.family<List<StatusReaction>, String>(
-  (ref, id) => ref.watch(statusRepositoryProvider).watchReactions(id),
-);
-final _myReactionProvider =
-    StreamProvider.autoDispose.family<StatusReaction?, String>((ref, id) {
-  final uid = ref.watch(currentUidProvider);
-  if (uid == null) return Stream.value(null);
-  return ref.watch(statusRepositoryProvider).watchMyReaction(id, uid);
-});
+final statusResharesProvider = StreamProvider.autoDispose
+    .family<Set<String>, String>(
+      (ref, id) => ref.watch(statusRepositoryProvider).watchReshares(id),
+    );
+final statusReactionsProvider = StreamProvider.autoDispose
+    .family<List<StatusReaction>, String>(
+      (ref, id) => ref.watch(statusRepositoryProvider).watchReactions(id),
+    );
+final _myReactionProvider = StreamProvider.autoDispose
+    .family<StatusReaction?, String>((ref, id) {
+      final uid = ref.watch(currentUidProvider);
+      if (uid == null) return Stream.value(null);
+      return ref.watch(statusRepositoryProvider).watchMyReaction(id, uid);
+    });
 
 class StatusViewersSheet extends ConsumerWidget {
   const StatusViewersSheet({super.key, required this.item});
@@ -1566,11 +1800,13 @@ class StatusViewersSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final views = ref.watch(statusViewsProvider(item.id)).value ?? const [];
-    final reshared = ref.watch(statusResharesProvider(item.id)).value ?? const <String>{};
+    final reshared =
+        ref.watch(statusResharesProvider(item.id)).value ?? const <String>{};
     final liked = {
-      for (final r in ref.watch(statusReactionsProvider(item.id)).value ??
-          const <StatusReaction>[])
-        r.uid
+      for (final r
+          in ref.watch(statusReactionsProvider(item.id)).value ??
+              const <StatusReaction>[])
+        r.uid,
     };
     return SafeArea(
       child: SizedBox(
@@ -1588,39 +1824,55 @@ class StatusViewersSheet extends ConsumerWidget {
                   : ListView(
                       children: [
                         for (final v in views)
-                          Consumer(builder: (context, ref, _) {
-                            final name =
-                                ref.watch(displayNameProvider(v.viewerUid));
-                            final photo = ref
-                                .watch(userProfileProvider(v.viewerUid))
-                                .value
-                                ?.photoPath;
-                            return ListTile(
-                              leading:
-                                  Avatar(name: name, photoPath: photo, size: 40),
-                              title: Text(name.isEmpty
-                                  ? (v.viewerName ?? 'Contact')
-                                  : name),
-                              // Reshared it: the repeat icon right before
-                              // the time they viewed it.
-                              subtitle: Row(children: [
-                                if (reshared.contains(v.viewerUid)) ...[
-                                  Tooltip(
-                                    message: 'Reshared your status',
-                                    child: Icon(Ionicons.repeat,
-                                        size: 15,
-                                        color: Theme.of(context).colorScheme.primary),
-                                  ),
-                                  const SizedBox(width: 4),
-                                ],
-                                Text(chatListStamp(v.viewedAt)),
-                              ]),
-                              trailing: liked.contains(v.viewerUid)
-                                  ? const Icon(Icons.favorite,
-                                      color: Color(0xFFF43F5E))
-                                  : null,
-                            );
-                          }),
+                          Consumer(
+                            builder: (context, ref, _) {
+                              final name = ref.watch(
+                                displayNameProvider(v.viewerUid),
+                              );
+                              final photo = ref
+                                  .watch(userProfileProvider(v.viewerUid))
+                                  .value
+                                  ?.photoPath;
+                              return ListTile(
+                                leading: Avatar(
+                                  name: name,
+                                  photoPath: photo,
+                                  size: 40,
+                                ),
+                                title: Text(
+                                  name.isEmpty
+                                      ? (v.viewerName ?? 'Contact')
+                                      : name,
+                                ),
+                                // Reshared it: the repeat icon right before
+                                // the time they viewed it.
+                                subtitle: Row(
+                                  children: [
+                                    if (reshared.contains(v.viewerUid)) ...[
+                                      Tooltip(
+                                        message: 'Reshared your status',
+                                        child: Icon(
+                                          Ionicons.repeat,
+                                          size: 15,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    Text(chatListStamp(v.viewedAt)),
+                                  ],
+                                ),
+                                trailing: liked.contains(v.viewerUid)
+                                    ? const Icon(
+                                        Icons.favorite,
+                                        color: Color(0xFFF43F5E),
+                                      )
+                                    : null,
+                              );
+                            },
+                          ),
                       ],
                     ),
             ),
@@ -1635,16 +1887,10 @@ class StatusViewersSheet extends ConsumerWidget {
 const _kInlineQuickEmojis = ['😍', '😂', '😮'];
 
 // Full 2x4 quick reactions shown in the blurred "Tap to send" overlay.
-const _kOverlayEmojis = [
-  '😍', '😂', '😮', '😢',
-  '🙏', '👏', '🎉', '💯',
-];
+const _kOverlayEmojis = ['😍', '😂', '😮', '😢', '🙏', '👏', '🎉', '💯'];
 
 // Built-in stickers (2x3 grid in the Stickers tab).
-const _kStickers = [
-  '🥹', '🤩', '😭',
-  '🤣', '🥳', '🔥',
-];
+const _kStickers = ['🥹', '🤩', '😭', '🤣', '🥳', '🔥'];
 
 class _ReplyBar extends ConsumerStatefulWidget {
   const _ReplyBar({
@@ -1695,7 +1941,9 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
       );
       _thumb = f;
       f.then((v) {
-        if (mounted && _thumbFor == s.id && v != null) setState(() => _thumbValue = v);
+        if (mounted && _thumbFor == s.id && v != null) {
+          setState(() => _thumbValue = v);
+        }
       });
     }
     return _thumb!;
@@ -1704,7 +1952,8 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
   /// The reply snapshot, waiting briefly for the picture if it is not ready.
   Future<Map<String, dynamic>> _reply() async {
     final s = widget.item;
-    final thumb = await _thumbOf(s).timeout(const Duration(seconds: 3), onTimeout: () => null);
+    final thumb = await _thumbOf(s)
+        .timeout(const Duration(seconds: 3), onTimeout: () => null);
     return statusReplyWith(s, thumb);
   }
 
@@ -1728,7 +1977,7 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
       await ref
           .read(statusRepositoryProvider)
           .setEmoji(widget.item.id, me.uid, me.bestName, emoji);
-      
+
       // Also send it as a message to the chat inbox
       final repo = ref.read(chatRepositoryProvider);
       final chatId =
@@ -1739,7 +1988,7 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
         emoji,
         await _reply(),
       );
-      
+
       widget.onCloseReply();
     } catch (e) {
       if (mounted) showError(context, e);
@@ -1860,12 +2109,14 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
                                     width: 82,
                                     height: 82,
                                     decoration: BoxDecoration(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.14),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.14,
+                                      ),
                                       borderRadius: BorderRadius.circular(18),
                                       border: Border.all(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.22),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.22,
+                                        ),
                                       ),
                                     ),
                                     alignment: Alignment.center,
@@ -1892,11 +2143,11 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
                 canvasColor: Colors.transparent,
                 scaffoldBackgroundColor: Colors.transparent,
                 colorScheme: Theme.of(context).colorScheme.copyWith(
-                      brightness: Brightness.dark,
-                      surface: Colors.transparent,
-                      onSurface: Colors.white,
-                      onSurfaceVariant: Colors.white70,
-                    ),
+                  brightness: Brightness.dark,
+                  surface: Colors.transparent,
+                  onSurface: Colors.white,
+                  onSurfaceVariant: Colors.white70,
+                ),
               ),
               child: Container(
                 color: Colors.transparent,
@@ -1962,7 +2213,9 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
                               maxLines: 1,
                               maxLength: 4096,
                               style: const TextStyle(
-                                  color: Colors.white, fontSize: 16),
+                                color: Colors.white,
+                                fontSize: 16,
+                              ),
                               onTap: widget.onOpenReply,
                               decoration: const InputDecoration(
                                 isDense: true,
@@ -1985,8 +2238,9 @@ class _ReplyBarState extends ConsumerState<_ReplyBar> {
                                 GestureDetector(
                                   onTap: () => _sendEmoji(e),
                                   child: Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(horizontal: 5),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                    ),
                                     child: Text(
                                       e,
                                       style: TextStyle(
@@ -2053,23 +2307,23 @@ class _SegmentIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          width: 48,
-          height: 30,
-          decoration: BoxDecoration(
-            color: selected
-                ? Colors.white.withValues(alpha: 0.24)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(15),
-          ),
-          alignment: Alignment.center,
-          child: Icon(
-            icon,
-            color: selected ? Colors.white : Colors.white60,
-            size: 20,
-          ),
-        ),
-      );
+    onTap: onTap,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      width: 48,
+      height: 30,
+      decoration: BoxDecoration(
+        color: selected
+            ? Colors.white.withValues(alpha: 0.24)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        icon,
+        color: selected ? Colors.white : Colors.white60,
+        size: 20,
+      ),
+    ),
+  );
 }

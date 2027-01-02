@@ -360,8 +360,9 @@ class CallController extends Notifier<CallSession?> {
       // The no-answer deadline begins when signaling starts, not only after
       // LiveKit connects. A slow TURN/ICE connection cannot ring forever.
       _ringTimeout = Timer(const Duration(seconds: 65), () {
-        if (state?.phase == CallPhase.ringing)
+        if (state?.phase == CallPhase.ringing) {
           unawaited(hangUp(reason: CallEndReason.missed));
+        }
       });
       await _connectMedia(started.room);
     } catch (e) {
@@ -401,19 +402,21 @@ class CallController extends Notifier<CallSession?> {
     try {
       joined = await _api.joinCall(callId).timeout(const Duration(seconds: 15));
     } catch (e) {
-      if (context.mounted)
+      if (context.mounted) {
         showSnack(context, AppException.from(e).message, error: true);
+      }
       return;
     }
     final video = joined.type == 'video';
     if (!await _ensurePermissions(video: video)) {
       unawaited(_api.endCall(callId).catchError((_) {}));
-      if (context.mounted)
+      if (context.mounted) {
         showSnack(
           context,
           'Allow microphone access to join the call.',
           error: true,
         );
+      }
       return;
     }
     CallDoc? doc;
@@ -743,8 +746,9 @@ class CallController extends Notifier<CallSession?> {
     final h = ref.read(heldCallProvider);
     if (h == null) return;
     final current = state;
-    if (current != null && current.live && current.phase == CallPhase.ringing)
+    if (current != null && current.live && current.phase == CallPhase.ringing) {
       return;
+    }
     ref.read(heldCallProvider.notifier).set(null);
     final sub = _heldDocSub;
     _heldDocSub = null;
@@ -982,8 +986,9 @@ class CallController extends Notifier<CallSession?> {
     unawaited(_api.ackCall(doc.id).catchError((_) {}));
     // Call waiting: one call may already be going (it goes on hold when this
     // one is answered); with one on hold as well there is no room for more.
-    if (state?.callId == doc.id || ref.read(heldCallProvider)?.callId == doc.id)
+    if (state?.callId == doc.id || ref.read(heldCallProvider)?.callId == doc.id) {
       return;
+    }
     if ((state?.live ?? false) && ref.read(heldCallProvider) != null) return;
 
     // Resolve the caller's photo to a download URL for the Android call screen.
@@ -1009,8 +1014,9 @@ class CallController extends Notifier<CallSession?> {
           .routerDelegate
           .navigatorKey
           .currentContext;
-      if (ctx != null && ctx.mounted)
+      if (ctx != null && ctx.mounted) {
         unawaited(showWebIncomingCall(ctx, doc, label));
+      }
       return;
     }
     final params = _callKitParams(
@@ -1220,8 +1226,7 @@ class CallController extends Notifier<CallSession?> {
   Future<void> switchCamera() async {
     final s = state;
     if (s == null) return;
-    final track =
-        _room?.localParticipant?.videoTrackPublications.firstOrNull?.track;
+    final track = myCameraTrack(_room?.localParticipant);
     if (track is LocalVideoTrack) {
       await track.setCameraPosition(
         s.frontCamera ? CameraPosition.back : CameraPosition.front,
@@ -1251,8 +1256,7 @@ class CallController extends Notifier<CallSession?> {
     _zoomTimer = Timer(const Duration(milliseconds: 60), () async {
       final want = cameraZoom.value;
       if ((want - _zoomSent).abs() < 0.01) return;
-      final track =
-          _room?.localParticipant?.videoTrackPublications.firstOrNull?.track;
+      final track = myCameraTrack(_room?.localParticipant);
       if (track is! LocalVideoTrack) return;
       try {
         await Helper.setZoom(track.mediaStreamTrack, want);
@@ -1272,17 +1276,27 @@ class CallController extends Notifier<CallSession?> {
     if (want && PlatformInfo.isAndroid && !await _prepareAndroidScreenShare()) {
       return false;
     }
-    try {
-      await _room?.localParticipant
-          ?.setScreenShareEnabled(
-            want,
-            // iOS: capture the whole device through the ReplayKit
-            // BroadcastExtension. Without it only ChitChat itself is captured.
-            screenShareCaptureOptions: const ScreenShareCaptureOptions(
-              useiOSBroadcastExtension: true,
-            ),
-          )
-          .timeout(const Duration(seconds: 8));
+        try {
+      final publish = _room?.localParticipant?.setScreenShareEnabled(
+        want,
+        // iOS: capture the whole device through the ReplayKit
+        // BroadcastExtension. Without it only ChitChat itself is captured.
+        screenShareCaptureOptions: const ScreenShareCaptureOptions(
+          useiOSBroadcastExtension: true,
+        ),
+      );
+      if (want && PlatformInfo.isIOS) {
+        // iOS shows Apple's broadcast picker and waits for "Start Broadcast";
+        // no time limit (a timeout here said "not available" while the
+        // person was still reading the picker). The sharing flag follows
+        // LocalTrackPublishedEvent once the broadcast really starts.
+        unawaited(publish?.catchError((Object e) {
+          debugPrint('[call] iOS screen share failed: $e');
+          return null;
+        }));
+        return true;
+      }
+      await publish?.timeout(const Duration(seconds: 8));
       // iOS only shows the system broadcast picker here; the track (and the
       // sharing flag, via LocalTrackPublishedEvent) follows once the user
       // starts the broadcast. Android and stopping take effect immediately.
@@ -1298,8 +1312,9 @@ class CallController extends Notifier<CallSession?> {
   void _setScreenShareState(bool on) {
     // Read state again: the capture prompt may have been open for a while.
     final now = state;
-    if (now != null && now.screenShare != on)
+    if (now != null && now.screenShare != on) {
       state = now.copyWith(screenShare: on);
+    }
     roomVersion.value++;
   }
 
@@ -1498,8 +1513,9 @@ class CallController extends Notifier<CallSession?> {
         !(current.isOutgoing && current.phase == CallPhase.ringing) &&
             current.micEnabled,
       );
-      if (current.isVideo)
+      if (current.isVideo) {
         await participant.setCameraEnabled(current.cameraEnabled);
+      }
       await AudioManager.instance.setSpeakerOutputPreferred(
         current.speakerOn,
         force: true,
@@ -1539,8 +1555,9 @@ class CallController extends Notifier<CallSession?> {
   EventsListener<RoomEvent> _listenRoom(Room room) {
     return room.createListener()
       ..on<ParticipantConnectedEvent>((_) {
-        if (state?.reconnecting ?? false)
+        if (state?.reconnecting ?? false) {
           state = state!.copyWith(reconnecting: false);
+        }
         _onRemoteJoined();
       })
       ..on<TrackSubscribedEvent>((e) {
@@ -1598,8 +1615,9 @@ class CallController extends Notifier<CallSession?> {
         // unless they only put it on hold (call waiting). Their app marks the
         // hold just before leaving; the doc may arrive a moment after this.
         if (state?.phase != CallPhase.connected ||
-            room.remoteParticipants.isNotEmpty)
+            room.remoteParticipants.isNotEmpty) {
           return;
+        }
         if (state?.remoteOnHold ?? false) return;
         // Their connection may be dropping (network change, tunnel): show
         // "Reconnecting..." and wait for them to come back before ending.
@@ -1620,8 +1638,9 @@ class CallController extends Notifier<CallSession?> {
         if (state?.live ?? false) state = state!.copyWith(reconnecting: true);
       })
       ..on<RoomReconnectedEvent>((_) {
-        if (state?.reconnecting ?? false)
+        if (state?.reconnecting ?? false) {
           state = state!.copyWith(reconnecting: false);
+        }
       })
       ..on<RoomDisconnectedEvent>((e) {
         if (state != null &&
@@ -1771,8 +1790,9 @@ class CallController extends Notifier<CallSession?> {
     }
     // Media failed on this side: end it for the other person too, instead of
     // leaving them on a call that looks connected but is silent.
-    if (reason == CallEndReason.failed)
+    if (reason == CallEndReason.failed) {
       unawaited(_api.endCall(s.callId).catchError((_) {}));
+    }
     await _stopTones();
     // Stop native capture before ending CallKit. This makes iOS remove the
     // orange microphone indicator immediately when End is tapped.
@@ -1935,3 +1955,30 @@ class CallController extends Notifier<CallSession?> {
 final callControllerProvider = NotifierProvider<CallController, CallSession?>(
   CallController.new,
 );
+
+
+/// The video to show for someone: their shared screen when they share one
+/// (it matters more than their face), else their camera. For other people
+/// only tracks that arrived ([subscribed]); none when muted.
+VideoTrack? preferredVideoTrack(Participant? p, {bool local = false}) {
+  if (p == null) return null;
+  VideoTrack? pick(TrackSource source) {
+    for (final pub in p.videoTrackPublications) {
+      if (pub.source != source || pub.muted) continue;
+      if (!local && !pub.subscribed) continue;
+      final t = pub.track;
+      if (t is VideoTrack) return t;
+    }
+    return null;
+  }
+  return pick(TrackSource.screenShareVideo) ?? pick(TrackSource.camera);
+}
+
+/// My own camera (the small self view never shows my shared screen).
+VideoTrack? myCameraTrack(LocalParticipant? p) {
+  if (p == null) return null;
+  for (final pub in p.videoTrackPublications) {
+    if (pub.source == TrackSource.camera && pub.track is VideoTrack) return pub.track as VideoTrack;
+  }
+  return null;
+}

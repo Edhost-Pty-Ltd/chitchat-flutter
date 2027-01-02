@@ -31,6 +31,7 @@ import 'message_notifications.dart';
 import '../../../core/platform/platform_info.dart';
 import '../../calls/services/native_call_ui.dart';
 import '../../../core/errors/crash_report.dart';
+import '../../chats/data/trip_notifications.dart';
 
 const _channels = [
   AndroidNotificationChannel(
@@ -67,6 +68,16 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
   // Android message pushes are data-only so the app can draw them with the
   // sender's photo and a Reply box. iOS shows its own alert. The banner does
   // not wait for Firebase: only a photo that is not cached yet needs it.
+    // A live trip shared with me: the ongoing lock-screen notification.
+  if (data['type'] == 'trip' && PlatformInfo.isAndroid) {
+    final local = FlutterLocalNotificationsPlugin();
+    await local.initialize(
+      settings: notificationInitSettings(),
+      onDidReceiveBackgroundNotificationResponse: notificationBackgroundResponse,
+    );
+    await TripNotifications.show(local, data);
+    return;
+  }
   if (data['type'] == 'message' && PlatformInfo.isAndroid) {
     final local = FlutterLocalNotificationsPlugin();
     await local.initialize(
@@ -430,8 +441,13 @@ class PushService {
 
   Future<void> _onForeground(RemoteMessage m) async {
     final data = m.data;
-    if (data['type'] == 'call' || data['type'] == 'call_cancelled') {
+        if (data['type'] == 'call' || data['type'] == 'call_cancelled') {
       await handleCallPush(data);
+      return;
+    }
+    // The app may be open behind the lock screen: keep the trip up to date.
+    if (data['type'] == 'trip') {
+      await TripNotifications.show(FlutterLocalNotificationsPlugin(), data);
       return;
     }
     // OTP code delivered via push: auto-fill into the OTP screen if it's open.
@@ -501,7 +517,9 @@ class PushService {
       }
       return;
     }
-    switch (data['type']) {
+        switch (data['type']) {
+      case 'trip':
+        if (chatId != null && chatId.isNotEmpty) router.push(Routes.chat(chatId));
       case 'message':
       case 'reaction':
         if (chatId != null && chatId.isNotEmpty) {

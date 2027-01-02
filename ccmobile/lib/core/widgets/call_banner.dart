@@ -9,6 +9,10 @@ import '../../features/chats/providers/voice_playback.dart';
 import '../../features/chats/widgets/voice_playback_strip.dart';
 import '../../features/calls/widgets/floating_call.dart';
 import 'connection_pill.dart';
+import '../routing/routes.dart';
+import '../../features/chats/data/active_trips.dart';
+import '../../features/chats/data/live_location.dart';
+import '../../features/chats/widgets/ongoing_cards.dart' show TripStrip;
 
 /// Height of the in-call strip below the status bar.
 const kCallBannerHeight = 56.0;
@@ -41,7 +45,23 @@ class ActiveCallFrame extends ConsumerWidget {
     // A voice note playing outside its chat gets the same spot (the call
     // strip wins if both are active).
     final voice = !call && ref.watch(voicePlaybackProvider.select((s) => s.showStrip));
-    final strip = call || voice;
+        // A live location / trip going on: a slim bar on every screen except the
+    // chats list (which shows the full trip tiles).
+    final trips = ref.watch(activeTripsProvider).value ?? const [];
+    final tripLive = trips.isNotEmpty && (ref.watch(liveLocationProvider(trips.first.key)).value?.active ?? false);
+    final router = ref.watch(goRouterProvider);
+    return ListenableBuilder(
+      listenable: router.routerDelegate,
+      builder: (context, _) {
+        final onChats = router.routerDelegate.currentConfiguration.uri.path == Routes.chats;
+        final trip = !call && !voice && tripLive && !onChats;
+        return _frame(context, child: child, call: call, voice: voice, trip: trip, floating: floating);
+      },
+    );
+  }
+
+  Widget _frame(BuildContext context, {required Widget child, required bool call, required bool voice, required bool trip, required bool floating}) {
+    final strip = call || voice || trip;
     final brightness = Theme.of(context).brightness;
     // Same tree either way, so screens keep their state when it toggles.
     // Material: this sits above every Scaffold, so the strip's text needs
@@ -52,11 +72,13 @@ class ActiveCallFrame extends ConsumerWidget {
         AnimatedSize(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
-          child: call
+                    child: call
               ? const _CallStrip()
               : voice
                   ? const VoicePlaybackStrip()
-                  : const SizedBox(width: double.infinity),
+                  : trip
+                      ? const TripStrip()
+                      : const SizedBox(width: double.infinity),
         ),
         Expanded(
           child: ClipRRect(

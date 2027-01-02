@@ -163,7 +163,8 @@ Future<void> bootstrap(Flavor flavor) async {
   // Liquid glass shaders, so the tab bar shows full glass on its first frame.
   await LiquidGlass.precache().catchError((_) {});
   // After an update from the React Native app: keep "Continue with <number>".
-  await LocalPrefs(prefs).importLegacyNumbers();
+    await LocalPrefs(prefs).importLegacyNumbers();
+  
 
   runApp(
     ProviderScope(
@@ -257,8 +258,9 @@ Future<void> _bootstrapWeb() async {
         brandProvider.overrideWith((ref) {
           final claimed = ref.watch(sessionClaimsProvider).value?.app;
           if (claimed == 'business' || claimed == 'messenger') {
-            if (prefs.getString(_webVariantKey) != claimed)
+            if (prefs.getString(_webVariantKey) != claimed) {
               prefs.setString(_webVariantKey, claimed!);
+            }
             return BrandConfig.forWeb(_variantOf(claimed));
           }
           return BrandConfig.forWeb(

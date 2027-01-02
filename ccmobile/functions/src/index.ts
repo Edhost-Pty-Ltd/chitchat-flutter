@@ -69,6 +69,9 @@ export {
   removeMeetingParticipant,
   muteMeetingParticipant,
   muteAllMeetingParticipants,
+  createGuestUpgradeTicket,
+  claimGuestSeat,
+  saveMeetingSticker,
   updateMeetingSettings,
   setMeetingHost,
   expireMeetings,
@@ -101,3 +104,4 @@ export { setBusinessPlan } from './business/plans.service';
 export { sendAnonymousMessage } from './messages/anonymous.service';
 export { onPollVoteWritten, remindPollVoters, pollAutoReminders, publishScheduledPolls } from './messages/polls.service';
 export { createCallLink, revokeCallLink, previewCallLink } from './calls/calls.service';
+export { onLiveTripWritten, liveTripChecks } from './chats/live_trips';

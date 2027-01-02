@@ -236,28 +236,28 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
     DateTime? publishAt,
     String? resharedFrom,
   }) {
-    print('[StatusUploads] postMediaBatch called with ${items.length} items');
+    debugPrint('[StatusUploads] postMediaBatch called with ${items.length} items');
     if (items.isEmpty) return;
     final type = items.first.isVideo ? StatusType.video : StatusType.image;
     _start(type, count: items.length, (onProgress) async {
-      print('[StatusUploads] Starting batch upload job');
+      debugPrint('[StatusUploads] Starting batch upload job');
       final a = await _audience(closeFriends: closeFriends);
-      print('[StatusUploads] Audience: ${a.viewers.length} viewers');
+      debugPrint('[StatusUploads] Audience: ${a.viewers.length} viewers');
       String? firstId;
       final n = items.length;
       for (var i = 0; i < n; i++) {
-        print('[StatusUploads] Processing item $i of $n');
+        debugPrint('[StatusUploads] Processing item $i of $n');
         final item = items[i];
         var file = item.file;
         if (item.isVideo && item.trimEnd != null) {
-          print('[StatusUploads] Trimming video...');
+          debugPrint('[StatusUploads] Trimming video...');
           file = await VideoEdit.trim(
             file.path,
             item.trimStart ?? Duration.zero,
             item.trimEnd!,
           );
         }
-        print('[StatusUploads] Calling postMedia for item $i');
+        debugPrint('[StatusUploads] Calling postMedia for item $i');
         final id = await _repo.postMedia(
           _uid,
           ownerName: _name,
@@ -271,7 +271,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
           viewers: a.viewers,
           privacy: a.privacy,
           onProgress: (p) {
-            print(
+            debugPrint(
               '[StatusUploads] Item $i progress: ${(p * 100).toStringAsFixed(1)}%',
             );
             onProgress((i + p) / n);
@@ -287,11 +287,11 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
             audioMs: item.extras.audioMs,
           ),
         );
-        print('[StatusUploads] Item $i complete with ID: $id');
+        debugPrint('[StatusUploads] Item $i complete with ID: $id');
         firstId ??= id;
         onProgress((i + 1) / n);
       }
-      print('[StatusUploads] All items uploaded, first ID: $firstId');
+      debugPrint('[StatusUploads] All items uploaded, first ID: $firstId');
       return (
         id: firstId!,
         seen: a.viewers.isNotEmpty || items.any((i) => i.mentions.isNotEmpty),
@@ -374,7 +374,7 @@ class StatusUploads extends Notifier<List<StatusUpload>> {
         ),
       );
     } catch (e, st) {
-      print('[StatusUploads] _run FAILED: $e\n$st');
+      debugPrint('[StatusUploads] _run FAILED: $e\n$st');
       final message = AppException.from(e).message;
       _update(id, (u) => u.copyWith(failed: true, error: message));
       _toast(

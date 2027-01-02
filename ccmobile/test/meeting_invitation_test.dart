@@ -16,8 +16,8 @@ Meeting _meeting({String status = 'scheduled', bool guests = false, String? code
 
 void main() {
   test('invitation links point at the web meeting app', () {
-    expect(meetingWebUrl('abc123XYZ'), 'https://meet.mychitchat.co.za/meeting/abc123XYZ');
-    expect(_meeting().invitation, 'Client presentation prep\nhttps://meet.mychitchat.co.za/meeting/abc123XYZ');
+    expect(meetingWebUrl('abc123XYZ'), 'https://chitchat-meetings.netlify.app/meeting/abc123XYZ');
+    expect(_meeting().invitation, 'Client presentation prep\nhttps://chitchat-meetings.netlify.app/meeting/abc123XYZ');
   });
 
   test('the access code is only shared when guests are allowed', () {

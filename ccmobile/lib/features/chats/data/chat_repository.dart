@@ -20,6 +20,7 @@ import '../domain/chat_models.dart';
 import '../domain/poll_results.dart';
 import 'chat_archive.dart';
 import '../../../core/storage/chat_media_cache.dart';
+import 'live_location.dart' show TripDestination;
 
 /// Everything a chat screen does with Firestore. Messages are written by the
 /// client (rules enforce shape and ownership) so they work offline; the
@@ -413,7 +414,7 @@ class ChatRepository {
         waveform: waveform ?? const [],
       ).toMap(),
       'replyTo': ?_reply(replyTo),
-      if (statusReply != null) 'statusReply': statusReply,
+      'statusReply': ?statusReply,
       if (viewOnce) 'viewOnce': true,
       'albumId': ?albumId,
     });
@@ -492,15 +493,19 @@ class ChatRepository {
     required double lat,
     required double lng,
     required DateTime until,
+    TripDestination? destination,
   }) async {
     final ref = _messages(chatId).doc();
     await ref.set({
       ..._base(senderId, MessageType.location),
       'location': {
-        'name': 'Live location',
+        'name': destination == null ? 'Live location' : 'On the way to ${destination.name}',
         'lat': lat,
         'lng': lng,
-        'live': {'until': Timestamp.fromDate(until)},
+        'live': {
+          'until': Timestamp.fromDate(until),
+          if (destination != null) 'dest': destination.toMap(),
+        },
       },
     });
     return ref.id;

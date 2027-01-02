@@ -193,7 +193,7 @@ class StripeGateway implements PaymentGateway {
         body: jsonEncode({
           'payment_intent_id': paymentIntentId,
           if (amount != null) 'amount': (amount * 100).toInt(),
-          if (reason != null) 'reason': reason,
+          'reason': ?reason,
         }),
       );
 

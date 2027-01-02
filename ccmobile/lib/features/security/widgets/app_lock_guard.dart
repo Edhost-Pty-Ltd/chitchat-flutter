@@ -1,5 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/routing/routes.dart' show goRouterProvider;
@@ -92,8 +92,8 @@ class _AppLockGuardState extends ConsumerState<AppLockGuard>
       PageRouteBuilder<bool>(
         opaque: true,
         transitionDuration: const Duration(milliseconds: 300),
-        pageBuilder: (_, __, ___) => const PinEntryScreen(),
-        transitionsBuilder: (_, anim, __, child) => FadeTransition(
+        pageBuilder: (_, _, _) => const PinEntryScreen(),
+        transitionsBuilder: (_, anim, _, child) => FadeTransition(
           opacity: anim,
           child: child,
         ),

@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/widgets/avatar.dart';
 import '../../../core/platform/platform_info.dart';
-import '../domain/call_models.dart';
 
 /// Animated modal shown before switching a call from one device to another.
 /// The user must confirm — accidental taps won't disrupt an active call.

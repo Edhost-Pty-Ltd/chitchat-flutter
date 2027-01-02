@@ -40,10 +40,9 @@ class SecuritySettings {
 /// Security repository for PIN and biometric authentication
 class SecurityRepository {
   SecurityRepository({
-    required FlutterSecureStorage secureStorage,
-    required SharedPreferences prefs,
-  }) : _secureStorage = secureStorage,
-       _prefs = prefs;
+    required this._secureStorage,
+    required this._prefs,
+  });
 
   final FlutterSecureStorage _secureStorage;
   final SharedPreferences _prefs;

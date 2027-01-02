@@ -9,7 +9,8 @@ import {
   OTP_ALLOWED_REGIONS,
   OTP_MAX_ATTEMPTS,
   OTP_PEPPER,
-  OTP_TEST_NUMBERS,
+    OTP_TEST_NUMBERS,
+  SMS_DAILY_CAP,
   OTP_TTL_SECONDS,
   type AppVariant,
 } from '../config/environment';
@@ -70,7 +71,10 @@ export async function createChallenge(input: {
   // Per number: one code every 30 s and 5 per hour. Per IP: 20 per hour.
   await consumeRateLimit(`otp:phone:30s:${input.phone}`, 1, RESEND_AFTER_SECONDS);
   await consumeRateLimit(`otp:phone:1h:${input.phone}`, 5, 3600);
-  await consumeRateLimit(`otp:ip:1h:${input.ip}`, 20, 3600);
+    // Per IP is a coarse guard only: mobile carriers and office / event Wi-Fi
+  // put hundreds of real people behind one address, so the limit is high,
+  // sharded (no single hot document) and never blocks if the limiter fails.
+  await consumeRateLimit(`otp:ip:1h:${input.ip}`, 300, 3600, { shards: 20, failOpen: true });
 
   const fixed = testCodes().get(input.phone);
   const code = fixed ?? String(randomInt(0, 1_000_000)).padStart(6, '0');
@@ -117,8 +121,10 @@ export async function createChallenge(input: {
       // 2. Also send a push notification so the user is notified immediately
       //    without having to open ChitChat — they can tap it to see the chat.
       if (deliveredToApp) {
-        const devices = await devicesFor([uid]);
-        const appDevices = devices.filter((d) => d.app === input.app);
+                // Every device of this number, in either app: the code is in the
+        // Alerts chat, which both ChitChat apps show (signing in to Business
+        // while Messenger is the active app must still buzz the phone).
+        const appDevices = await devicesFor([uid], { allApps: true });
         if (appDevices.length > 0) {
           const title = `${appName} ✓`;
           const body = `Your verification code: ${code}. Valid 5 min. Open ChitChat Alerts.`;
@@ -149,7 +155,14 @@ export async function createChallenge(input: {
       await db.collection('otpChallenges').doc(challengeId).delete();
       throw new HttpsError('failed-precondition', 'We could not reach ChitChat on your phone. Open the app on your phone and try again.');
     }
-    if (!deliveredToApp) {
+        if (!deliveredToApp) {
+      try {
+        await consumeRateLimit('sms:global:1d', SMS_DAILY_CAP.value(), 86_400, { shards: 50, failOpen: true });
+      } catch {
+        log.error('SMS daily cap reached', { cap: SMS_DAILY_CAP.value() });
+        await db.collection('otpChallenges').doc(challengeId).delete();
+        throw new HttpsError('unavailable', 'Too many people are signing up right now. Please try again in a few minutes.');
+      }
       const provider = smsProvider();
       try {
         await provider.send(input.phone, otpMessage(code, appName));

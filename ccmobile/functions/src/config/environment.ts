@@ -39,6 +39,12 @@ export const OTP_ALLOWED_REGIONS = defineString('OTP_ALLOWED_REGIONS', {
  * the store review team needs it; every use is logged.
  */
 export const OTP_TEST_NUMBERS = defineString('OTP_TEST_NUMBERS', { default: '' });
+/**
+ * Most verification SMS sent per day across everyone (a cost breaker against
+ * SMS pumping). Codes to numbers with the app installed go in-app and do not
+ * count. Raise it in functions/.env.<project> before a big launch.
+ */
+export const SMS_DAILY_CAP = defineInt('SMS_DAILY_CAP', { default: 10000 });
 
 /** BulkSMS API token (bulksms.com → Settings → API Tokens). */
 export const BULKSMS_TOKEN_ID = defineSecret('BULKSMS_TOKEN_ID');

@@ -107,11 +107,15 @@ class StatusItem {
   bool get isVideo => type == StatusType.video;
   bool get expired => !archived && expiresAt != null && expiresAt!.isBefore(DateTime.now());
 
+  /// Longest status video (1 min 30 s). Voice statuses stay at 60 s.
+  static const maxVideo = Duration(seconds: 90);
+
   /// How long the viewer shows this item (RN: 5 s for photos and text).
   Duration get showFor {
     if (isVideo || isVoice) {
       final ms = durationMs ?? 15000;
-      return Duration(milliseconds: ms.clamp(1000, 60000));
+      final cap = isVideo ? maxVideo.inMilliseconds : 60000;
+      return Duration(milliseconds: ms.clamp(1000, cap));
     }
     return const Duration(seconds: 5);
   }

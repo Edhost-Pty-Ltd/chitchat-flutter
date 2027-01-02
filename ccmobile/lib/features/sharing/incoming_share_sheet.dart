@@ -1,8 +1,7 @@
+import 'package:flutter/foundation.dart';
 import '../profile/data/profile_repository.dart';
 import 'dart:async' show unawaited;
 import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:go_router/go_router.dart';
@@ -447,23 +446,12 @@ class _IncomingShareSheetState extends ConsumerState<IncomingShareSheet> {
                       title: 'New business broadcast',
                       subtitle: null,
                       isSelected: false,
+                      // Opens the business broadcasts screen, where a new
+                      // broadcast is created and sent.
                       onTap: () {
-                        // TODO: Create broadcast
-                        showDialog(
-                          context: context,
-                          builder: (_) => AlertDialog(
-                            title: const Text('Business Broadcast'),
-                            content: const Text(
-                              'Broadcast feature will be implemented in the next phase.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: const Text('OK'),
-                              ),
-                            ],
-                          ),
-                        );
+                        ref.read(incomingShareProvider.notifier).clear();
+                        Navigator.of(context).pop();
+                        context.push(Routes.broadcasts);
                       },
                       dark: dark,
                     ),
@@ -688,7 +676,7 @@ class _BottomMediaPreviewState extends ConsumerState<_BottomMediaPreview> {
         });
       }
     } catch (e) {
-      print('[VideoThumb] Failed to generate thumbnail: $e');
+      debugPrint('[VideoThumb] Failed to generate thumbnail: $e');
       if (mounted) {
         setState(() => _loadingThumb = false);
       }
@@ -1018,27 +1006,27 @@ class _IncomingShareListenerState extends ConsumerState<IncomingShareListener> {
   @override
   Widget build(BuildContext context) {
     ref.listen<SharedMedia?>(incomingShareProvider, (previous, media) {
-      print('[IncomingShareListener] ========================================');
-      print('[IncomingShareListener] 🔔 State changed!');
-      print(
+      debugPrint('[IncomingShareListener] ========================================');
+      debugPrint('[IncomingShareListener] 🔔 State changed!');
+      debugPrint(
         '[IncomingShareListener] Previous: ${previous != null ? "Had media" : "null"}',
       );
-      print(
+      debugPrint(
         '[IncomingShareListener] Current: ${media != null ? "Has media" : "null"}',
       );
-      print('[IncomingShareListener] Time: ${DateTime.now()}');
+      debugPrint('[IncomingShareListener] Time: ${DateTime.now()}');
 
       if (media == null || _isShowingModal) {
-        print(
+        debugPrint(
           '[IncomingShareListener] ⏭️  ${media == null ? "Media is null" : "Modal already showing"}, ignoring',
         );
-        print(
+        debugPrint(
           '[IncomingShareListener] ========================================',
         );
         return;
       }
 
-      print(
+      debugPrint(
         '[IncomingShareListener] ✅ Media received! Attempting to show modal...',
       );
 
@@ -1055,11 +1043,11 @@ class _IncomingShareListenerState extends ConsumerState<IncomingShareListener> {
     const maxAttempts = 10;
 
     if (_isShowingModal || !mounted) {
-      print('[IncomingShareListener] ❌ Already showing or not mounted');
+      debugPrint('[IncomingShareListener] ❌ Already showing or not mounted');
       return;
     }
 
-    print(
+    debugPrint(
       '[IncomingShareListener] 🔍 Attempt ${attempt + 1}/$maxAttempts: Getting Navigator context...',
     );
 
@@ -1067,23 +1055,23 @@ class _IncomingShareListenerState extends ConsumerState<IncomingShareListener> {
     final router = ref.read(goRouterProvider);
     final navContext = router.routerDelegate.navigatorKey.currentContext;
 
-    print(
+    debugPrint(
       '[IncomingShareListener] Router navigator context: ${navContext != null ? "Found" : "null"}',
     );
 
     if (navContext != null && navContext.mounted) {
       final navigator = Navigator.maybeOf(navContext);
-      print(
+      debugPrint(
         '[IncomingShareListener] Navigator from router context: ${navigator != null ? "Available" : "null"}',
       );
 
       if (navigator != null) {
-        print(
+        debugPrint(
           '[IncomingShareListener] ========================================',
         );
-        print('[IncomingShareListener] ✅ Navigator found! Showing modal...');
-        print('[IncomingShareListener] 🚀 Calling showAppSheet...');
-        print(
+        debugPrint('[IncomingShareListener] ✅ Navigator found! Showing modal...');
+        debugPrint('[IncomingShareListener] 🚀 Calling showAppSheet...');
+        debugPrint(
           '[IncomingShareListener] ========================================',
         );
 
@@ -1095,14 +1083,14 @@ class _IncomingShareListenerState extends ConsumerState<IncomingShareListener> {
               useSafeArea: true,
               backgroundColor: Colors.transparent,
               builder: (_) {
-                print(
+                debugPrint(
                   '[IncomingShareListener] 🏗️  Building IncomingShareSheet widget',
                 );
                 return IncomingShareSheet(media: media);
               },
             )
             .then((_) {
-              print('[IncomingShareListener] ✅ Modal dismissed by user');
+              debugPrint('[IncomingShareListener] ✅ Modal dismissed by user');
               if (mounted) {
                 setState(() => _isShowingModal = false);
               }
@@ -1110,15 +1098,15 @@ class _IncomingShareListenerState extends ConsumerState<IncomingShareListener> {
               ref.read(incomingShareProvider.notifier).clear();
             })
             .catchError((error, stackTrace) {
-              print(
+              debugPrint(
                 '[IncomingShareListener] ========================================',
               );
-              print(
+              debugPrint(
                 '[IncomingShareListener] ❌ ERROR showing modal bottom sheet!',
               );
-              print('[IncomingShareListener] Error: $error');
-              print('[IncomingShareListener] StackTrace: $stackTrace');
-              print(
+              debugPrint('[IncomingShareListener] Error: $error');
+              debugPrint('[IncomingShareListener] StackTrace: $stackTrace');
+              debugPrint(
                 '[IncomingShareListener] ========================================',
               );
               if (mounted) {
@@ -1131,7 +1119,7 @@ class _IncomingShareListenerState extends ConsumerState<IncomingShareListener> {
 
     // Navigator not ready yet, retry if we haven't exceeded max attempts
     if (attempt < maxAttempts - 1) {
-      print(
+      debugPrint(
         '[IncomingShareListener] ⏳ Navigator not ready, waiting 500ms before retry...',
       );
       Future.delayed(const Duration(milliseconds: 500), () {
@@ -1140,17 +1128,17 @@ class _IncomingShareListenerState extends ConsumerState<IncomingShareListener> {
         }
       });
     } else {
-      print('[IncomingShareListener] ========================================');
-      print(
+      debugPrint('[IncomingShareListener] ========================================');
+      debugPrint(
         '[IncomingShareListener] ❌ TIMEOUT: Navigator never became available after $maxAttempts attempts',
       );
-      print('[IncomingShareListener] Router: $router');
-      print('[IncomingShareListener] RouterDelegate: ${router.routerDelegate}');
-      print(
+      debugPrint('[IncomingShareListener] Router: $router');
+      debugPrint('[IncomingShareListener] RouterDelegate: ${router.routerDelegate}');
+      debugPrint(
         '[IncomingShareListener] NavigatorKey: ${router.routerDelegate.navigatorKey}',
       );
-      print('[IncomingShareListener] NavigatorKey.currentContext: $navContext');
-      print('[IncomingShareListener] ========================================');
+      debugPrint('[IncomingShareListener] NavigatorKey.currentContext: $navContext');
+      debugPrint('[IncomingShareListener] ========================================');
     }
   }
 }

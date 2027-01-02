@@ -2,6 +2,7 @@
 /// 
 /// Copy this file to `payment_config.dart` and add your actual keys.
 /// Never commit `payment_config.dart` to version control!
+library;
 
 class PaymentConfig {
   // Stripe Configuration

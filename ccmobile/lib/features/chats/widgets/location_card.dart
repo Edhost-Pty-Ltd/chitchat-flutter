@@ -10,6 +10,9 @@ import '../screens/location_picker_screen.dart' show osmPackageName, osmTiles;
 import '../../../core/firebase/firebase_providers.dart';
 import '../data/live_location.dart';
 import '../screens/location_view_screen.dart';
+import '../../profile/data/profile_repository.dart';
+import '../../profile/providers/display_name.dart';
+import 'trip_tile.dart';
 
 /// Open a place in the phone's maps app (Apple Maps on iPhone and Mac,
 /// Google Maps elsewhere), falling back to the browser.
@@ -174,8 +177,73 @@ class LiveLocationCard extends ConsumerWidget {
     final active = live == null ? end.isAfter(DateTime.now()) : live.active;
     final mine = senderId == ref.watch(currentUidProvider);
     final sharingHere = ref.watch(_sharingProvider).contains(messageId);
-    const green = Color(0xFF22C55E);
-
+        const green = Color(0xFF22C55E);
+    void open() => openLocationView(
+          context,
+          LocationViewScreen(lat: at.latitude, lng: at.longitude, name: 'Live location', senderId: senderId, live: key),
+        );
+    // A trip (live location with a destination): the ride-app style tile.
+    if (live != null && live.isTrip) {
+      final path = ref.watch(tripPathProvider(key)).value ?? const TripPath();
+      return SizedBox(
+        width: 284,
+        child: GestureDetector(
+          onTap: open,
+          child: TripTile(
+            trip: live,
+            name: ref.watch(displayNameProvider(senderId)) ?? 'Contact',
+            photoPath: ref.watch(userProfileProvider(senderId)).value?.photoPath,
+            mine: mine,
+            onStop: mine && active && sharingHere ? () => ref.read(liveLocationSharerProvider).stop(chatId, messageId) : null,
+            map: IgnorePointer(
+              child: FlutterMap(
+                key: ValueKey('trip-${at.latitude.toStringAsFixed(4)},${at.longitude.toStringAsFixed(4)}'),
+                options: MapOptions(
+                  initialCameraFit: CameraFit.bounds(
+                    bounds: LatLngBounds.fromPoints([at, live.dest!.point, ?live.origin]),
+                    padding: const EdgeInsets.all(24),
+                    maxZoom: 16,
+                  ),
+                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+                ),
+                children: [
+                  TileLayer(urlTemplate: osmTiles, userAgentPackageName: osmPackageName),
+                  PolylineLayer(polylines: [
+                    if (path.route.length > 1 && live.active)
+                      Polyline(points: path.route, strokeWidth: 4, color: const Color(0xFF111418).withValues(alpha: 0.55),
+                          pattern: StrokePattern.dashed(segments: const [10, 7])),
+                    if (path.trail.length > 1)
+                      Polyline(points: [...path.trail, at], strokeWidth: 5, color: tripGreen, borderStrokeWidth: 1.5, borderColor: Colors.white),
+                  ]),
+                  MarkerLayer(markers: [
+                    Marker(
+                      point: live.dest!.point,
+                      width: 30,
+                      height: 30,
+                      alignment: Alignment.topCenter,
+                      child: const Icon(Icons.flag_circle_rounded, size: 30, color: Color(0xFFE5484D)),
+                    ),
+                    Marker(
+                      point: at,
+                      width: 22,
+                      height: 22,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: live.active ? tripGreen : Colors.grey,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 3),
+                          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
+                        ),
+                      ),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return SizedBox(
       width: 260,
       child: Material(
@@ -248,11 +316,19 @@ class LiveLocationCard extends ConsumerWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Live location', style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 14.5)),
                     Text(
-                      active ? 'Live until ${DateFormat.jm().format(end)}' : 'Live location ended',
+                      live?.dest != null ? 'On the way to ${live!.dest!.name}' : 'Live location',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 14.5),
+                    ),
+                    Text(
+                      _subtitle(live, active, end),
                       style: TextStyle(color: fg.withValues(alpha: 0.7), fontSize: 12.5),
                     ),
+                    if (live != null && live.isTrip && !live.arrived && live.lateMinutes >= 2)
+                      Text('${live.lateMinutes} min late',
+                          style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 12, fontWeight: FontWeight.w700)),
                   ]),
                 ),
               ]),
@@ -269,6 +345,17 @@ class LiveLocationCard extends ConsumerWidget {
       ),
     );
   }
+}
+
+String _subtitle(LiveLocation? live, bool active, DateTime end) {
+  if (live != null && live.isTrip) {
+    if (live.arrived) {
+      final at = live.arrivedAt;
+      return at == null ? 'Arrived' : 'Arrived ${DateFormat.jm().format(at)}';
+    }
+    if (active && live.eta != null) return 'Arrives ${DateFormat.jm().format(live.eta!)}';
+  }
+  return active ? 'Live until ${DateFormat.jm().format(end)}' : 'Live location ended';
 }
 
 /// The message ids I am sharing my live location in right now.

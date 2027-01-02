@@ -524,7 +524,7 @@ class _SmallRound extends StatelessWidget {
   }
 }
 
-/// Pick a photo or a video (up to 60 s) and open the media composer.
+/// Pick a photo or a video (up to 1:30) and open the media composer.
 Future<void> pickStatusMedia(BuildContext context, ImageSource source) =>
     source == ImageSource.camera
     ? openStatusCamera(context)

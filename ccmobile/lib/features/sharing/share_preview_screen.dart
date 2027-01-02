@@ -135,8 +135,9 @@ class _SharePreviewScreenState extends ConsumerState<SharePreviewScreen> {
       final type = first?.type;
       if (type == SharedAttachmentType.image) return 'photo';
       if (type == SharedAttachmentType.video ||
-          type == SharedAttachmentType.audio)
+          type == SharedAttachmentType.audio) {
         return 'video';
+      }
       return 'file';
     }
     if (attachments.isNotEmpty) return '${attachments.length} items';
@@ -245,7 +246,7 @@ class _SharePreviewScreenState extends ConsumerState<SharePreviewScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () {}, // TODO: Navigate to new group
+            onPressed: () => context.push(Routes.newGroup),
             child: Text(
               'New group',
               style: TextStyle(color: brand.primary, fontSize: 15),

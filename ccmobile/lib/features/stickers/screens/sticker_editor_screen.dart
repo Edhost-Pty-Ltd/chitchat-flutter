@@ -192,8 +192,9 @@ class _StickerEditorScreenState extends ConsumerState<StickerEditorScreen> {
         _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await box.toImage(pixelRatio: _outSize / box.size.width);
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (data == null)
+    if (data == null) {
       throw const AppException('The sticker could not be made.');
+    }
     final dir = await getTemporaryDirectory();
     final f = File('${dir.path}/sticker_${const Uuid().v4()}.png');
     return f.writeAsBytes(data.buffer.asUint8List(), flush: true);

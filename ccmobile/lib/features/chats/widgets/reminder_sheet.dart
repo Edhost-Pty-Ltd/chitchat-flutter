@@ -30,7 +30,7 @@ String _countdown(DateTime at) {
   if (d.inMinutes < 60) return 'in ${d.inMinutes} min';
   if (d.inHours < 24) {
     final m = d.inMinutes.remainder(60);
-    return m == 0 ? 'in ${d.inHours} h' : 'in ${d.inHours} h ${m} min';
+    return m == 0 ? 'in ${d.inHours} h' : 'in ${d.inHours} h $m min';
   }
   final days = (d.inHours / 24).round();
   return days == 1 ? 'in 1 day' : 'in $days days';

@@ -49,6 +49,7 @@ import '../features/sharing/incoming_share_sheet.dart';
 import '../features/chats/services/delivery_receipts.dart';
 import '../core/sharing/recipient_ranking_service.dart';
 import '../features/chats/data/live_location.dart';
+import '../features/chats/data/trip_live_activity.dart';
 
 class ChitChatApp extends ConsumerStatefulWidget {
   const ChitChatApp({super.key});
@@ -68,7 +69,12 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
     WidgetsBinding.instance.addObserver(this);
     // Notification channels, tap handling and CallKit events are needed even
     // before sign-in (a tap on a call notification can cold-start the app).
-    ref.read(pushServiceProvider).init();
+            ref.read(pushServiceProvider).init();
+    // iPhone: trips shared with me on the lock screen (Live Activity).
+    ref.read(tripActivityWatcherProvider);
+    // Let the other ChitChat app on this phone offer "Continue with" for my
+    // numbers too (apps that signed in before this was added).
+    unawaited(ref.read(localPrefsProvider).publishKnownNumbers());
     ref.read(incomingCallWatcherProvider).start();
     // Second tick while the app is open on any screen.
     ref.read(deliveryReceiptsProvider).start();
@@ -235,8 +241,9 @@ class _ChitChatAppState extends ConsumerState<ChitChatApp>
     unawaited(
       () async {
         final plan = await ref.read(myPlanProvider.future);
-        if (plan.info.cloudBackup)
+        if (plan.info.cloudBackup) {
           await ref.read(chatBackupProvider).autoBackUp(uid);
+        }
       }().catchError((_) {}),
     );
   }

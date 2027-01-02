@@ -253,10 +253,11 @@ class GroupedSection extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       rows.add(children[i]);
-      if (i < children.length - 1)
+      if (i < children.length - 1) {
         rows.add(
           Divider(height: 0.5, thickness: 0.5, indent: 58, color: divider),
         );
+      }
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),

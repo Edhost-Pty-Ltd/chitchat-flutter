@@ -96,16 +96,20 @@ String? _deepLink(Uri uri) {
     if (uri.scheme == 'chitchat' && uri.host.isNotEmpty) uri.host,
     ...uri.pathSegments.where((s) => s.isNotEmpty),
   ];
-  if (segments.length == 2 && segments[0] == 'join')
+  if (segments.length == 2 && segments[0] == 'join') {
     return Routes.joinGroup(segments[1]);
-  if (segments.length == 2 && segments[0] == 'call')
+  }
+  if (segments.length == 2 && segments[0] == 'call') {
     return Routes.callLink(segments[1]);
+  }
   // meet/<id> (app links) and meeting/<id> (chitchat-meetings.netlify.app invitations).
   if (segments.length == 2 &&
-      (segments[0] == 'meet' || segments[0] == 'meeting'))
+      (segments[0] == 'meet' || segments[0] == 'meeting')) {
     return Routes.meeting(segments[1]);
-  if (segments.length == 2 && segments[0] == 'user')
+  }
+  if (segments.length == 2 && segments[0] == 'user') {
     return Routes.user(segments[1]);
+  }
   return null;
 }
 
@@ -307,8 +311,9 @@ GoRouter buildAppRouter(Ref ref) {
           // Chats is the first page after sign-in and the face check.
           if (_authPaths.contains(loc) ||
               loc == Routes.setupProfile ||
-              loc == Routes.face)
+              loc == Routes.face) {
             return Routes.chats;
+          }
           return null;
       }
     },
@@ -443,8 +448,9 @@ GoRouter buildAppRouter(Ref ref) {
         // that can be dragged around; phones: the full-screen call.
         pageBuilder: (c, s) {
           final call = CallScreen(callId: s.pathParameters['callId']!);
-          if (!usesModalSheets(c))
+          if (!usesModalSheets(c)) {
             return MaterialPage(key: s.pageKey, child: call);
+          }
           return CustomTransitionPage(
             key: s.pageKey,
             opaque: false,

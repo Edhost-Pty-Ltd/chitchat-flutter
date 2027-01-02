@@ -1,6 +1,5 @@
 import 'package:chitchat/app/brand_config.dart';
 import 'package:chitchat/core/firebase/firebase_providers.dart';
-import 'package:chitchat/core/firebase/session_claims.dart';
 import 'package:chitchat/features/business/data/business_plan.dart';
 import 'package:chitchat/features/business/screens/subscription_screen.dart';
 import 'package:chitchat/features/business/screens/shop_checkout_screen.dart';

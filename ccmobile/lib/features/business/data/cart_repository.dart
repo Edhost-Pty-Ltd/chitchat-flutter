@@ -41,7 +41,11 @@ class CartNotifier extends Notifier<List<CartItem>> {
     state = [];
   }
 
-  double get subtotal => state.fold(0, (sum, item) => sum + (item.price * item.quantity));
+}
+
+/// Cart totals, read from the cart state: `ref.watch(cartProvider).total`.
+extension CartTotals on List<CartItem> {
+  double get subtotal => fold(0, (sum, item) => sum + (item.price * item.quantity));
 
   double get tax => subtotal * 0.15; // 15% VAT
 
@@ -49,20 +53,9 @@ class CartNotifier extends Notifier<List<CartItem>> {
 
   double get total => subtotal + tax + deliveryFee;
 
-  int get itemCount => state.fold(0, (sum, item) => sum + item.quantity);
+  int get itemCount => fold(0, (sum, item) => sum + item.quantity);
 }
 
 final cartProvider = NotifierProvider<CartNotifier, List<CartItem>>(CartNotifier.new);
 
-/// Order history
-final ordersProvider = FutureProvider.family<List<Order>, String>((ref, userId) async {
-  // TODO: Fetch from Firestore orders/{orderId}
-  // For now, return mock data
-  return [];
-});
-
-/// Active orders (pending, confirmed, processing, shipped, out for delivery)
-final activeOrdersProvider = Provider.family<List<Order>, String>((ref, userId) {
-  final orders = ref.watch(ordersProvider(userId)).value ?? [];
-  return orders.where((o) => o.status != OrderStatus.delivered && o.status != OrderStatus.cancelled).toList();
-});
+// Order history comes from Firestore: userOrdersProvider in order_service.dart.

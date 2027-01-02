@@ -340,8 +340,9 @@ class MeetingRepository {
   }
 
   Future<void> deleteReminder(String id) async {
-    if (!PlatformInfo.isDesktop)
+    if (!PlatformInfo.isDesktop) {
       await _notifications.cancel(id: _notificationId('reminder:$id'));
+    }
     await _saveReminders(reminders().where((r) => r.id != id).toList());
   }
 }
@@ -384,17 +385,18 @@ class RemindersController extends Notifier<List<Reminder>> {
     state = ref.read(meetingRepositoryProvider).reminders();
     // On the server too, so ChitChat Calendar messages an hour before.
     final uid = ref.read(currentUidProvider);
-    if (uid != null)
+    if (uid != null) {
       unawaited(
         mirrorReminder(ref.read(firestoreProvider), uid, r).catchError((_) {}),
       );
+    }
   }
 
   Future<void> remove(String id) async {
     await ref.read(meetingRepositoryProvider).deleteReminder(id);
     state = ref.read(meetingRepositoryProvider).reminders();
     final uid = ref.read(currentUidProvider);
-    if (uid != null)
+    if (uid != null) {
       unawaited(
         unmirrorReminder(
           ref.read(firestoreProvider),
@@ -402,6 +404,7 @@ class RemindersController extends Notifier<List<Reminder>> {
           id,
         ).catchError((_) {}),
       );
+    }
   }
 }
 

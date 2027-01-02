@@ -22,10 +22,15 @@ export interface DeviceRow {
   apnsToken?: string | null;
 }
 
-export async function devicesFor(uids: string[]): Promise<DeviceRow[]> {
+export async function devicesFor(uids: string[], options: { allApps?: boolean } = {}): Promise<DeviceRow[]> {
   const rows: DeviceRow[] = [];
   await Promise.all(
     uids.map(async (uid) => {
+      if (options.allApps) {
+        const all = await db.collection(`users/${uid}/devices`).get();
+        all.forEach((d) => rows.push({ id: d.id, uid, ...(d.data() as Omit<DeviceRow, 'id' | 'uid'>) }));
+        return;
+      }
       // Read the user's activeApp so we only push to the app they're signed
       // into right now — both Messenger and Business share one uid but the
       // user is only active in one at a time.

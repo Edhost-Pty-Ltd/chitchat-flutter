@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_spacing.dart';
@@ -32,6 +32,8 @@ class PinCodeFieldState extends State<PinCodeField>
     with SingleTickerProviderStateMixin {
   late final List<TextEditingController> _controllers;
   late final List<FocusNode> _focusNodes;
+  // Backspace listeners (one per box). Created once, not on every build.
+  late final List<FocusNode> _listenerNodes;
   late final AnimationController _shakeController;
   late final Animation<Offset> _shakeAnimation;
 
@@ -40,6 +42,7 @@ class PinCodeFieldState extends State<PinCodeField>
     super.initState();
     _controllers = List.generate(widget.length, (_) => TextEditingController());
     _focusNodes = List.generate(widget.length, (_) => FocusNode());
+    _listenerNodes = List.generate(widget.length, (_) => FocusNode(skipTraversal: true));
 
     _shakeController = AnimationController(
       duration: const Duration(milliseconds: 500),
@@ -64,7 +67,7 @@ class PinCodeFieldState extends State<PinCodeField>
     for (final controller in _controllers) {
       controller.dispose();
     }
-    for (final node in _focusNodes) {
+    for (final node in [..._focusNodes, ..._listenerNodes]) {
       node.dispose();
     }
     _shakeController.dispose();
@@ -116,8 +119,8 @@ class PinCodeFieldState extends State<PinCodeField>
     }
   }
 
-  void _onKeyEvent(int index, RawKeyEvent event) {
-    if (event is RawKeyDownEvent &&
+  void _onKeyEvent(int index, KeyEvent event) {
+    if (event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.backspace) {
       if (_controllers[index].text.isEmpty && index > 0) {
         _focusNodes[index - 1].requestFocus();
@@ -153,9 +156,9 @@ class PinCodeFieldState extends State<PinCodeField>
             child: SizedBox(
               width: boxSize,
               height: boxSize,
-              child: RawKeyboardListener(
-                focusNode: FocusNode(),
-                onKey: (event) => _onKeyEvent(index, event),
+              child: KeyboardListener(
+                focusNode: _listenerNodes[index],
+                onKeyEvent: (event) => _onKeyEvent(index, event),
                 child: TextField(
                   controller: _controllers[index],
                   focusNode: _focusNodes[index],
@@ -175,16 +178,16 @@ class PinCodeFieldState extends State<PinCodeField>
                     contentPadding: EdgeInsets.zero,
                     filled: true,
                     fillColor: widget.error
-                        ? theme.colorScheme.errorContainer.withOpacity(0.3)
-                        : theme.colorScheme.surfaceContainerHighest.withOpacity(
-                            0.5,
+                        ? theme.colorScheme.errorContainer.withValues(alpha: 0.3)
+                        : theme.colorScheme.surfaceContainerHighest.withValues(
+                            alpha: 0.5,
                           ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(Radii.md),
                       borderSide: BorderSide(
                         color: widget.error
                             ? theme.colorScheme.error
-                            : theme.colorScheme.outline.withOpacity(0.3),
+                            : theme.colorScheme.outline.withValues(alpha: 0.3),
                         width: 2,
                       ),
                     ),
@@ -193,7 +196,7 @@ class PinCodeFieldState extends State<PinCodeField>
                       borderSide: BorderSide(
                         color: widget.error
                             ? theme.colorScheme.error
-                            : theme.colorScheme.outline.withOpacity(0.3),
+                            : theme.colorScheme.outline.withValues(alpha: 0.3),
                         width: 2,
                       ),
                     ),

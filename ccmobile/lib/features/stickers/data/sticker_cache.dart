@@ -18,8 +18,9 @@ class StickerCache {
   /// Warm one image sticker. Video stickers are skipped (they stream anyway).
   /// Safe to call multiple times — already-warmed paths are no-ops.
   Future<void> warm(Sticker sticker, BuildContext context) async {
-    if (_warmed.contains(sticker.id) || sticker.isVideo || sticker.pack != null)
+    if (_warmed.contains(sticker.id) || sticker.isVideo || sticker.pack != null) {
       return;
+    }
     try {
       final u = await _media.url(sticker.path);
       if (!context.mounted) return;

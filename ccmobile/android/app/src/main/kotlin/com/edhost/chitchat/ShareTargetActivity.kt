@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import androidx.core.content.IntentCompat
 
 /**
  * Transparent trampoline that receives intents from other apps (share sheet)
@@ -28,10 +29,12 @@ class ShareTargetActivity : Activity() {
         intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
             Log.d("ShareTargetActivity", "EXTRA_TEXT: $it")
         }
-        intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let {
+        val single = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        val multiple = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        single?.let {
             Log.d("ShareTargetActivity", "EXTRA_STREAM (single): $it")
         }
-        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let {
+        multiple?.let {
             Log.d("ShareTargetActivity", "EXTRA_STREAM (multiple): ${it.size} items")
             it.forEachIndexed { index, uri ->
                 Log.d("ShareTargetActivity", "  Item $index: $uri")
@@ -58,11 +61,11 @@ class ShareTargetActivity : Activity() {
             intent.clipData?.let { clipData = it }
             intent.extras?.let { putExtras(it) }
             // Single-item shares: preserve EXTRA_STREAM.
-            (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let {
+            single?.let {
                 putExtra(Intent.EXTRA_STREAM, it)
             }
             // Multi-item shares.
-            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let {
+            multiple?.let {
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, it)
             }
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let {

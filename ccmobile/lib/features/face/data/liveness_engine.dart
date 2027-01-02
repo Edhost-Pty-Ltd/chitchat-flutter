@@ -165,14 +165,14 @@ class EngineUpdate {
 /// just numbers from the face detector.
 class LivenessEngine {
   LivenessEngine({
-    required List<RecognitionStepItem> steps,
-  }) : _steps = steps;
+    required this._steps,
+  });
 
   final List<RecognitionStepItem> _steps;
   final _results = <RecognitionStep>[];
 
   int _stepIndex = 0;
-  FaceGuidance _guidance = FaceGuidance.noFace;
+  final FaceGuidance _guidance = FaceGuidance.noFace;
   int? _lastTrackingId;
   Duration? _stepStartedAt;
 

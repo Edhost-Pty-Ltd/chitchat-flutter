@@ -40,7 +40,7 @@ class CameraCaptureScreen extends StatefulWidget {
   /// Status capture has no video notes.
   final bool allowVideoNote;
 
-  /// Longest clip the shutter records (status: 60 s).
+  /// Longest clip the shutter records (status: 1:30).
   final Duration maxVideo;
 
   @override

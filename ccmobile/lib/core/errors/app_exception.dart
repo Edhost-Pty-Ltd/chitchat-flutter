@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_core/firebase_core.dart';
 
@@ -47,7 +48,7 @@ class AppException implements Exception {
       );
     }
     if (error is FirebaseException) {
-      print(
+      debugPrint(
         '[AppException] FirebaseException: code=${error.code}, message=${error.message}',
       );
       return AppException(
@@ -73,7 +74,7 @@ class AppException implements Exception {
       );
     }
     // Log unrecognised errors so they appear in the console.
-    print('[AppException] Unrecognised error: $error (${error.runtimeType})');
+    debugPrint('[AppException] Unrecognised error: $error (${error.runtimeType})');
     return AppException(
       'Something went wrong. Please try again.',
       cause: error,

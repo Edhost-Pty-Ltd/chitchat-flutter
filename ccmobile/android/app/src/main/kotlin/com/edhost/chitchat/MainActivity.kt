@@ -18,6 +18,7 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.IntentCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -85,7 +86,7 @@ class MainActivity : FlutterActivity() {
         Log.d("MainActivity", "Action: ${intent.action}")
         Log.d("MainActivity", "Type: ${intent.type}")
         intent.getStringExtra(Intent.EXTRA_TEXT)?.let { Log.d("MainActivity", "EXTRA_TEXT: $it") }
-        intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let {
+        IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
             Log.d("MainActivity", "EXTRA_STREAM (multiple): ${it.size} items")
         }
         intent.clipData?.let { Log.d("MainActivity", "ClipData: ${it.itemCount} items") }
@@ -253,6 +254,21 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+                // ── "Continue with <number>" across ChitChat and ChitChat Business ────
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "chitchat/shared_accounts").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "publish" -> {
+                    val numbers = (call.argument<List<*>>("numbers") ?: emptyList<Any>()).filterIsInstance<String>()
+                    SharedAccounts.publish(applicationContext, numbers)
+                    result.success(null)
+                }
+                "read" -> worker.execute {
+                    val numbers = SharedAccounts.fromOtherApps(applicationContext)
+                    main.post { result.success(numbers) }
+                }
+                else -> result.notImplemented()
+            }
+        }
         // ── Share Shortcuts (Android Direct Share / Sharing Shortcuts row) ────
         // Dart pushes ranked conversations so they appear in the Sharesheet.
         MethodChannel(

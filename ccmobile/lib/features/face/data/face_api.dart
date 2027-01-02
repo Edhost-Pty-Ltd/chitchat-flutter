@@ -174,8 +174,9 @@ class FaceApi {
       ),
     );
     final b = _body(r);
-    if (r.statusCode == 201 && b['ok'] == true && b['receipt'] is String)
+    if (r.statusCode == 201 && b['ok'] == true && b['receipt'] is String) {
       return b['receipt'] as String;
+    }
     throw FaceApiError(
       b['error'] as String? ?? 'agent_enrollment_failed',
       status: r.statusCode ?? 0,

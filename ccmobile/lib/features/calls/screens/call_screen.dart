@@ -15,7 +15,6 @@ import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/reaction_overlay.dart';
 import '../../chats/data/chat_repository.dart';
 import '../../chats/widgets/chat_wallpaper.dart';
-import '../../../core/firebase/session_claims.dart' show isCompanionProvider;
 import '../../../core/firebase/firebase_providers.dart';
 import '../../../core/routing/routes.dart';
 import '../widgets/call_switch_modal.dart';
@@ -174,8 +173,9 @@ class _CallScreenState extends ConsumerState<CallScreen>
     if (!(session?.live ?? false) && held != null) {
       if (held.callId != widget.callId) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted)
+          if (mounted) {
             GoRouter.of(context).pushReplacement(Routes.call(held.callId));
+          }
         });
         return const Scaffold(backgroundColor: _callBg);
       }
@@ -184,8 +184,9 @@ class _CallScreenState extends ConsumerState<CallScreen>
     // Switched to another call (call waiting): show that one instead.
     if (session != null && session.live && session.callId != widget.callId) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted)
+        if (mounted) {
           GoRouter.of(context).pushReplacement(Routes.call(session.callId));
+        }
       });
       return const Scaffold(backgroundColor: _callBg);
     }
@@ -329,19 +330,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
               final remotes =
                   room?.remoteParticipants.values.toList() ?? const [];
               final primaryRemote = remotes.firstOrNull;
-              final remoteVideo =
-                  primaryRemote?.videoTrackPublications
-                          .where((p) => p.subscribed && !p.muted)
-                          .firstOrNull
-                          ?.track
-                      as VideoTrack?;
-              final localVideo =
-                  room
-                          ?.localParticipant
-                          ?.videoTrackPublications
-                          .firstOrNull
-                          ?.track
-                      as VideoTrack?;
+              final remoteVideo = preferredVideoTrack(primaryRemote);
+              final localVideo = myCameraTrack(room?.localParticipant);
               final showRemoteVideo =
                   remoteVideo != null && session.phase != CallPhase.ended;
               final remoteMuted =
@@ -698,8 +688,9 @@ class _CallStatusState extends ConsumerState<_CallStatus> {
     final session = widget.session;
     var text = _statusText(session);
     final people = session.participants.length;
-    if (people > 2 && session.phase != CallPhase.ended)
+    if (people > 2 && session.phase != CallPhase.ended) {
       text = '$text · $people people';
+    }
     return Text(
       text,
       style: const TextStyle(color: Colors.white60, fontSize: 15),
@@ -767,8 +758,9 @@ class _OnHoldView extends ConsumerWidget {
                           onPressed: () async {
                             await c.endHeld();
                             if (context.mounted &&
-                                Navigator.of(context).canPop())
+                                Navigator.of(context).canPop()) {
                               Navigator.of(context).pop();
+                            }
                           },
                           icon: const Icon(Icons.call_end_rounded),
                           label: const Text('End'),
@@ -851,8 +843,9 @@ class _HeldCallBar extends ConsumerWidget {
                 TextButton.icon(
                   onPressed: () async {
                     final error = await c.mergeHeld();
-                    if (error != null && context.mounted)
+                    if (error != null && context.mounted) {
                       showSnack(context, error, error: true);
+                    }
                   },
                   style: TextButton.styleFrom(foregroundColor: Colors.white),
                   icon: const Icon(Icons.call_merge_rounded, size: 18),
@@ -964,8 +957,9 @@ class _CallAvatar extends StatelessWidget {
     final size =
         this.size ??
         (MediaQuery.sizeOf(context).width * 0.5).clamp(160.0, 240.0);
-    if (photoPath != null)
+    if (photoPath != null) {
       return Avatar(name: name, photoPath: photoPath, size: size);
+    }
     return Container(
       width: size,
       height: size,
@@ -1153,12 +1147,13 @@ class _Controls extends ConsumerWidget {
     switch (action) {
       case 'screen':
         final ok = await c.toggleScreenShare();
-        if (!ok && context.mounted)
+        if (!ok && context.mounted) {
           showSnack(
             context,
             'Screen sharing is not available on this device.',
             error: true,
           );
+        }
       case 'message':
         final chatId = await runWithProgress(
           context,
@@ -1166,12 +1161,13 @@ class _Controls extends ConsumerWidget {
               ref.read(chatRepositoryProvider).openDirectChat(session.otherUid),
           label: 'Opening chat...',
         );
-        if (chatId != null && context.mounted)
+        if (chatId != null && context.mounted) {
           minimizeCall(
             context,
             ref,
             then: (router) => router.push(Routes.chat(chatId)),
           );
+        }
       case 'micmode':
         final mode = await showSheetMenu<CallMicMode>(
           context,
@@ -1200,8 +1196,9 @@ class _Controls extends ConsumerWidget {
           );
         }
       default:
-        if (action.startsWith('react:'))
+        if (action.startsWith('react:')) {
           await c.sendReaction(action.substring(6));
+        }
     }
   }
 }
@@ -1698,10 +1695,11 @@ class _DesktopToolbar extends ConsumerWidget {
               ],
               onMenu: (v) {
                 if (v == 'flip') c.switchCamera();
-                if (v == 'camera')
+                if (v == 'camera') {
                   session.cameraEnabled
                       ? c.toggleCamera()
                       : _confirmCameraOn(context, c);
+                }
               },
             ),
             const SizedBox(width: 8),
@@ -1777,12 +1775,13 @@ class _DesktopToolbar extends ConsumerWidget {
               selected: session.screenShare,
               onTap: () async {
                 final ok = await c.toggleScreenShare();
-                if (!ok && context.mounted)
+                if (!ok && context.mounted) {
                   showSnack(
                     context,
                     'Screen sharing is not available on this device.',
                     error: true,
                   );
+                }
               },
             ),
             _ToolIcon(

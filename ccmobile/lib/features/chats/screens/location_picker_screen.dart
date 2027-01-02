@@ -7,15 +7,21 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/live_location.dart' show TripDestination;
+import '../data/trip_route.dart' show TravelMode;
+
 /// A place chosen in the location picker. [name] is short ("Sandton City"),
 /// [address] the full line underneath.
 typedef PickedPlace = ({String name, String address, double lat, double lng});
 
-/// "Share live location" was chosen: for how long, starting from [from].
+/// "Share live location" was chosen: for how long, starting from [from],
+/// and optionally where to ([destination], travelling by [mode]).
 class LiveShareChoice {
-  const LiveShareChoice(this.duration, this.from);
+  const LiveShareChoice(this.duration, this.from, {this.destination, this.mode = TravelMode.car});
   final Duration duration;
   final Position from;
+  final TripDestination? destination;
+  final TravelMode mode;
 }
 
 /// OpenStreetMap: map tiles and place search / addresses (Nominatim). Both
@@ -121,8 +127,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
         );
       }
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied)
+      if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
+      }
       if (perm == LocationPermission.deniedForever) {
         throw const _LocError(
           'ChitChat is not allowed to use your location.',
@@ -150,10 +157,11 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
         });
       }
     } catch (_) {
-      if (mounted && _me == null)
+      if (mounted && _me == null) {
         setState(
           () => _locError = 'Could not find your location. Try again outdoors or search below.',
         );
+      }
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -365,8 +373,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
   }
 
   Widget _searchResults(ColorScheme scheme) {
-    if (_searching && _results.isEmpty)
+    if (_searching && _results.isEmpty) {
       return const Center(child: CircularProgressIndicator.adaptive());
+    }
     if (_results.isEmpty) {
       return Center(
         child: Padding(
@@ -467,11 +476,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                         ),
                       ],
                     ),
-                  const RichAttributionWidget(
-                    attributions: [
-                      TextSourceAttribution('OpenStreetMap contributors'),
-                    ],
-                  ),
+                  SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
                 ],
               ),
               // The pin: the point that will be sent is under its tip.
@@ -553,8 +558,40 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
           ? null
           : () async {
               final d = await _chooseDuration();
-              if (d != null && mounted) Navigator.pop(context, LiveShareChoice(d, me));
+              if (d == null || !mounted) return;
+              final trip = await _askDestination();
+              if (trip == null || !mounted) return;
+              Navigator.pop(context, LiveShareChoice(d, me, destination: trip.destination, mode: trip.mode));
             },
+    );
+  }
+
+  /// "Where are you going?": pick a destination (with car or walking) so the
+  /// chat sees the route and ETA, or share without one. Null = cancelled.
+  Future<({TripDestination? destination, TravelMode mode})?> _askDestination() async {
+    final choice = await showModalBottomSheet<({bool pick, TravelMode mode})>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => const _DestinationSheet(),
+    );
+    if (choice == null || !mounted) return null;
+    if (!choice.pick) return (destination: null, mode: choice.mode);
+    final place = await Navigator.of(context).push<PickedPlace>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => LocationPickerScreen(
+          title: 'Choose destination',
+          useLabel: 'Go here',
+          offerCurrent: false,
+          initial: _me == null ? null : LatLng(_me!.latitude, _me!.longitude),
+        ),
+      ),
+    );
+    if (place == null) return null;
+    final name = place.name.trim().isNotEmpty ? place.name.trim() : place.address.trim();
+    return (
+      destination: TripDestination(lat: place.lat, lng: place.lng, name: name.isEmpty ? 'Destination' : name),
+      mode: choice.mode,
     );
   }
 
@@ -575,7 +612,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
               const Padding(
                 padding: EdgeInsets.fromLTRB(24, 4, 24, 8),
                 child: Text(
-                  'People in this chat see where you are while ChitChat is open on your phone. You can stop at any time.',
+                  'People in this chat see where you are, also while ChitChat is in the background or your screen is off. You can stop at any time.',
                   style: TextStyle(fontSize: 12.5),
                 ),
               ),
@@ -606,7 +643,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
               ),
       );
     }
-    final accuracy = me == null ? null : me.accuracy.round();
+    final accuracy = me?.accuracy.round();
     return ListTile(
       enabled: me != null,
       leading: const CircleAvatar(
@@ -677,4 +714,66 @@ class _LocError implements Exception {
   const _LocError(this.message, {this.settings});
   final String message;
   final _Settings? settings;
+}
+
+
+/// The destination step of "Share live location".
+class _DestinationSheet extends StatefulWidget {
+  const _DestinationSheet();
+
+  @override
+  State<_DestinationSheet> createState() => _DestinationSheetState();
+}
+
+class _DestinationSheetState extends State<_DestinationSheet> {
+  TravelMode _mode = TravelMode.car;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            CircleAvatar(
+              backgroundColor: scheme.primaryContainer,
+              child: Icon(Icons.flag_rounded, color: scheme.onPrimaryContainer),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text('Where are you going?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          Text(
+            'Add your destination and the chat sees your route, where you are now and when you will arrive. '
+            'If you are running late, ChitChat Alerts lets them know the new arrival time.',
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5),
+          ),
+          const SizedBox(height: 16),
+          SegmentedButton<TravelMode>(
+            segments: const [
+              ButtonSegment(value: TravelMode.car, icon: Icon(Icons.directions_car_rounded), label: Text('Driving')),
+              ButtonSegment(value: TravelMode.foot, icon: Icon(Icons.directions_walk_rounded), label: Text('Walking')),
+            ],
+            selected: {_mode},
+            onSelectionChanged: (s) => setState(() => _mode = s.first),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(context, (pick: true, mode: _mode)),
+            icon: const Icon(Icons.place_rounded),
+            label: const Text('Choose destination'),
+          ),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            onPressed: () => Navigator.pop(context, (pick: false, mode: _mode)),
+            icon: const Icon(Icons.share_location_rounded),
+            label: const Text('Share without a destination'),
+          ),
+        ]),
+      ),
+    );
+  }
 }

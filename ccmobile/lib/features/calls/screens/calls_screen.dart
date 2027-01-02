@@ -87,11 +87,12 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   Future<void> _markSeen() async {
     final uid = ref.read(currentUidProvider);
     final list = ref.read(callHistoryProvider).value;
-    if (uid != null && list != null)
+    if (uid != null && list != null) {
       await ref
           .read(callRepositoryProvider)
           .markAllSeen(uid, list)
           .catchError((_) {});
+    }
   }
 
   @override
@@ -458,8 +459,9 @@ class _CallTile extends ConsumerWidget {
             '$title ${entry.participants.length > 1 ? 'are' : 'is'} still on the call.',
         confirmLabel: 'Join',
       );
-      if (join && context.mounted)
+      if (join && context.mounted) {
         await calls.joinOngoing(context, entry.callId, title: title);
+      }
       return;
     }
     if (entry.isGroup) {
@@ -594,8 +596,9 @@ class _DialPadState extends ConsumerState<_DialPad> {
           .routerDelegate
           .navigatorKey
           .currentContext;
-      if (ctx != null && ctx.mounted)
+      if (ctx != null && ctx.mounted) {
         await calls.startCall(ctx, uid, video: video);
+      }
       return;
     }
     await _notOnApp(e164);

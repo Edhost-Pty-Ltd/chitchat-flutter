@@ -71,7 +71,7 @@
 	<key>NSLocationAlwaysUsageDescription</key>
 	<string>$(BUNDLE_DISPLAY_NAME) uses your location only when you choose to: to send a location or share your live location in a chat for the time you pick, and to fill in your delivery address when you place an order. It is never tracked otherwise and is not shared unless you send it.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>$(BUNDLE_DISPLAY_NAME) uses your location only when you choose to share a location in a chat, so the people you are chatting with can see where you are or where to meet you. For example, you can send a friend the place where you are waiting for them. Your location is never tracked in the background and is not shared unless you send it.</string>
+	<string>$(BUNDLE_DISPLAY_NAME) uses your location only when you choose to share a location in a chat, so the people you are chatting with can see where you are or where to meet you. For example, you can send a friend the place where you are waiting for them. While you share your live location, it keeps updating in the background (shown by the blue location indicator) until the time you picked ends, you arrive, or you stop sharing.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>$(BUNDLE_DISPLAY_NAME) uses the microphone for calls, meetings and voice messages.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
@@ -147,12 +147,18 @@
 	</array>
 	<key>RTCAppGroupIdentifier</key>
 	<string>group.com.edhost.chitchat</string>
+		<!-- Live trips on the lock screen and Dynamic Island (TripLiveActivityExtension). -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>voip</string>
 		<string>remote-notification</string>
 		<string>audio</string>
 		<string>fetch</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>$(ASSET_PREFIX)LaunchScreen</string>

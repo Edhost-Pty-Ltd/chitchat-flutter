@@ -768,8 +768,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             bool sameSender(int j) {
                               if (j < 0 || j >= items.length) return false;
                               final o = items[j];
-                              if (o is AlbumGroup)
+                              if (o is AlbumGroup) {
                                 return o.senderId == m.senderId;
+                              }
                               return o is ChatMessage &&
                                   !o.isSystem &&
                                   o.type != MessageType.call &&
@@ -1135,11 +1136,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             uid,
             m.pinnedAt == null,
           );
-          if (context.mounted)
+          if (context.mounted) {
             showSnack(
               context,
               m.pinnedAt == null ? 'Message pinned' : 'Message unpinned',
             );
+          }
         case 'star':
           final stars = ref.read(starredRepositoryProvider);
           if (starred) {
@@ -1147,11 +1149,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           } else {
             await stars.star(uid, m);
           }
-          if (context.mounted)
+          if (context.mounted) {
             showSnack(
               context,
               starred ? 'Removed from starred' : 'Message starred',
             );
+          }
         case 'copy':
           await Clipboard.setData(ClipboardData(text: m.text ?? ''));
           if (context.mounted) showSnack(context, 'Copied');
@@ -1294,8 +1297,9 @@ class _ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
     } else if (other?.isBusiness ?? false) {
       subtitle = 'Business account';
     }
-    if ((isCalendarAccount(otherUid) || isAlertsAccount(otherUid)) && typing.isEmpty && recording.isEmpty)
+    if ((isCalendarAccount(otherUid) || isAlertsAccount(otherUid)) && typing.isEmpty && recording.isEmpty) {
       subtitle = 'Official ChitChat account';
+    }
     if (self) subtitle = 'Message yourself';
     final blocked =
         otherUid != null && ref.watch(blockedIdsProvider).contains(otherUid);
@@ -1684,8 +1688,9 @@ class _AddContactBannerState extends ConsumerState<_AddContactBanner> {
         await notifier.requestAccess();
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         showSnack(context, 'Could not open the contacts app.', error: true);
+      }
     } finally {
       if (mounted) setState(() => _opening = false);
     }
@@ -1937,8 +1942,9 @@ Future<void> _groupCallMenu(
         }),
         label: 'Creating call link...',
       );
-      if (ok != null && context.mounted)
+      if (ok != null && context.mounted) {
         showSnack(context, 'Call link sent to the group');
+      }
     case 'schedule':
       context.push(
         Routes.newMeeting,

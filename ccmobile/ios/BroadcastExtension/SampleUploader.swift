@@ -105,7 +105,10 @@ private extension SampleUploader {
         
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         
-        let scaleFactor = 1.0
+                // Half size: a full-resolution JPEG of every frame pushes the broadcast
+        // extension past iOS's ~50 MB limit and the system kills it, so the
+        // share stops as soon as it starts. Half is still sharp for viewers.
+        let scaleFactor = 2.0
         let width = CVPixelBufferGetWidth(imageBuffer)/Int(scaleFactor)
         let height = CVPixelBufferGetHeight(imageBuffer)/Int(scaleFactor)
         let orientation = CMGetAttachment(buffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil)?.uintValue ?? 0
@@ -140,7 +143,7 @@ private extension SampleUploader {
             return nil
         }
       
-        let options: [CIImageRepresentationOption: Float] = [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 1.0]
+        let options: [CIImageRepresentationOption: Float] = [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.75]
 
         return SampleUploader.imageContext.jpegRepresentation(of: image, colorSpace: colorSpace, options: options)
     }

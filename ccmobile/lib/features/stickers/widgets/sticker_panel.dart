@@ -196,8 +196,9 @@ class _StickerPanelState extends ConsumerState<StickerPanel> {
 
     Future<void> create() async {
       final s = await createStickerFlow(context);
-      if (s != null && context.mounted)
+      if (s != null && context.mounted) {
         showSnack(context, 'Sticker saved to your collection');
+      }
     }
 
     // Per-sticker cell: tap sends, long-press shows options sheet.

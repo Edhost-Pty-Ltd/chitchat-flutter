@@ -92,6 +92,22 @@ class _QuickSignInScreenState extends ConsumerState<QuickSignInScreen>
   bool _sending = false;
   String? _error;
 
+    @override
+  void initState() {
+    super.initState();
+    _loadOtherApp();
+  }
+
+  /// Numbers signed in on ChitChat / ChitChat Business on this phone.
+  Future<void> _loadOtherApp() async {
+    final all = await ref.read(localPrefsProvider).knownNumbersWithOtherApp();
+    if (!mounted || all.length == _known.length) return;
+    setState(() {
+      _known = all;
+      _selected ??= all.firstOrNull;
+    });
+  }
+
   @override
   void dispose() {
     _intro.dispose();
@@ -191,9 +207,11 @@ class _QuickSignInScreenState extends ConsumerState<QuickSignInScreen>
       setState(() => _selected = number);
       return;
     }
-    await ref.read(localPrefsProvider).forgetNumber(number);
+        await ref.read(localPrefsProvider).forgetNumber(number);
+    final all = await ref.read(localPrefsProvider).knownNumbersWithOtherApp();
+    if (!mounted) return;
     setState(() {
-      _known = ref.read(localPrefsProvider).knownNumbers;
+      _known = all;
       _selected = _known.firstOrNull;
     });
   }

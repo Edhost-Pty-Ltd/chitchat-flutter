@@ -41,10 +41,11 @@ service firebase.storage {
       allow read: if signedIn();
       allow create, update: if signedIn() && upload(10, 'image/.*');
     }
-    // Chat attachments: media (photo/video/document), voice notes, thumbnails.
+    // Chat attachments: media (photo/video/document/audio file such as MP3),
+    // voice notes, thumbnails.
     match /chats/{chatId}/media/{file} {
       allow read: if signedIn();
-      allow create: if signedIn() && upload(400, '(image|video|application|text)/.*');
+      allow create: if signedIn() && upload(400, '(image|video|audio|application|text)/.*');
     }
     match /chats/{chatId}/voice/{file} {
       allow read: if signedIn();

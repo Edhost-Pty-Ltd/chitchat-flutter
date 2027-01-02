@@ -544,7 +544,7 @@ class _FaceLivenessPageState extends State<FaceLivenessPage>
                                           if (okGuidance && !_captured)
                                             AnimatedBuilder(
                                               animation: _scanner,
-                                              builder: (_, __) => CustomPaint(
+                                              builder: (_, _) => CustomPaint(
                                                 painter: _ScannerPainter(
                                                   progress: _scanner.value,
                                                   color: widget.accent,

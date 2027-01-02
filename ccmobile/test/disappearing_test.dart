@@ -52,21 +52,8 @@ class _MemDb extends Fake implements LocalDb {
       ];
 }
 
-class _Snap extends Fake implements DocumentSnapshot<Map<String, dynamic>> {
-  _Snap(this.id, this._data);
-  @override
-  final String id;
-  final Map<String, dynamic> _data;
-  @override
-  Map<String, dynamic>? data() => _data;
-  @override
-  SnapshotMetadata get metadata => _Meta();
-}
-
-class _Meta extends Fake implements SnapshotMetadata {
-  @override
-  bool get hasPendingWrites => false;
-}
+({String id, Map<String, dynamic>? data, bool pending}) _snap(String id, Map<String, dynamic> data) =>
+    (id: id, data: data, pending: false);
 
 class _Fs extends Fake implements FirebaseFirestore {}
 
@@ -155,17 +142,17 @@ void main() {
 
     test('saves ordinary messages', () {
       final db = _MemDb();
-      archive(db).record('u1', 'c1', [_Snap('plain', row('plain'))]);
+      archive(db).recordEntries('u1', 'c1', [_snap('plain', row('plain'))]);
       expect(db.get('u1', ChatArchive.coll('c1'), 'plain'), isNotNull);
     });
 
     test('never saves a message with an expiresAt, and removes one saved before it was stamped', () {
       final db = _MemDb();
       final a = archive(db);
-      a.record('u1', 'c1', [_Snap('m1', row('m1'))]);
+      a.recordEntries('u1', 'c1', [_snap('m1', row('m1'))]);
       expect(db.get('u1', ChatArchive.coll('c1'), 'm1'), isNotNull);
       // The server stamps it a moment after it arrived: the next snapshot has expiresAt.
-      a.record('u1', 'c1', [_Snap('m1', row('m1', expiresAt: Timestamp.fromMillisecondsSinceEpoch(99000)))]);
+      a.recordEntries('u1', 'c1', [_snap('m1', row('m1', expiresAt: Timestamp.fromMillisecondsSinceEpoch(99000)))]);
       expect(db.get('u1', ChatArchive.coll('c1'), 'm1'), isNull);
     });
 
@@ -174,7 +161,7 @@ void main() {
       db.docs['u1|chat|c1'] = {'disappearAfterSec': 3600};
       final a = archive(db);
       expect(a.chatHasTimer('u1', 'c1'), isTrue);
-      a.record('u1', 'c1', [_Snap('fresh', row('fresh'))]);
+      a.recordEntries('u1', 'c1', [_snap('fresh', row('fresh'))]);
       expect(db.get('u1', ChatArchive.coll('c1'), 'fresh'), isNull);
     });
 

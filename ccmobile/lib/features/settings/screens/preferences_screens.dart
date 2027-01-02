@@ -254,8 +254,9 @@ class StorageScreen extends ConsumerWidget {
                     ? null
                     : () async {
                         final dir = await MediaService.downloadsDir();
-                        if (await dir.exists())
+                        if (await dir.exists()) {
                           await dir.delete(recursive: true);
+                        }
                         ref.invalidate(_storageUsageProvider);
                       },
                 child: const Text('Clear'),

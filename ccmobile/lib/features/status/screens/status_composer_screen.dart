@@ -675,8 +675,8 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
   Duration? get _trimEnd => _cur.trimEnd;
   set _trimEnd(Duration? v) => _cur.trimEnd = v;
 
-  /// Status videos are up to 60 s; chat videos are not cut by default.
-  Duration get _maxVideo => widget.chat == null ? const Duration(seconds: 60) : const Duration(minutes: 30);
+  /// Status videos are up to 1 min 30 s; chat videos are not cut by default.
+  Duration get _maxVideo => widget.chat == null ? StatusItem.maxVideo : const Duration(minutes: 30);
   static const _palette = [Colors.white, Colors.black, Color(0xFFE84343), Color(0xFFF59E0B), Color(0xFF22C55E), Color(0xFF3E92CC), Color(0xFF8E5CD9)];
 
   bool get _edited => _cur.edited;
@@ -745,7 +745,7 @@ class _StatusMediaComposerState extends ConsumerState<StatusMediaComposer> {
     if (mounted) setState(() {});
   }
 
-  /// Videos not shown yet: read their length (for the 60 s cut) and a
+  /// Videos not shown yet: read their length (for the 1:30 cut) and a
   /// thumbnail for the strip.
   Future<void> _probe(Iterable<_EditItem> items) async {
     for (final item in items.where((i) => i.isVideo).toList()) {
@@ -2142,7 +2142,7 @@ class _AudienceChip extends StatelessWidget {
 }
 
 
-/// Trim strip: video frames with two handles; the span is capped at 60 s.
+/// Trim strip: video frames with two handles; the span is capped at [maxSpan] (1:30 for status).
 class _TrimStrip extends StatefulWidget {
   const _TrimStrip({
     required this.frames,

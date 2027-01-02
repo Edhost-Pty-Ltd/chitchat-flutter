@@ -107,6 +107,11 @@ service cloud.firestore {
       }
       // My sticker collection (files in Storage at stickers/{uid}/). Only I
       // read or change it; chat members read the files through the message.
+            // Live locations and trips shared with me (written by onLiveTripWritten).
+      match /activeTrips/{tripId} {
+        allow read: if isMe(uid);
+        allow write: if false;
+      }
       match /stickers/{stickerId} {
         allow read, delete: if isMe(uid);
         allow create: if isMe(uid) && !isCompanion()
@@ -373,15 +378,36 @@ service cloud.firestore {
       match /live/{messageId} {
         allow read: if isMember(chatId);
         allow delete: if isMember(chatId) && resource.data.uid == me();
+        // A trip adds where it started, where it goes, the ETA and arrival.
         allow create, update: if isMember(chatId)
           && request.resource.data.uid == me()
           && (resource == null || resource.data.uid == me())
-          && request.resource.data.keys().hasOnly(['uid', 'lat', 'lng', 'accuracy', 'heading', 'speed', 'updatedAt', 'until', 'stopped'])
+          && request.resource.data.keys().hasOnly(['uid', 'lat', 'lng', 'accuracy', 'heading', 'speed', 'updatedAt', 'until', 'stopped',
+                                                   'origin', 'dest', 'mode', 'eta', 'etaFirst', 'remainM', 'totalM', 'arrived', 'arrivedAt'])
           && request.resource.data.lat is number && request.resource.data.lng is number
           && request.resource.data.until is timestamp
           && request.resource.data.until <= request.time + duration.value(9, 'h')
           && request.resource.data.updatedAt == request.time
-          && request.resource.data.get('stopped', false) is bool;
+          && request.resource.data.get('stopped', false) is bool
+          && request.resource.data.get('arrived', false) is bool
+          && request.resource.data.get('mode', 'car') in ['car', 'foot']
+          && (request.resource.data.get('dest', null) == null || (
+            request.resource.data.dest is map
+            && request.resource.data.dest.keys().hasOnly(['lat', 'lng', 'name'])
+            && request.resource.data.dest.lat is number && request.resource.data.dest.lng is number
+            && str(request.resource.data.dest.get('name', ''), 200)))
+          && (request.resource.data.get('eta', null) == null || request.resource.data.eta is timestamp)
+          && (request.resource.data.get('etaFirst', null) == null || request.resource.data.etaFirst is timestamp);
+
+        // The trip's trail and remaining route (only the sharer writes it).
+        match /path/{doc} {
+          allow read: if isMember(chatId);
+          allow write: if isMember(chatId)
+            && get(/databases/$(database)/documents/chats/$(chatId)/live/$(messageId)).data.uid == me()
+            && request.resource.data.keys().hasOnly(['trail', 'route', 'updatedAt'])
+            && request.resource.data.trail is list && request.resource.data.trail.size() <= 800
+            && request.resource.data.route is list && request.resource.data.route.size() <= 500;
+        }
       }
       match /messages/{messageId} {
         allow read: if isMember(chatId);
@@ -780,13 +806,23 @@ service cloud.firestore {
         allow read: if admitted() || invitee();
         allow create: if admitted()
           && meetingDoc().status in ['scheduled', 'active']
-          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt', 'fileUrl', 'fileName', 'fileType'])
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt', 'fileUrl', 'fileName', 'fileType', 'sticker', 'stickerUrl'])
+          // A sticker must come from the sender's own ChitChat collection.
+          && (request.resource.data.get('sticker', null) == null || (
+            request.resource.data.sticker is map
+            && request.resource.data.sticker.keys().hasOnly(['path', 'kind', 'w', 'h', 'startMs', 'endMs'])
+            && str(request.resource.data.sticker.get('path', null), 300)
+            && request.resource.data.sticker.path.matches('^stickers/' + request.auth.uid + '/[^/]+$')
+            && request.resource.data.sticker.get('kind', null) in ['image', 'video']
+            && str(request.resource.data.get('stickerUrl', null), 2000)
+            && request.resource.data.stickerUrl.matches('^https://firebasestorage[.]googleapis[.]com/.*')))
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.senderKind == get(myRowPath()).data.kind
           && request.resource.data.createdAt == request.time
           && (
             (str(request.resource.data.text, 2000) && request.resource.data.text.size() > 0)
             || (request.resource.data.get('fileUrl', '').size() > 0)
+            || (request.resource.data.get('sticker', null) != null)
           );
         // Reactions: an admitted person may only set or clear their own entry.
         allow update: if admitted()

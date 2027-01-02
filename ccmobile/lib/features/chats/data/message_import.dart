@@ -6,7 +6,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/errors/app_exception.dart';
-import '../../../core/firebase/firebase_providers.dart';
 import 'chat_archive.dart';
 
 /// One message parsed from a WhatsApp or ChitChat text export.
@@ -66,8 +65,9 @@ List<ImportedMessage> parseExportFile(String content) {
       // Skip WhatsApp system messages (no colon content, or media omitted).
       if (msg.text == '<Media omitted>' ||
           msg.text == 'This message was deleted' ||
-          msg.sender.isEmpty)
+          msg.sender.isEmpty) {
         continue;
+      }
       out.add(msg);
     } else if (out.isNotEmpty) {
       // Continuation of the previous message.
@@ -100,7 +100,7 @@ class MessageImportService {
       type: FileType.custom,
       allowedExtensions: ['txt'],
     );
-    if (result == null || result.isEmpty) return 0;
+    if (result.isEmpty) return 0;
     final path = result.first.path;
     if (path == null) throw const AppException('Could not read the file.');
 
@@ -108,10 +108,11 @@ class MessageImportService {
     final content = await File(path).readAsString();
     onProgress(0.3);
     final messages = parseExportFile(content);
-    if (messages.isEmpty)
+    if (messages.isEmpty) {
       throw const AppException(
         'No messages found in this file. Make sure it is a WhatsApp text export.',
       );
+    }
 
     // Make sure keep-chats is on so the imported messages stay.
     if (!_archive.enabled(uid)) await _archive.setEnabled(uid, true);

@@ -21,6 +21,18 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL"/>
+  <!-- Live location keeps updating with the screen off (geolocator's
+       foreground service, with an ongoing notification). It starts while the
+       app is open, so the "while in use" permission is enough: no
+       ACCESS_BACKGROUND_LOCATION. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+  <!-- "Continue with <number>" across ChitChat and ChitChat Business: each app
+       guards its SharedAccountsProvider with its own signature permission and
+       holds the other's, so only the two ChitChat apps (same signing key)
+       can read the numbers. -->
+  <permission android:name="${applicationId}.permission.SHARED_ACCOUNTS" android:protectionLevel="signature"/>
+  <uses-permission android:name="com.edhost.chitchat.permission.SHARED_ACCOUNTS"/>
+  <uses-permission android:name="com.edhost.chitchatbusiness.permission.SHARED_ACCOUNTS"/>
   <!-- Contacts: find which contacts are on ChitChat -->
   <uses-permission android:name="android.permission.READ_CONTACTS"/>
   <!-- Notifications, incoming-call screen, reminders after reboot -->
@@ -220,9 +232,17 @@
     <meta-data android:name="flutterEmbedding" android:value="2"/>
     <!-- Flutter GPU (preview) for the liquid glass tab bar; FakeGlass is used where it is unavailable. -->
     <meta-data android:name="io.flutter.embedding.android.EnableFlutterGPU" android:value="true"/>
+      <provider
+        android:name=".SharedAccountsProvider"
+        android:authorities="${applicationId}.sharedaccounts"
+        android:exported="true"
+        android:readPermission="${applicationId}.permission.SHARED_ACCOUNTS"/>
   </application>
   <!-- Package visibility: text processing, links, SMS invites, e-mail, maps -->
-  <queries>
+    <queries>
+    <!-- The other ChitChat app (SharedAccountsProvider). -->
+    <package android:name="com.edhost.chitchat"/>
+    <package android:name="com.edhost.chitchatbusiness"/>
     <intent>
       <action android:name="android.intent.action.PROCESS_TEXT"/>
       <data android:mimeType="text/plain"/>

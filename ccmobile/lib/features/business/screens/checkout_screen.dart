@@ -71,7 +71,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
     setState(() => _processing = true);
 
     final cart = ref.read(cartProvider);
-    final cartNotifier = ref.read(cartProvider.notifier);
     final uid = ref.read(meProvider).uid;
     final sellerId = widget.sellerId ?? '';
 
@@ -98,10 +97,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
         sellerId: sellerId,
         sellerName: sellerName,
         items: cart,
-        subtotal: cartNotifier.subtotal,
-        tax: cartNotifier.tax,
-        deliveryFee: cartNotifier.deliveryFee,
-        total: cartNotifier.total,
+        subtotal: cart.subtotal,
+        tax: cart.tax,
+        deliveryFee: cart.deliveryFee,
+        total: cart.total,
         status: OrderStatus.pending,
         createdAt: DateTime.now(),
         deliveryAddress: _addressController.text.trim(),
@@ -116,7 +115,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
       await ref.read(orderServiceProvider).saveOrder(order);
 
       // Clear cart.
-      cartNotifier.clear();
+      ref.read(cartProvider.notifier).clear();
 
       if (!mounted) return;
 
@@ -143,7 +142,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cart = ref.watch(cartProvider);
-    final cartNotifier = ref.read(cartProvider.notifier);
 
     if (cart.isEmpty) {
       return Scaffold(
@@ -211,20 +209,20 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
                         const Divider(height: Gap.xl),
                         _PriceRow(
                           label: 'Subtotal',
-                          amount: cartNotifier.subtotal,
+                          amount: cart.subtotal,
                         ),
-                        _PriceRow(label: 'Tax (15%)', amount: cartNotifier.tax),
+                        _PriceRow(label: 'Tax (15%)', amount: cart.tax),
                         _PriceRow(
                           label: 'Delivery',
-                          amount: cartNotifier.deliveryFee,
-                          subtitle: cartNotifier.deliveryFee == 0
+                          amount: cart.deliveryFee,
+                          subtitle: cart.deliveryFee == 0
                               ? 'Free delivery! 🎉'
                               : null,
                         ),
                         const Divider(height: Gap.lg),
                         _PriceRow(
                           label: 'Total',
-                          amount: cartNotifier.total,
+                          amount: cart.total,
                           isTotal: true,
                         ),
                       ],
@@ -288,8 +286,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
                             labelText: 'Delivery Address',
                             hintText: 'Street address, city, postal code',
                             filled: true,
-                            fillColor: theme.colorScheme.surface.withOpacity(
-                              0.5,
+                            fillColor: theme.colorScheme.surface.withValues(
+                              alpha: 0.5,
                             ),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(Radii.md),
@@ -304,8 +302,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
                             labelText: 'Delivery Notes (Optional)',
                             hintText: 'Any special instructions?',
                             filled: true,
-                            fillColor: theme.colorScheme.surface.withOpacity(
-                              0.5,
+                            fillColor: theme.colorScheme.surface.withValues(
+                              alpha: 0.5,
                             ),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(Radii.md),
@@ -362,7 +360,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
                         const Icon(Icons.lock_outline_rounded),
                         Gap.w8,
                         Text(
-                          'Place Order · ${formatCurrency(cartNotifier.total)}',
+                          'Place Order · ${formatCurrency(cart.total)}',
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,

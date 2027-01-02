@@ -23,12 +23,10 @@ class RemoteVideoView extends ConsumerWidget {
       valueListenable: c.roomVersion,
       builder: (context, _, _) {
         final remote = c.currentRoom()?.remoteParticipants.values.firstOrNull;
-        final track = remote?.videoTrackPublications
-            .where((p) => p.subscribed && !p.muted)
-            .firstOrNull
-            ?.track;
-        if (track != null)
+        final track = preferredVideoTrack(remote);
+        if (track != null) {
           return VideoTrackRenderer(track, fit: VideoViewFit.cover);
+        }
         return ColoredBox(
           color: const Color(0xFF1C1C1E),
           child: Center(
@@ -168,8 +166,9 @@ class CallPip with WidgetsBindingObserver {
   void start() {
     if (!PlatformInfo.isAndroid && !PlatformInfo.isIOS) return;
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'changed')
+      if (call.method == 'changed') {
         _ref.read(inPipProvider.notifier).set(call.arguments == true);
+      }
     });
     _sub ??= _ref.listen<bool>(
       callControllerProvider.select(
@@ -220,10 +219,7 @@ class CallPip with WidgetsBindingObserver {
         ?.remoteParticipants
         .values
         .firstOrNull;
-    final track = remote?.videoTrackPublications
-        .where((p) => p.subscribed && !p.muted)
-        .firstOrNull
-        ?.track;
+    final track = preferredVideoTrack(remote);
     final id = track?.mediaStreamTrack.id;
     if (id == _trackId) return;
     _trackId = id;
@@ -234,11 +230,12 @@ class CallPip with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _sub?.close();
     try {
-      if (_roomListener != null)
+      if (_roomListener != null) {
         _ref
             .read(callControllerProvider.notifier)
             .roomVersion
             .removeListener(_roomListener!);
+      }
     } catch (_) {}
   }
 }

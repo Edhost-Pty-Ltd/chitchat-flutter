@@ -119,11 +119,12 @@ class AuthRepository {
     String? industry,
   }) async {
     final uid = _auth.currentUser?.uid;
-    if (uid == null)
+    if (uid == null) {
       throw const AppException(
         'Your session expired. Verify your number again.',
         code: 'unauthenticated',
       );
+    }
     String? photoPath;
     if (photo != null) {
       final compressed = await _media.compressImage(photo, maxEdge: 800);

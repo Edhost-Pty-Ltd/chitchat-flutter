@@ -22,7 +22,7 @@ import { FieldValue, Timestamp, type DocumentSnapshot } from 'firebase-admin/fir
 import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk';
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { auth, db } from '../config/firebase_admin';
+import { auth, bucket, db } from '../config/firebase_admin';
 import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL, REGION, SCHEDULER_REGION } from '../config/environment';
 import { parse, requirePrimaryDevice, requireSignedIn, requireUid, idSchema, tryNormalizePhone } from '../utils/validators';
 import { assertSessionAllowed, forgetCompanion } from '../auth/session_gate';
@@ -483,15 +483,15 @@ export const knockMeeting = onCall({ region: REGION, maxInstances: 50 }, async (
     const [fresh, mine] = await Promise.all([tx.get(m.ref), tx.get(ref)]);
     const current = mine.get('state') as ParticipantState | undefined;
     if (current === 'admitted' || current === 'waiting') return current;
-    // Removed people can ask again as often as they like; denied ones cannot.
-    if (current === 'denied') throw new HttpsError('permission-denied', 'A host declined your request');
+    // Removed or declined people can ask again; the per-person rate limit
+    // above (10 knocks per 10 minutes) stops them flooding the host.
     if (fresh.get('locked') === true) throw new HttpsError('failed-precondition', 'This meeting is locked');
     const avatar = guestAvatar ?? (mine.get('avatar') as string | undefined) ?? null;
     tx.set(ref, {
       uid: authUid, kind: uid !== null ? 'user' : 'guest', displayName,
       role: isInvitee ? 'participant' : 'guest',
       ...(avatar ? { avatar } : {}),
-      ...(current === 'removed' ? { rejoinRequest: true } : {}),
+      ...(current === 'removed' || current === 'denied' ? { rejoinRequest: true } : {}),
       state: 'waiting', invited: isInvitee, requestedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
     return 'waiting' as const;
@@ -534,6 +534,97 @@ export const removeMeetingParticipant = onCall({ region: REGION, secrets: LIVEKI
   await batch.commit();
   await roomService()?.removeParticipant(meeting.get('room') as string, input.participantId).catch(() => undefined);
   return { ok: true };
+});
+
+// ── Guest signs in during the meeting ──────────────────────────────────────
+// 1. As the guest: createGuestUpgradeTicket → a one-time ticket for this seat.
+// 2. The browser signs in with the phone code (the guest session is replaced).
+// 3. As the ChitChat user: claimGuestSeat(ticket) → admitted under the real uid,
+//    so the person rejoins the call straight away without the waiting room.
+const guestTickets = () => db.collection('meetingGuestTickets');
+
+export const createGuestUpgradeTicket = onCall({ region: REGION }, async (request) => {
+  const guestUid = requireSignedIn(request);
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  if ((await fullSessionUid(request)) !== null) throw new HttpsError('failed-precondition', 'You are already signed in');
+  await consumeRateLimit(`guestTicket:${guestUid}`, 10, 600);
+  const row = await participantRef(meetingId, guestUid).get();
+  if (row.get('state') !== 'admitted') throw new HttpsError('permission-denied', 'Join the meeting first');
+  const ticket = randomBytes(24).toString('base64url');
+  await guestTickets().doc(sha256(ticket)).set({
+    guestUid, meetingId, used: false,
+    expiresAt: Timestamp.fromMillis(Date.now() + 15 * 60_000),
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return { ticket };
+});
+
+export const claimGuestSeat = onCall({ region: REGION }, async (request) => {
+  const uid = await fullSessionUid(request);
+  if (uid === null) throw new HttpsError('unauthenticated', 'Sign in first');
+  const { ticket } = parse(z.object({ ticket: z.string().min(20).max(64) }).strict(), request.data);
+  const ticketRef = guestTickets().doc(sha256(ticket));
+  const meetingId = await db.runTransaction(async (tx) => {
+    const t = await tx.get(ticketRef);
+    if (!t.exists || t.get('used') === true || (t.get('expiresAt') as Timestamp).toMillis() < Date.now()) {
+      throw new HttpsError('failed-precondition', 'This sign-in expired. Ask to join the meeting again.');
+    }
+    const mId = t.get('meetingId') as string;
+    const guestRef = participantRef(mId, t.get('guestUid') as string);
+    const [guest, m] = await Promise.all([tx.get(guestRef), tx.get(meetings().doc(mId))]);
+    if (guest.get('state') !== 'admitted') throw new HttpsError('permission-denied', 'A host took you out of the meeting');
+    if (!m.exists || !OPEN_STATUSES.includes(m.get('status') as MeetingStatus)) throw new HttpsError('failed-precondition', 'This meeting is over');
+    const invited = arr(m.get('participants')).includes(uid);
+    const name = ((await tx.get(db.collection('users').doc(uid))).get('displayName') as string | undefined) ?? 'ChitChat user';
+    tx.update(ticketRef, { used: true, usedBy: uid, usedAt: FieldValue.serverTimestamp() });
+    tx.set(participantRef(mId, uid), {
+      uid, kind: 'user', displayName: name,
+      role: hostsOf(m).includes(uid) ? 'host' : invited ? 'participant' : 'guest',
+      state: 'admitted', invited, upgradedFrom: guest.id,
+      admittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    if (invited) tx.update(m.ref, { removed: FieldValue.arrayRemove(uid) });
+    tx.delete(guestRef);
+    return mId;
+  });
+  log.info('meeting guest signed in', { meetingId });
+  return { meetingId };
+});
+
+// ── Save a sticker someone sent in the meeting chat ─────────────────────────
+// Web sessions are companions and cannot write to Storage directly, so the
+// server copies the file into my own stickers/ folder and adds it to my
+// collection (users/{uid}/stickers), the same as "Save sticker" in the app.
+export const saveMeetingSticker = onCall({ region: REGION }, async (request) => {
+  const uid = await fullSessionUid(request);
+  if (uid === null) throw new HttpsError('unauthenticated', 'Sign in to save stickers');
+  const input = parse(z.object({ meetingId: idSchema, messageId: z.string().min(1).max(128) }).strict(), request.data);
+  await consumeRateLimit(`saveSticker:${uid}`, 30, 600);
+  const mine = await participantRef(input.meetingId, uid).get();
+  if (mine.get('state') !== 'admitted') throw new HttpsError('permission-denied', 'Join the meeting first');
+  const msg = await meetings().doc(input.meetingId).collection('messages').doc(input.messageId).get();
+  const st = msg.get('sticker') as { path?: string; kind?: string; w?: number; h?: number; startMs?: number; endMs?: number } | undefined;
+  if (!st?.path || !/^stickers\/[^/]+\/[^/]+$/.test(st.path)) throw new HttpsError('not-found', 'That sticker is no longer available');
+  if (st.path.startsWith(`stickers/${uid}/`)) return { saved: false, reason: 'yours' as const };
+  const col = db.collection('users').doc(uid).collection('stickers');
+  const dup = await col.where('copiedFrom', '==', st.path).limit(1).get();
+  if (!dup.empty) return { saved: false, reason: 'exists' as const };
+  const ext = st.path.includes('.') ? st.path.slice(st.path.lastIndexOf('.')) : '';
+  const id = col.doc().id;
+  const dest = `stickers/${uid}/${id}${ext}`;
+  await bucket().file(st.path).copy(bucket().file(dest));
+  const clamp = (n: unknown) => (typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 4096 ? n : 512);
+  await col.doc(id).set({
+    path: dest,
+    kind: st.kind === 'video' ? 'video' : 'image',
+    width: clamp(st.w),
+    height: clamp(st.h),
+    ...(typeof st.startMs === 'number' ? { startMs: st.startMs } : {}),
+    ...(typeof st.endMs === 'number' ? { endMs: st.endMs } : {}),
+    copiedFrom: st.path,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return { saved: true, reason: null };
 });
 
 /** Mute one person's microphone. They can unmute themselves again. */

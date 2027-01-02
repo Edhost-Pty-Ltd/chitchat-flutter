@@ -23,6 +23,7 @@ import '../providers/chat_providers.dart';
 import '../widgets/chat_peek.dart';
 import '../../profile/providers/display_name.dart';
 import '../widgets/chat_tile.dart';
+import '../widgets/ongoing_cards.dart';
 import '../widgets/keep_chats_prompt.dart';
 import '../widgets/label_editor.dart';
 import 'package:share_plus/share_plus.dart';
@@ -174,7 +175,10 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                   ),
                 ),
                 // "New sign-in on iPhone 15. Was this you?" until the owner secures the account.
-                if (!widget.archived && _query.isEmpty) const SliverToBoxAdapter(child: SecurityAlertBanner()),
+                                if (!widget.archived && _query.isEmpty) const SliverToBoxAdapter(child: SecurityAlertBanner()),
+                // In a call I left, and live trips in my chats: on top, one tap away.
+                if (!widget.archived && _query.isEmpty) const SliverToBoxAdapter(child: OngoingCallCard()),
+                if (!widget.archived && _query.isEmpty) const SliverToBoxAdapter(child: ActiveTripsSection()),
                 if (!widget.archived && _query.isEmpty)
                   SliverToBoxAdapter(
                     child: SizedBox(

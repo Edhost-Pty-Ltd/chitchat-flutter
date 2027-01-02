@@ -1,8 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_handler/share_handler.dart';
 
@@ -24,11 +24,11 @@ class IncomingShareWatcher {
   void start() {
     // share_handler only exists on Android and iOS.
     if (!PlatformInfo.isAndroid && !PlatformInfo.isIOS) return;
-    print('[IncomingShareWatcher] ========================================');
-    print('[IncomingShareWatcher] Starting IncomingShareWatcher');
-    print('[IncomingShareWatcher] Current time: ${DateTime.now()}');
-    print('[IncomingShareWatcher] Platform: ${Platform.operatingSystem}');
-    print('[IncomingShareWatcher] ========================================');
+    debugPrint('[IncomingShareWatcher] ========================================');
+    debugPrint('[IncomingShareWatcher] Starting IncomingShareWatcher');
+    debugPrint('[IncomingShareWatcher] Current time: ${DateTime.now()}');
+    debugPrint('[IncomingShareWatcher] Platform: ${Platform.operatingSystem}');
+    debugPrint('[IncomingShareWatcher] ========================================');
 
     // Check immediately
     _checkInitialMedia();
@@ -36,51 +36,51 @@ class IncomingShareWatcher {
     // Also retry a few times in case the data arrives with delay
     _retryTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       _retryCount++;
-      print(
+      debugPrint(
         '[IncomingShareWatcher] ⏰ Scheduled retry check #$_retryCount (${DateTime.now()})',
       );
       _checkInitialMedia();
 
       if (_retryCount >= 5) {
         timer.cancel();
-        print(
+        debugPrint(
           '[IncomingShareWatcher] ⏹️  Stopped retry checks after 5 attempts',
         );
       }
     });
 
     // Items shared while the app is already open.
-    print(
+    debugPrint(
       '[IncomingShareWatcher] 📡 Setting up shared media stream listener...',
     );
     _sub = ShareHandler.instance.sharedMediaStream.listen(
       (media) {
-        print(
+        debugPrint(
           '[IncomingShareWatcher] ========================================',
         );
-        print('[IncomingShareWatcher] 📨 Stream received media!');
-        print(
+        debugPrint('[IncomingShareWatcher] 📨 Stream received media!');
+        debugPrint(
           '[IncomingShareWatcher] Attachments: ${media.attachments?.length ?? 0}',
         );
-        print('[IncomingShareWatcher] Content: ${media.content}');
-        print(
+        debugPrint('[IncomingShareWatcher] Content: ${media.content}');
+        debugPrint(
           '[IncomingShareWatcher] ========================================',
         );
         _notify(media);
         _retryTimer?.cancel(); // Stop retrying once we get media
       },
       onError: (e, stackTrace) {
-        print(
+        debugPrint(
           '[IncomingShareWatcher] ========================================',
         );
-        print('[IncomingShareWatcher] ❌ Stream ERROR: $e');
-        print('[IncomingShareWatcher] StackTrace: $stackTrace');
-        print(
+        debugPrint('[IncomingShareWatcher] ❌ Stream ERROR: $e');
+        debugPrint('[IncomingShareWatcher] StackTrace: $stackTrace');
+        debugPrint(
           '[IncomingShareWatcher] ========================================',
         );
       },
     );
-    print(
+    debugPrint(
       '[IncomingShareWatcher] ✅ Started successfully - listening for shares',
     );
   }
@@ -90,69 +90,69 @@ class IncomingShareWatcher {
     ShareHandler.instance
         .getInitialSharedMedia()
         .then((media) {
-          print(
+          debugPrint(
             '[IncomingShareWatcher] ========================================',
           );
-          print(
+          debugPrint(
             '[IncomingShareWatcher] 🔍 Initial media check (#$_retryCount)',
           );
-          print('[IncomingShareWatcher] Time: ${DateTime.now()}');
+          debugPrint('[IncomingShareWatcher] Time: ${DateTime.now()}');
 
           if (media != null) {
-            print('[IncomingShareWatcher] ✅ FOUND MEDIA!');
-            print(
+            debugPrint('[IncomingShareWatcher] ✅ FOUND MEDIA!');
+            debugPrint(
               '[IncomingShareWatcher] Attachments: ${media.attachments?.length ?? 0}',
             );
             if (media.attachments != null && media.attachments!.isNotEmpty) {
               for (var i = 0; i < media.attachments!.length; i++) {
                 final att = media.attachments![i];
-                print(
+                debugPrint(
                   '[IncomingShareWatcher]   Attachment $i: type=${att?.type}, path=${att?.path}',
                 );
               }
             }
-            print('[IncomingShareWatcher] Content: ${media.content}');
-            print(
+            debugPrint('[IncomingShareWatcher] Content: ${media.content}');
+            debugPrint(
               '[IncomingShareWatcher] ========================================',
             );
 
             _notify(media);
             ShareHandler.instance.resetInitialSharedMedia().catchError((e) {
-              print(
+              debugPrint(
                 '[IncomingShareWatcher] ⚠️  Error resetting initial media: $e',
               );
             });
             _retryTimer?.cancel(); // Stop retrying once we get media
           } else {
-            print(
+            debugPrint(
               '[IncomingShareWatcher] ⏳ No media found yet (null response)',
             );
-            print(
+            debugPrint(
               '[IncomingShareWatcher] ========================================',
             );
           }
         })
         .catchError((e, stackTrace) {
-          print(
+          debugPrint(
             '[IncomingShareWatcher] ========================================',
           );
-          print('[IncomingShareWatcher] ❌ ERROR checking initial media:');
-          print('[IncomingShareWatcher] Error: $e');
-          print('[IncomingShareWatcher] Type: ${e.runtimeType}');
-          print('[IncomingShareWatcher] StackTrace: $stackTrace');
-          print(
+          debugPrint('[IncomingShareWatcher] ❌ ERROR checking initial media:');
+          debugPrint('[IncomingShareWatcher] Error: $e');
+          debugPrint('[IncomingShareWatcher] Type: ${e.runtimeType}');
+          debugPrint('[IncomingShareWatcher] StackTrace: $stackTrace');
+          debugPrint(
             '[IncomingShareWatcher] ========================================',
           );
         });
   }
 
   void _notify(SharedMedia media) {
-    print('[IncomingShareWatcher] ========================================');
-    print('[IncomingShareWatcher] 📢 NOTIFYING listeners with shared media');
-    print(
+    debugPrint('[IncomingShareWatcher] ========================================');
+    debugPrint('[IncomingShareWatcher] 📢 NOTIFYING listeners with shared media');
+    debugPrint(
       '[IncomingShareWatcher] This should trigger IncomingShareListener to show modal',
     );
-    print('[IncomingShareWatcher] ========================================');
+    debugPrint('[IncomingShareWatcher] ========================================');
     _ref.read(incomingShareProvider.notifier).set(media);
   }
 

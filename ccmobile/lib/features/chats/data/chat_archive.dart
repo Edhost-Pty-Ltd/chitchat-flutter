@@ -67,14 +67,24 @@ class ChatArchive {
     String uid,
     String chatId,
     Iterable<DocumentSnapshot<Map<String, dynamic>>> docs,
+  ) =>
+      recordEntries(uid, chatId, [
+        for (final d in docs) (id: d.id, data: d.data(), pending: d.metadata.hasPendingWrites),
+      ]);
+
+  /// [record] for plain entries (also what the tests feed in).
+  void recordEntries(
+    String uid,
+    String chatId,
+    Iterable<({String id, Map<String, dynamic>? data, bool pending})> docs,
   ) {
     if (!enabled(uid)) return;
     final rows = <({String id, Map<String, dynamic> data, int sort})>[];
     var newest = 0;
     final timed = chatHasTimer(uid, chatId);
     for (final d in docs) {
-      final data = d.data();
-      if (data == null || d.metadata.hasPendingWrites) continue;
+      final data = d.data;
+      if (data == null || d.pending) continue;
       final at = _ms(data['createdAt']);
       if (at == 0) continue;
       if (at > newest) newest = at;
@@ -88,8 +98,9 @@ class ChatArchive {
       _keepMedia(data);
     }
     _local.putAll(uid, coll(chatId), rows);
-    if (newest > (_sinceMs(uid, chatId) ?? 0))
+    if (newest > (_sinceMs(uid, chatId) ?? 0)) {
       _local.kvSet(_since(uid, chatId), '$newest');
+    }
   }
 
   /// Save raw messages directly (used by message import).
@@ -163,8 +174,9 @@ class ChatArchive {
             .doc(row.id)
             .collection('messages')
             .orderBy('createdAt');
-        if (since != null)
+        if (since != null) {
           q = q.startAfter([Timestamp.fromMillisecondsSinceEpoch(since)]);
+        }
         try {
           final snap = await q.limit(500).get();
           if (!snap.metadata.isFromCache) record(uid, row.id, snap.docs);
@@ -205,8 +217,9 @@ class ChatArchive {
     // allowed on this network is fetched when the person taps it.
     final saver = DataSaver.instance;
     if (type == 'image' && path is String) {
-      if (saver.autoDownload(MediaKind.photo))
+      if (saver.autoDownload(MediaKind.photo)) {
         _enqueue(path, () => _image(path));
+      }
     }
     if (type == 'video' &&
         thumb is String &&

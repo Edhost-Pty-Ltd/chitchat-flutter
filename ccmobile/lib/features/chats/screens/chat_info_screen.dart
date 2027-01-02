@@ -322,8 +322,9 @@ class _GroupInfoBody extends ConsumerWidget {
     if (name == null ||
         name.trim().isEmpty ||
         name.trim() == info.groupName ||
-        !context.mounted)
+        !context.mounted) {
       return;
+    }
     await _update(context, ref, {'name': name.trim()});
   }
 
@@ -335,8 +336,9 @@ class _GroupInfoBody extends ConsumerWidget {
       hint: 'Add a group description',
       maxLength: 500,
     );
-    if (text == null || text.trim() == info.description || !context.mounted)
+    if (text == null || text.trim() == info.description || !context.mounted) {
       return;
+    }
     await _update(context, ref, {'description': text.trim()});
   }
 
@@ -413,11 +415,12 @@ class _GroupInfoBody extends ConsumerWidget {
       context,
       () => ref.read(functionsApiProvider).resetInviteCode(info.id),
     );
-    if (code != null && context.mounted)
+    if (code != null && context.mounted) {
       showSnack(
         context,
         'Link reset. Share the group again to get the new link.',
       );
+    }
   }
 
   Future<void> _leave(BuildContext context, WidgetRef ref) async {

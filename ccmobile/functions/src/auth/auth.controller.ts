@@ -83,9 +83,16 @@ export const verifyOtp = onCall({ region: REGION, secrets: [OTP_PEPPER], maxInst
   try {
     uid = (await auth.getUserByPhoneNumber(challenge.phone)).uid;
   } catch (err) {
-    if ((err as { code?: string }).code !== 'auth/user-not-found') throw err;
-    uid = (await auth.createUser({ phoneNumber: challenge.phone })).uid;
-    isNewAuthUser = true;
+        if ((err as { code?: string }).code !== 'auth/user-not-found') throw err;
+    try {
+      uid = (await auth.createUser({ phoneNumber: challenge.phone })).uid;
+      isNewAuthUser = true;
+    } catch (createErr) {
+      // Two verifications for the same new number at once: the other one
+      // created the account a moment ago, so use it.
+      if ((createErr as { code?: string }).code !== 'auth/phone-number-already-exists') throw createErr;
+      uid = (await auth.getUserByPhoneNumber(challenge.phone)).uid;
+    }
   }
 
   const profile = await db.collection('users').doc(uid).get();

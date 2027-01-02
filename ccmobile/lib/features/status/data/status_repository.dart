@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -231,20 +232,20 @@ class StatusRepository {
     String? resharedFrom,
     StatusExtras extras = const StatusExtras(),
   }) async {
-    print(
+    debugPrint(
       '[StatusRepository] postMedia starting: isVideo=$isVideo, file=${file.path}',
     );
     final id = newId();
-    print('[StatusRepository] Generated ID: $id');
+    debugPrint('[StatusRepository] Generated ID: $id');
 
     // Smaller before sending (Settings > Storage and data).
     final originalSize = await file.length();
-    print('[StatusRepository] Original file size: $originalSize bytes');
-    print('[StatusRepository] Starting compression...');
+    debugPrint('[StatusRepository] Original file size: $originalSize bytes');
+    debugPrint('[StatusRepository] Starting compression...');
     final source = isVideo
         ? await _media.compressVideo(file)
         : await _media.compressPhoto(file);
-    print('[StatusRepository] Compression done, uploading...');
+    debugPrint('[StatusRepository] Compression done, uploading...');
 
     final upload = await _media.upload(
       source,
@@ -252,7 +253,7 @@ class StatusRepository {
       maxBytes: MediaLimits.statusBytes,
       onProgress: onProgress,
     );
-    print('[StatusRepository] Upload complete: ${upload.path}');
+    debugPrint('[StatusRepository] Upload complete: ${upload.path}');
 
     UsageMeter.instance.recordSent(
       isVideo ? UsageKind.video : UsageKind.photo,
@@ -263,26 +264,26 @@ class StatusRepository {
     String? audioPath;
     // Small preview for the Updates list (and reshares of it), so the list
     // never downloads the full photo or video. Best effort.
-    print('[StatusRepository] Creating thumbnail...');
+    debugPrint('[StatusRepository] Creating thumbnail...');
     final thumbPath = await _thumb(
       source,
       isVideo: isVideo,
       folder: 'statuses/$uid/$id',
     );
-    print('[StatusRepository] Thumbnail done: $thumbPath');
+    debugPrint('[StatusRepository] Thumbnail done: $thumbPath');
 
     try {
       if (overlay != null) {
-        print('[StatusRepository] Uploading overlay...');
+        debugPrint('[StatusRepository] Uploading overlay...');
         overlayPath = (await _media.upload(
           overlay,
           folder: 'statuses/$uid/$id',
           maxBytes: 8 * 1024 * 1024,
         )).path;
       }
-      print('[StatusRepository] Uploading audio...');
+      debugPrint('[StatusRepository] Uploading audio...');
       audioPath = await _uploadAudio(uid, id, extras);
-      print('[StatusRepository] Writing to Firestore...');
+      debugPrint('[StatusRepository] Writing to Firestore...');
       await _write(uid, id, {
         // Close friends: no extra viewers (the rules keep it to the list).
         ..._base(
@@ -303,10 +304,10 @@ class StatusRepository {
         ..._mentionFields(mentions),
         ..._extraFields(extras, audioPath: audioPath),
       }, extras);
-      print('[StatusRepository] Firestore write complete!');
+      debugPrint('[StatusRepository] Firestore write complete!');
       return id;
     } catch (e) {
-      print('[StatusRepository] Error occurred: $e');
+      debugPrint('[StatusRepository] Error occurred: $e');
       await _media.delete(upload.path);
       if (audioPath != null) await _media.delete(audioPath);
       if (overlayPath != null) await _media.delete(overlayPath);

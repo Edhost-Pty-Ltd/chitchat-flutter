@@ -70,8 +70,9 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     setState(() => _secondsLeft = seconds);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (_secondsLeft <= 1) t.cancel();
-      if (mounted)
+      if (mounted) {
         setState(() => _secondsLeft = (_secondsLeft - 1).clamp(0, 999));
+      }
     });
   }
 
@@ -117,11 +118,12 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       );
       if (pin == null) {
         _controller.clear();
-        if (mounted)
+        if (mounted) {
           setState(
             () => _error =
                 'Sign-in was not finished. Request a new code to try again.',
           );
+        }
       } else {
         ref.read(pendingOtpProvider.notifier).set(null);
       }

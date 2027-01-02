@@ -60,8 +60,16 @@ import flutter_webrtc
     }
     // INSendMessageIntent donations: surfaces ChitChat contacts in the
     // iOS share sheet (the faces row) alongside WhatsApp.
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatIntentDonation") {
+        if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatIntentDonation") {
       IntentDonationChannel.shared.attach(messenger: registrar.messenger())
+    }
+    // "Continue with <number>" across ChitChat and ChitChat Business.
+        if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatSharedAccounts") {
+      SharedAccountsChannel.register(messenger: registrar.messenger())
+    }
+    // Live trip on the lock screen / Dynamic Island (LiveActivity/).
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ChitChatLiveActivity") {
+      TripLiveActivityChannel.register(messenger: registrar.messenger())
     }
     // Plugins take over the notification delegate as they register; sit in
     // front of whichever one won, on this pass and the next run loop.
@@ -943,3 +951,35 @@ final class IntentDonationChannel {
   }
 }
 
+
+
+/// Numbers signed in on this phone, shared by ChitChat and ChitChat Business
+/// through their App Group (group.com.edhost.chitchat, in Runner.entitlements
+/// for both flavours). Each app writes its own key; `read` returns the other
+/// app's numbers. Only phone numbers are shared, never tokens.
+enum SharedAccountsChannel {
+  private static let group = "group.com.edhost.chitchat"
+  private static let prefix = "known_numbers."
+
+  static func register(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "chitchat/shared_accounts", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard let store = UserDefaults(suiteName: group) else { result([String]()); return }
+      let me = prefix + (Bundle.main.bundleIdentifier ?? "app")
+      switch call.method {
+      case "publish":
+        let numbers = ((call.arguments as? [String: Any])?["numbers"] as? [String]) ?? []
+        store.set(numbers, forKey: me)
+        result(nil)
+      case "read":
+        var out: [String] = []
+        for (key, value) in store.dictionaryRepresentation() where key.hasPrefix(prefix) && key != me {
+          for n in (value as? [String]) ?? [] where !out.contains(n) { out.append(n) }
+        }
+        result(out)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}

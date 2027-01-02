@@ -15,7 +15,8 @@ import android.util.Log
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import java.net.URL
+import androidx.core.graphics.createBitmap
+import java.net.URI
 
 /**
  * Publishes Android Direct-Share / Sharing-Shortcuts for the user's most
@@ -46,7 +47,6 @@ object ShareShortcutsManager {
      * @param conversations List of maps, each with keys:
      *   chatId, name, uid, avatarUrl (nullable), rank
      */
-    @Suppress("UNCHECKED_CAST")
     fun push(context: Context, conversations: List<Map<String, Any?>>) {
         val maxRank = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtMost(5)
 
@@ -58,7 +58,7 @@ object ShareShortcutsManager {
                 chatId    = chatId,
                 name      = name,
                 uid       = (conv["uid"]       as? String)?.trim().orEmpty(),
-                avatarUrl = (conv["avatarUrl"] as? String)?.trim().takeIf { it?.isNotEmpty() == true },
+                avatarUrl = (conv["avatarUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             )
         }.take(maxRank)
 
@@ -111,7 +111,7 @@ object ShareShortcutsManager {
     private fun loadRoundAvatar(context: Context, avatarUrl: String?, name: String): IconCompat {
         if (!avatarUrl.isNullOrBlank() && avatarUrl.startsWith("http")) {
             runCatching {
-                val bytes    = URL(avatarUrl).openStream().use { it.readBytes() }
+                val bytes    = URI(avatarUrl).toURL().openStream().use { it.readBytes() }
                 val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 if (original != null) return IconCompat.createWithAdaptiveBitmap(circleCrop(original))
             }.onFailure {
@@ -123,7 +123,7 @@ object ShareShortcutsManager {
 
     private fun circleCrop(src: Bitmap): Bitmap {
         val size   = src.width.coerceAtMost(src.height)
-        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val output = createBitmap(size, size)
         val canvas = Canvas(output)
         val paint  = Paint(Paint.ANTI_ALIAS_FLAG)
         val rect   = Rect(0, 0, size, size)
@@ -138,7 +138,7 @@ object ShareShortcutsManager {
 
     private fun initialAvatar(name: String): Bitmap {
         val size   = 192
-        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val output = createBitmap(size, size)
         val canvas = Canvas(output)
         val bg     = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A82C4.toInt() }
         canvas.drawOval(RectF(0f, 0f, size.toFloat(), size.toFloat()), bg)

@@ -1,6 +1,6 @@
 import 'package:chitchat/features/business/domain/shop_order.dart';
 import 'package:chitchat/features/business/widgets/order_receipt.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

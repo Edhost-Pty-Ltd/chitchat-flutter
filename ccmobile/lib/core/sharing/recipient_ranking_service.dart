@@ -84,7 +84,9 @@ List<RankedConversation> rankConversations(
   // Normalise recency to [0,1]
   final maxR = recency.values.fold(0.0, (a, b) => a > b ? a : b);
   if (maxR > 0) {
-    for (final k in recency.keys) recency[k] = recency[k]! / maxR;
+    for (final k in recency.keys) {
+      recency[k] = recency[k]! / maxR;
+    }
   }
 
   // ── Frequency score (rank-order proxy: conversation at position i gets

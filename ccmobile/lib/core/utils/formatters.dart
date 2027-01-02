@@ -37,8 +37,9 @@ String lastSeenLabel(DateTime? t, {DateTime? now}) {
   if (mins < 1) return 'last seen just now';
   final stamp = chatListStamp(t, now: n);
   if (stamp.contains(':')) return 'last seen today at $stamp';
-  if (stamp == 'Yesterday')
+  if (stamp == 'Yesterday') {
     return 'last seen yesterday at ${DateFormat.Hm().format(t)}';
+  }
   return 'last seen $stamp';
 }
 
@@ -76,11 +77,12 @@ String dataSizeLabel(int bytes) => bytes <= 0 ? '0 MB' : fileSizeLabel(bytes);
       digits,
       callerCountry: IsoCode.values.byName(country.code),
     );
-    if (!parsed.isValid())
+    if (!parsed.isValid()) {
       return (
         e164: null,
         error: 'That number does not look right for ${country.name}',
       );
+    }
     return (e164: '+${parsed.countryCode}${parsed.nsn}', error: null);
   } catch (_) {
     return (
@@ -148,9 +150,7 @@ String formatTimestamp(DateTime timestamp) {
   } else if (diff.inDays == 1) {
     return 'Yesterday at ${DateFormat.Hm().format(timestamp)}';
   } else if (diff.inDays < 7) {
-    return DateFormat.EEEE().format(timestamp) +
-        ' at ' +
-        DateFormat.Hm().format(timestamp);
+    return '${DateFormat.EEEE().format(timestamp)} at ${DateFormat.Hm().format(timestamp)}';
   } else {
     return DateFormat('dd MMM yyyy').format(timestamp);
   }

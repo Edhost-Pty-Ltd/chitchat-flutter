@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../../core/routing/routes.dart';
 import '../../devices/companion_guard.dart';
@@ -13,6 +14,7 @@ import '../../media/screens/camera_screen.dart';
 import 'layout_status_screen.dart';
 import 'voice_status_screen.dart';
 import 'status_composer_screen.dart';
+import '../domain/status_models.dart';
 
 /// Opens the WhatsApp-style "add status" picker.
 Future<void> openStatusPicker(BuildContext context) async {
@@ -24,10 +26,10 @@ Future<void> openStatusPicker(BuildContext context) async {
 }
 
 /// The status camera: recent media strip, gallery, tap for photo, hold for
-/// video (up to 60 s), swipe to zoom. No video notes here.
+/// video (up to 1:30), swipe to zoom. No video notes here.
 Route<CameraResult> _statusCameraRoute() => MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => const CameraCaptureScreen(allowVideoNote: false, maxVideo: Duration(seconds: 60)),
+      builder: (_) => const CameraCaptureScreen(allowVideoNote: false, maxVideo: StatusItem.maxVideo),
     );
 
 /// Opens the in-app camera and then the editor.
@@ -124,8 +126,8 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
     for (final a in _picked) {
       final f = await a.file;
       final video = a.type == AssetType.video;
-      // Long videos are cut to 60 s on upload; without trimming, skip them.
-      if (f == null || (widget.chat == null && video && !VideoEdit.supported && a.videoDuration > const Duration(seconds: 60))) {
+      // Long videos are cut to 1:30 on upload; without trimming, skip them.
+      if (f == null || (widget.chat == null && video && !VideoEdit.supported && a.videoDuration > StatusItem.maxVideo)) {
         skipped++;
         continue;
       }
@@ -185,10 +187,10 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
     if (_opening) return;
     HapticFeedback.selectionClick();
     final video = a.type == AssetType.video;
-    // Long videos are trimmed to 60 s in the editor.
-    if (video && !VideoEdit.supported && a.videoDuration > const Duration(seconds: 60)) {
+    // Long videos are trimmed to 1:30 in the editor.
+    if (video && !VideoEdit.supported && a.videoDuration > StatusItem.maxVideo) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Status videos can be up to 60 seconds. Choose a shorter video.')),
+        const SnackBar(content: Text('Status videos can be up to 1 minute 30 seconds. Choose a shorter video.')),
       );
       return;
     }
@@ -248,16 +250,26 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
                   ),
                 ),
                 if (widget.chat != null)
-                  const SizedBox(width: 64)
+                  const SizedBox(width: 76)
                 else
                 SizedBox(
-                  width: 64,
+                  width: 76,
                   child: TextButton(
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(76, 40)),
                     onPressed: () => setState(() {
                       _selecting = !_selecting;
                       if (!_selecting) _picked.clear();
                     }),
-                    child: Text(_selecting ? 'Cancel' : 'Select', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    // One line always: "Cancel" used to wrap to "Canc / el".
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _selecting ? 'Cancel' : 'Select',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ),
                 ),
               ]),
@@ -327,6 +339,36 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
     );
   }
 
+  Future<void> _preview(AssetEntity a) async {
+    HapticFeedback.mediumImpact();
+    final picked = _picked.any((x) => x.id == a.id);
+    final action = await showGeneralDialog<_PreviewAction>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close preview',
+      barrierColor: Colors.black.withValues(alpha: 0.75),
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (_, _, _) => _AssetPreview(asset: a, picked: picked, selecting: _selecting),
+      transitionBuilder: (_, anim, _, child) {
+        final t = CurvedAnimation(parent: anim, curve: Curves.easeOutBack, reverseCurve: Curves.easeIn);
+        return FadeTransition(opacity: anim, child: ScaleTransition(scale: Tween(begin: 0.85, end: 1.0).animate(t), child: child));
+      },
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _PreviewAction.use:
+        if (_selecting) {
+          if (!_picked.any((x) => x.id == a.id)) _toggle(a);
+          if (_picked.isNotEmpty) await _nextMany();
+        } else {
+          await _pickAsset(a);
+        }
+      case _PreviewAction.select:
+        if (!_selecting) setState(() => _selecting = true);
+        _toggle(a);
+    }
+  }
+
   Widget _body() {
     final p = _permission;
     if (p == null) return const Center(child: CircularProgressIndicator.adaptive());
@@ -391,10 +433,8 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
           final order = _picked.indexWhere((x) => x.id == a.id);
           return GestureDetector(
             onTap: () => _selecting ? _toggle(a) : _pickAsset(a),
-            onLongPress: () {
-              if (!_selecting) setState(() => _selecting = true);
-              _toggle(a);
-            },
+            // Long press: preview the photo or play the video (like iOS Photos).
+            onLongPress: () => _preview(a),
             child: Stack(fit: StackFit.expand, children: [
               _AssetThumb(asset: a),
               if (_selecting) ...[
@@ -420,6 +460,173 @@ class _StatusPickerScreenState extends State<StatusPickerScreen> {
             ]),
           );
         },
+      ),
+    );
+  }
+}
+
+enum _PreviewAction { use, select }
+
+/// Long-press preview: the full photo, or the video playing (muted until the
+/// speaker is tapped), with Use and Select actions underneath.
+class _AssetPreview extends StatefulWidget {
+  const _AssetPreview({required this.asset, required this.picked, required this.selecting});
+  final AssetEntity asset;
+  final bool picked;
+  final bool selecting;
+
+  @override
+  State<_AssetPreview> createState() => _AssetPreviewState();
+}
+
+class _AssetPreviewState extends State<_AssetPreview> {
+  Uint8List? _image;
+  VideoPlayerController? _video;
+  bool _muted = true;
+  bool _failed = false;
+
+  bool get _isVideo => widget.asset.type == AssetType.video;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final a = widget.asset;
+    // A sharp still first, so something shows at once (also the video poster).
+    final still = await a.thumbnailDataWithSize(const ThumbnailSize(1080, 1080), quality: 90);
+    if (!mounted) return;
+    setState(() => _image = still);
+    if (!_isVideo) return;
+    final file = await a.file;
+    if (!mounted) return;
+    if (file == null) {
+      setState(() => _failed = true);
+      return;
+    }
+    final c = VideoPlayerController.file(file);
+    try {
+      await c.initialize();
+      await c.setLooping(true);
+      await c.setVolume(0);
+      await c.play();
+    } catch (_) {
+      await c.dispose();
+      if (mounted) setState(() => _failed = true);
+      return;
+    }
+    if (!mounted) {
+      await c.dispose();
+      return;
+    }
+    setState(() => _video = c);
+  }
+
+  @override
+  void dispose() {
+    _video?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final a = widget.asset;
+    final ratio = (a.width > 0 && a.height > 0) ? a.width / a.height : 1.0;
+    final v = _video;
+    Widget media;
+    if (v != null && v.value.isInitialized) {
+      media = AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v));
+    } else if (_image != null) {
+      media = AspectRatio(aspectRatio: ratio, child: Image.memory(_image!, fit: BoxFit.cover, gaplessPlayback: true));
+    } else {
+      media = AspectRatio(aspectRatio: ratio, child: const ColoredBox(color: Color(0xFF2C2C2E), child: Center(child: CircularProgressIndicator.adaptive())));
+    }
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: size.height * 0.62, maxWidth: size.width - 40),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: Stack(alignment: Alignment.center, children: [
+                  media,
+                  if (_isVideo && v != null)
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: Material(
+                        color: Colors.black54,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          tooltip: _muted ? 'Play sound' : 'Mute',
+                          icon: Icon(_muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white, size: 20),
+                          onPressed: () {
+                            setState(() => _muted = !_muted);
+                            v.setVolume(_muted ? 0 : 1);
+                          },
+                        ),
+                      ),
+                    ),
+                  if (_isVideo)
+                    Positioned(
+                      left: 10,
+                      bottom: 12,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            const Icon(Icons.videocam_rounded, color: Colors.white, size: 14),
+                            const SizedBox(width: 4),
+                            Text(_AssetThumbState._duration(a.videoDuration), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  if (_failed)
+                    const Positioned(
+                      top: 10,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.all(Radius.circular(10))),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          child: Text('Video preview not available', style: TextStyle(color: Colors.white, fontSize: 12)),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 14),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Material(
+                color: const Color(0xFF2C2C2E),
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  ListTile(
+                    leading: const Icon(Icons.arrow_forward_rounded, color: Colors.white),
+                    title: Text(widget.selecting ? 'Add and continue' : 'Use this ${_isVideo ? 'video' : 'photo'}',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    onTap: () => Navigator.pop(context, _PreviewAction.use),
+                  ),
+                  const Divider(height: 0.5, color: Colors.white12),
+                  ListTile(
+                    leading: Icon(widget.picked ? Icons.remove_circle_outline_rounded : Icons.check_circle_outline_rounded, color: Colors.white),
+                    title: Text(widget.picked ? 'Deselect' : 'Select', style: const TextStyle(color: Colors.white)),
+                    onTap: () => Navigator.pop(context, _PreviewAction.select),
+                  ),
+                ]),
+              ),
+            ),
+          ]),
+        ),
       ),
     );
   }

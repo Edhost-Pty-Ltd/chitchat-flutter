@@ -13,6 +13,7 @@ import '../../../core/widgets/avatar.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/live_location.dart';
+import '../widgets/trip_tile.dart';
 import '../widgets/location_card.dart' show openInMaps;
 import 'location_picker_screen.dart' show osmPackageName, osmTiles;
 
@@ -132,7 +133,9 @@ class _LocationViewScreenState extends ConsumerState<LocationViewScreen> {
     final mine = widget.senderId != null && widget.senderId == me;
     final sharer = widget.senderId == null ? null : ref.watch(displayNameProvider(widget.senderId!));
     final photo = widget.senderId == null ? null : ref.watch(userProfileProvider(widget.senderId!)).value?.photoPath;
-
+    final trip = live?.isTrip == true ? live : null;
+    final path = trip == null || liveKey == null ? const TripPath() : (ref.watch(tripPathProvider(liveKey)).value ?? const TripPath());
+    final dest = trip?.dest;
     // Follow the sharer as they move (until I pan the map myself).
     if (isLive && live != null && _follow) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -140,7 +143,11 @@ class _LocationViewScreenState extends ConsumerState<LocationViewScreen> {
       });
     }
 
-    final title = isLive ? (mine ? 'Your live location' : '${sharer ?? 'Live'} location') : widget.name;
+    final title = isLive
+        ? (dest != null
+            ? (mine ? 'Your trip to ${dest.name}' : '${sharer ?? 'Their'} trip to ${dest.name}')
+            : (mine ? 'Your live location' : '${sharer ?? 'Live'} location'))
+        : widget.name;
     final distance = _distance(point);
 
     return Scaffold(
@@ -168,7 +175,56 @@ class _LocationViewScreenState extends ConsumerState<LocationViewScreen> {
               ),
               children: [
                 TileLayer(urlTemplate: osmTiles, userAgentPackageName: osmPackageName),
+                if (trip != null)
+                  PolylineLayer(polylines: [
+                    // The road still ahead (dashed), then where they went.
+                    if (path.route.length > 1 && active)
+                      Polyline(
+                        points: path.route,
+                        strokeWidth: 5,
+                        color: scheme.primary.withValues(alpha: 0.75),
+                        pattern: StrokePattern.dashed(segments: const [12, 8]),
+                      ),
+                    if (path.trail.length > 1)
+                      Polyline(
+                        points: [...path.trail, point],
+                        strokeWidth: 6,
+                        color: const Color(0xFF22C55E),
+                        borderStrokeWidth: 2,
+                        borderColor: Colors.white,
+                      ),
+                  ]),
                 MarkerLayer(markers: [
+                  if (trip?.origin != null)
+                    Marker(
+                      point: trip!.origin!,
+                      width: 22,
+                      height: 22,
+                      child: Tooltip(
+                        message: 'Started here',
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFF22C55E), width: 5),
+                            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6)],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (dest != null)
+                    Marker(
+                      point: dest.point,
+                      width: 46,
+                      height: 46,
+                      alignment: Alignment.topCenter,
+                      child: Tooltip(
+                        message: dest.name,
+                        child: Icon(Icons.flag_circle_rounded, size: 46, color: scheme.error, shadows: const [
+                          Shadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 3)),
+                        ]),
+                      ),
+                    ),
                   if (_me != null)
                     Marker(
                       point: LatLng(_me!.latitude, _me!.longitude),
@@ -195,13 +251,27 @@ class _LocationViewScreenState extends ConsumerState<LocationViewScreen> {
                           ]),
                   ),
                 ]),
-                const RichAttributionWidget(attributions: [TextSourceAttribution('OpenStreetMap contributors')]),
+                SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
               ],
             ),
             Positioned(
               right: 14,
               bottom: 14,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (trip != null) ...[
+                  FloatingActionButton.small(
+                    heroTag: 'fit-trip',
+                    tooltip: 'Show the whole trip',
+                    backgroundColor: panel,
+                    foregroundColor: scheme.onSurface,
+                    onPressed: () {
+                      setState(() => _follow = false);
+                      _fitTrip(trip, path, point);
+                    },
+                    child: const Icon(Icons.route_rounded),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (_me != null)
                   FloatingActionButton.small(
                     heroTag: 'fit-both',
@@ -237,12 +307,29 @@ class _LocationViewScreenState extends ConsumerState<LocationViewScreen> {
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              child: isLive ? _liveInfo(live, active, mine, distance, scheme) : _placeInfo(distance, scheme),
+              child: isLive
+                  ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      if (trip != null) ...[
+                        TripTile(trip: trip, name: sharer ?? 'Contact', photoPath: photo, mine: mine),
+                        const SizedBox(height: 12),
+                      ],
+                      _liveInfo(live, active, mine, distance, scheme),
+                    ])
+                  : _placeInfo(distance, scheme),
             ),
           ),
         ),
       ]),
     );
+  }
+
+  void _fitTrip(LiveLocation trip, TripPath path, LatLng now) {
+    final pts = <LatLng>[now, ?trip.origin, ?trip.dest?.point, ...path.trail, ...path.route];
+    _map.fitCamera(CameraFit.bounds(
+      bounds: LatLngBounds.fromPoints(pts),
+      padding: const EdgeInsets.all(60),
+      maxZoom: 17,
+    ));
   }
 
   Widget _placeInfo(String? distance, ColorScheme scheme) {
@@ -264,7 +351,7 @@ class _LocationViewScreenState extends ConsumerState<LocationViewScreen> {
   Widget _liveInfo(LiveLocation? live, bool active, bool mine, String? distance, ColorScheme scheme) {
     final until = live?.until;
     final status = !active
-        ? 'Live location ended'
+        ? (live?.arrived == true ? 'Arrived, sharing ended' : 'Live location ended')
         : [
             _ago(live?.updatedAt),
             if (until != null) 'until ${DateFormat.jm().format(until)}',
@@ -275,7 +362,7 @@ class _LocationViewScreenState extends ConsumerState<LocationViewScreen> {
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(active ? 'Sharing live location' : 'Live location ended',
+            Text(active ? 'Sharing live location' : (live?.arrived == true ? 'Arrived' : 'Live location ended'),
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
             Text(status, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
             if (distance != null && !mine)

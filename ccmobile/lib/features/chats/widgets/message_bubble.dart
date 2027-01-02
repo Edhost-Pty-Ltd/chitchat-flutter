@@ -462,8 +462,9 @@ Color _bubbleBg(BuildContext context, bool isMine, BrandConfig brand) {
   final primary = colors?.primary ?? brand.primary;
   final accent = colors?.accent ?? brand.accent;
   if (isMine) {
-    if (style.outgoing != null)
+    if (style.outgoing != null) {
       return bubbleBase(style, dark, Colors.transparent);
+    }
     return dark
         ? Color.lerp(primary, accent, 0.45)!
         : Color.alphaBlend(accent.withValues(alpha: 0.22), Colors.white);
@@ -476,8 +477,9 @@ bool _onDarkBubble(BuildContext context, bool isMine) {
   if (!isMine) return false;
   final style = ChatStyleScope.of(context);
   final dark = Theme.of(context).brightness == Brightness.dark;
-  if (style.outgoing != null)
+  if (style.outgoing != null) {
     return bubbleBase(style, dark, Colors.white).computeLuminance() <= 0.5;
+  }
   return dark;
 }
 
@@ -1028,11 +1030,12 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
 
   Future<void> _load() async {
     final r = await fetchLinkMeta(widget.url);
-    if (mounted)
+    if (mounted) {
       setState(() {
         _result = r;
         _done = true;
       });
+    }
   }
 
   /// True when the message contains more than just the bare URL.
@@ -1106,7 +1109,7 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
                         width: double.infinity,
                         height: 200,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
                       ),
 
                     // Info section: title + domain row + timestamp
@@ -1222,7 +1225,7 @@ class _Favicon extends StatelessWidget {
         width: 18,
         height: 18,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
       ),
     );
   }
@@ -1431,16 +1434,18 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
       )
       ..add(
         _player.durationStream.listen((d) {
-          if (mounted && _isCurrent && d != null)
+          if (mounted && _isCurrent && d != null) {
             setState(() => _loadedLength = d);
+          }
         }),
       );
     // Back to the start once the player moves on (next note, ✕, finished).
     ref.listenManual(
       voicePlaybackProvider.select((s) => s.current?.id == _id),
       (was, now) {
-        if ((was ?? false) && !now && mounted)
+        if ((was ?? false) && !now && mounted) {
           setState(() => _position = Duration.zero);
+        }
       },
     );
     if (_isCurrent) _position = _player.position;
@@ -1481,8 +1486,9 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
         );
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         showSnack(context, 'Voice message could not be played', error: true);
+      }
     }
   }
 
@@ -1788,13 +1794,14 @@ class _StickerBubble extends ConsumerWidget {
                       final added = await ref
                           .read(stickerRepositoryProvider)
                           .saveCopy(uid, sticker);
-                      if (context.mounted)
+                      if (context.mounted) {
                         showSnack(
                           context,
                           added
                               ? 'Saved to your stickers'
                               : 'Already in your stickers',
                         );
+                      }
                     } catch (e) {
                       if (context.mounted) showError(context, e);
                     }
@@ -2029,15 +2036,17 @@ class _AudioFileBubbleState extends ConsumerState<_AudioFileBubble> {
       )
       ..add(
         _player.durationStream.listen((d) {
-          if (mounted && _isCurrent && d != null)
+          if (mounted && _isCurrent && d != null) {
             setState(() => _loadedLength = d);
+          }
         }),
       );
     ref.listenManual(
       voicePlaybackProvider.select((s) => s.current?.id == _id),
       (was, now) {
-        if ((was ?? false) && !now && mounted)
+        if ((was ?? false) && !now && mounted) {
           setState(() => _position = Duration.zero);
+        }
       },
     );
     if (_isCurrent) _position = _player.position;
@@ -2063,8 +2072,9 @@ class _AudioFileBubbleState extends ConsumerState<_AudioFileBubble> {
         from: !_isCurrent && _position > Duration.zero ? _position : null,
       );
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         showSnack(context, 'This audio file could not be played', error: true);
+      }
     }
   }
 
