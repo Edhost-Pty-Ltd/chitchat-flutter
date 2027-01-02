@@ -42,3 +42,6 @@ next-env.d.ts
 
 # Env templates are committed; real env files are not.
 !.env.example
+
+# Turborepo cache
+.turbo/
