@@ -59,6 +59,8 @@ import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
 import '../data/chat_repository.dart';
 import '../data/starred_repository.dart';
+import 'meeting_report.dart';
+import 'phone_link.dart';
 import '../screens/view_once_viewer.dart' show openViewOnceMedia;
 import '../domain/chat_models.dart';
 import '../domain/message_status.dart';
@@ -386,7 +388,8 @@ class _TextWithMeta extends StatelessWidget {
     int cursor = 0;
     for (final m in _urlRe.allMatches(text)) {
       if (m.start > cursor) {
-        spans.add(plain(text.substring(cursor, m.start)));
+        // Phone numbers in the text: underlined, tap for chat / call.
+        spans.addAll(phoneSpans(context, text.substring(cursor, m.start), ls, plain));
       }
       final url = m.group(0)!;
       spans.add(
@@ -400,7 +403,7 @@ class _TextWithMeta extends StatelessWidget {
       cursor = m.end;
     }
     if (cursor < text.length) {
-      spans.add(plain(text.substring(cursor)));
+      spans.addAll(phoneSpans(context, text.substring(cursor), ls, plain));
     }
     return spans;
   }
@@ -1092,7 +1095,8 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
                         text: widget.text,
                         style: widget.textStyle,
                         linkStyle: widget.linkStyle,
-                        onOpen: (link) => openLinkSafely(
+linkifiers: chatLinkifiers,
+                        onOpen: (link) => link is ChatPhoneElement ? showPhoneActions(context, link.e164) : openLinkSafely(
                           context,
                           link.url,
                           displayText: link.text,
@@ -1183,7 +1187,8 @@ class _LinkPreviewBubbleState extends State<_LinkPreviewBubble> {
                               text: widget.text,
                               style: widget.textStyle,
                               linkStyle: widget.linkStyle,
-                              onOpen: (link) => openLinkSafely(
+linkifiers: chatLinkifiers,
+                              onOpen: (link) => link is ChatPhoneElement ? showPhoneActions(context, link.e164) : openLinkSafely(
                                 context,
                                 link.url,
                                 displayText: link.text,
@@ -2677,8 +2682,10 @@ class _RichBubble extends ConsumerWidget {
         text: m.text!,
         style: textStyle,
         linkStyle: linkStyle,
-        onOpen: (link) =>
-            openLinkSafely(context, link.url, displayText: link.text),
+linkifiers: chatLinkifiers,
+        onOpen: (link) => link is ChatPhoneElement
+            ? showPhoneActions(context, link.e164)
+            : openLinkSafely(context, link.url, displayText: link.text),
       );
     }
 
@@ -2779,8 +2786,12 @@ class _RichBubble extends ConsumerWidget {
         return ChatReminderCard(message: m, isMine: isMine);
       case MessageType.meeting:
         // ChitChat Calendar: a personal reminder or a task list's progress.
-        if (m.meeting?['kind'] == 'reminder' || m.meeting?['kind'] == 'tasks') {
+                if (m.meeting?['kind'] == 'reminder' || m.meeting?['kind'] == 'tasks') {
           return ReminderCard(card: m.meeting!);
+        }
+        // The report a meeting leaves in the organiser's "You" chat.
+        if (m.meeting?['kind'] == 'report') {
+          return MeetingReportCard(data: m.meeting!);
         }
         return _MeetingCard(
           meeting: m.meeting ?? const {},
@@ -2827,8 +2838,10 @@ class _RichBubble extends ConsumerWidget {
               text: m.text ?? '',
               style: textStyle,
               linkStyle: linkStyle,
-              onOpen: (link) =>
-                  openLinkSafely(context, link.url, displayText: link.text),
+linkifiers: chatLinkifiers,
+              onOpen: (link) => link is ChatPhoneElement
+                  ? showPhoneActions(context, link.e164)
+                  : openLinkSafely(context, link.url, displayText: link.text),
             );
     }
   }

@@ -463,8 +463,13 @@ class FunctionsApi {
 
   Future<String> createMeeting(Map<String, dynamic> meeting) async =>
       (await _call('createMeeting', meeting))['meetingId'] as String;
-  Future<void> endMeeting(String meetingId) =>
+    Future<void> endMeeting(String meetingId) =>
       _call('endMeeting', {'meetingId': meetingId});
+  /// Hosts: the meeting's recordings, with a download link once ready.
+  Future<List<Map<String, dynamic>>> meetingRecordings(String meetingId) async {
+    final r = await _call('getMeetingRecordings', {'meetingId': meetingId});
+    return [for (final x in (r['recordings'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+  }
 
   /// One-time code so "Open in browser" signs the browser in as me (2 min, single use).
   Future<String> createMeetingSignInLink(String meetingId) async =>

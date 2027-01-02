@@ -7,15 +7,15 @@ extensions.configure<ApplicationExtension> {
         create("messenger") {
             dimension = "app"
             applicationId = "com.edhost.chitchat"
-            versionCode = 34
-            versionName = "2.2.14"
+            versionCode = 35
+            versionName = "2.2.15"
             resValue(type = "string", name = "app_name", value = "ChitChat")
         }
         create("business") {
             dimension = "app"
             applicationId = "com.edhost.chitchatbusiness"
-            versionCode = 34
-            versionName = "1.4.14"
+            versionCode = 35
+            versionName = "1.4.15"
             resValue(type = "string", name = "app_name", value = "ChitChat Business")
         }
     }
