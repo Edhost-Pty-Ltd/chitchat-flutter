@@ -6,7 +6,7 @@ import {
   Room, RoomEvent, Track,
   type Participant, type TrackPublication, type RemoteTrackPublication,
 } from "livekit-client";
-import { Copy, Info, LogIn, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
+import { Copy, Info, LogIn, Smartphone, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
 import { sounds } from "../../lib/sounds";
 import type { Session } from "@chitchat/auth";
 import { meetingUrl } from "@chitchat/config";
@@ -228,7 +228,8 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   onGuestSignedIn: (ticket: string, pendingStickerId: string | null) => Promise<void>;
 }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [offline, setOffline] = useState(false);
+    const [offline, setOffline] = useState(false);
+  const [noShare, setNoShare] = useState(false);
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
     const id = Math.random().toString(36).slice(2);
@@ -402,7 +403,15 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             isScreenSharing={state.isScreenSharing}
             onToggleMic={() => void toggleMic()}
             onToggleCam={() => void toggleCam()}
-            onToggleScreen={() => void toggleScreen()}
+                        onToggleScreen={() => {
+              // Phone browsers have no screen capture (getDisplayMedia):
+              // explain and offer the app, where sharing works.
+              if (!state.isScreenSharing && !canShareScreenHere()) {
+                setNoShare(true);
+                return;
+              }
+              void toggleScreen();
+            }}
             onLeave={() => disconnect()}
             onReact={sendReaction}
             pip={pip.supported ? { active: pip.active, toggle: () => void (pip.active ? pip.close() : pip.open()) } : undefined}
@@ -421,7 +430,33 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
               onBack={() => { window.focus(); pip.close(); }}
             />
           )}
-          <Reactions items={floaters} />
+                    <Reactions items={floaters} />
+          {noShare && (
+            <div role="dialog" aria-modal="true" aria-labelledby="no-share-title"
+              className="animate-toast-in fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 backdrop-blur-sm sm:items-center"
+              onClick={() => setNoShare(false)}>
+              <div className="w-full max-w-sm rounded-panel bg-ink-900 p-6 ring-1 ring-fg/10" onClick={(e) => e.stopPropagation()}>
+                <div className="mb-3 flex items-center gap-3">
+                  <span className="flex size-10 items-center justify-center rounded-full bg-accent/20 text-accent-300"><MonitorUp className="size-5" aria-hidden /></span>
+                  <h2 id="no-share-title" className="font-semibold text-fg">Share your screen from the app</h2>
+                </div>
+                <p className="text-sm text-muted">
+                  Phone browsers don't allow websites to share the screen. Open this meeting in the ChitChat app to share your
+                  phone's screen, or join from a computer.
+                </p>
+                <div className="mt-5 flex flex-col gap-2">
+                  {session.status === "user" && (
+                    <a href={`chitchat://meet/${encodeURIComponent(meetingId)}`}
+                      className="flex items-center justify-center gap-2 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-400">
+                      <Smartphone className="size-4" aria-hidden /> Open in ChitChat
+                    </a>
+                  )}
+                  <button type="button" onClick={() => setNoShare(false)}
+                    className="rounded-full bg-fg/8 px-4 py-2.5 text-sm text-fg ring-1 ring-fg/12 hover:bg-fg/14">OK</button>
+                </div>
+              </div>
+            </div>
+          )}
           {signIn && (
             <div role="dialog" aria-modal="true" aria-labelledby="in-call-signin"
               className="animate-toast-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
@@ -568,6 +603,14 @@ function Header({ title, elapsed, meetingId, people }: {
       )}
     </header>
   );
+}
+
+/** Desktop browsers can share the screen; phone and tablet browsers cannot. */
+function canShareScreenHere(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); // iPadOS reports a Mac
+  return !mobile && typeof navigator.mediaDevices?.getDisplayMedia === "function";
 }
 
 interface Toast { id: string; text: string; tone: "info" | "join" | "message"; }
