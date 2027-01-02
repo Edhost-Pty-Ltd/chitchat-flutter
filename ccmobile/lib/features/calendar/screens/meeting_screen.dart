@@ -9,6 +9,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/avatar.dart';
 import '../../../core/widgets/dialogs.dart';
+import '../../calls/providers/call_controller.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../profile/data/profile_repository.dart';
 import '../../profile/providers/display_name.dart';
@@ -116,13 +117,29 @@ class _Details extends ConsumerWidget {
             ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.subject), title: Text(meeting.description)),
           if (!meeting.ended) MeetingInviteCard(meeting: meeting, host: meeting.isHost(me)),
           Gap.h8,
-          if (!meeting.ended && !past)
+                    if (!meeting.ended && !past) ...[
+            // In the app: the native call screen, where sharing the phone's
+            // screen works (phone browsers cannot share the screen).
             FilledButton.icon(
-              // Meetings run in the browser (chitchat-meetings.netlify.app), signed in as me.
+              onPressed: () async {
+                try {
+                  await ref.read(callControllerProvider.notifier).joinMeetingRoom(meeting.id, title: meeting.title);
+                } catch (e) {
+                  if (context.mounted) showError(context, e);
+                }
+              },
+              icon: const Icon(Icons.videocam_rounded),
+              label: Text(live ? 'Join in the app' : 'Join early in the app'),
+            ),
+            Gap.h8,
+            // The browser meeting (chitchat-meetings.netlify.app) has the chat,
+            // people panel and host controls.
+            OutlinedButton.icon(
               onPressed: () => openMeetingInBrowser(context, ref, meeting.id),
               icon: const Icon(Icons.open_in_browser_rounded),
               label: Text(meeting.inPerson ? 'Join online in browser' : (live ? 'Join in browser' : 'Join early in browser')),
             ),
+          ],
           if (organizer && meeting.status == 'scheduled' && !live) ...[
             Gap.h8,
             OutlinedButton.icon(

@@ -797,16 +797,62 @@ service cloud.firestore {
       // Everyone sees their own row (a guest watches it to learn they were
       // admitted); admitted people and invitees see the list (hosts use it
       // for the waiting room).
-      match /participants/{pid} {
+            match /participants/{pid} {
         allow read: if (meetingSession() && request.auth.uid == pid) || admitted() || invitee();
         allow write: if false;
+      }
+            // In-meeting polls: hosts ask, everyone admitted votes once (their own
+      // vote doc, which they may change until the poll is closed).
+      match /polls/{pollId} {
+        allow read: if admitted() || invitee();
+        allow create: if admitted() && get(myRowPath()).data.role == 'host'
+          && meetingDoc().status in ['scheduled', 'active']
+          && request.resource.data.keys().hasOnly(['question', 'options', 'multi', 'anonymous', 'createdBy', 'createdByName', 'createdAt', 'closed'])
+          && str(request.resource.data.question, 300) && request.resource.data.question.size() > 0
+          && request.resource.data.options is list && request.resource.data.options.size() >= 2 && request.resource.data.options.size() <= 8
+          && request.resource.data.multi is bool && request.resource.data.anonymous is bool
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.closed == false;
+        allow update: if admitted() && get(myRowPath()).data.role == 'host'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closed', 'closedAt'])
+          && request.resource.data.closed == true;
+        allow delete: if false;
+        match /votes/{voterId} {
+          allow read: if admitted() || invitee();
+          allow create, update: if admitted() && request.auth.uid == voterId
+            && get(/databases/$(database)/documents/meetings/$(meetingId)/polls/$(pollId)).data.closed == false
+            && request.resource.data.keys().hasOnly(['choices', 'name', 'at'])
+            && request.resource.data.choices is list && request.resource.data.choices.size() >= 1
+            && request.resource.data.choices.size() <= get(/databases/$(database)/documents/meetings/$(meetingId)/polls/$(pollId)).data.options.size()
+            && str(request.resource.data.name, 80)
+            && request.resource.data.at == request.time;
+          allow delete: if admitted() && request.auth.uid == voterId;
+        }
+      }
+      // Attendance for the host's Insights: each person writes only their own
+      // row while admitted (join, heartbeat, reconnects, leave); hosts read all.
+      match /attendance/{pid} {
+        allow read: if (meetingSession() && request.auth.uid == pid)
+          || (admitted() && get(myRowPath()).data.role == 'host');
+        allow create, update: if admitted() && request.auth.uid == pid
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'kind', 'firstJoinedAt', 'lastJoinedAt', 'lastSeenAt', 'lastLeftAt',
+                                                   'sessions', 'interruptions', 'totalMs', 'online', 'handRaises'])
+          && request.resource.data.uid == pid
+          && request.resource.data.get('totalMs', 0) is number
+          && request.resource.data.get('sessions', 0) is number;
+        allow delete: if false;
       }
 
       match /messages/{messageId} {
         allow read: if admitted() || invitee();
         allow create: if admitted()
           && meetingDoc().status in ['scheduled', 'active']
-          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt', 'fileUrl', 'fileName', 'fileType', 'sticker', 'stickerUrl'])
+                    && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'senderKind', 'text', 'createdAt', 'fileUrl', 'fileName', 'fileType', 'sticker', 'stickerUrl', 'pollId'])
+          // A poll card: only the poll's own author posts it, once the poll exists.
+          && (request.resource.data.get('pollId', null) == null || (
+            str(request.resource.data.pollId, 64)
+            && get(/databases/$(database)/documents/meetings/$(meetingId)/polls/$(request.resource.data.pollId)).data.createdBy == request.auth.uid))
           // A sticker must come from the sender's own ChitChat collection.
           && (request.resource.data.get('sticker', null) == null || (
             request.resource.data.sticker is map
@@ -822,7 +868,8 @@ service cloud.firestore {
           && (
             (str(request.resource.data.text, 2000) && request.resource.data.text.size() > 0)
             || (request.resource.data.get('fileUrl', '').size() > 0)
-            || (request.resource.data.get('sticker', null) != null)
+                        || (request.resource.data.get('sticker', null) != null)
+            || (request.resource.data.get('pollId', null) != null)
           );
         // Reactions: an admitted person may only set or clear their own entry.
         allow update: if admitted()

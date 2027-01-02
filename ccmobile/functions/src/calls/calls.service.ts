@@ -635,12 +635,16 @@ export const liveKitToken = onCall(
         throw new HttpsError('not-found', 'This call link is no longer active');
       }
       // Anyone can join — no admission gate for now; waiting room is a future step.
-    } else {
-      // Invited, not removed, not ended / cancelled / expired.
-      await admitInviteeForToken(room.slice(8), uid);
+    }
+    let metadata: string | undefined;
+    if (!room.startsWith('call_') && !room.startsWith('link_')) {
+      // Invited, not removed, not ended / cancelled / expired. The web
+      // meeting shows the same badge and photo as for browser joiners.
+      const seat = await admitInviteeForToken(room.slice(8), uid);
+      metadata = JSON.stringify({ kind: 'user', role: seat.role, photoPath: seat.photoPath, avatar: null });
     }
     const me = await party(uid);
-    const token = new AccessToken(key, secret, { identity: uid, name: me.displayName, ttl: '1h' });
+    const token = new AccessToken(key, secret, { identity: uid, name: me.displayName, ttl: '1h', ...(metadata ? { metadata } : {}) });
     token.addGrant({ roomJoin: true, room, canPublish: true, canSubscribe: true, canPublishData: true });
     return { token: await token.toJwt(), url, room };
   },

@@ -19,11 +19,15 @@
 import { onCall, HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { FieldValue, Timestamp, type DocumentSnapshot } from 'firebase-admin/firestore';
-import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk';
+import {
+  AccessToken, EgressClient, EncodedFileOutput, EncodedFileType, GCPUpload, RoomServiceClient, TrackSource,
+} from 'livekit-server-sdk';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getStorage } from 'firebase-admin/storage';
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { auth, bucket, db } from '../config/firebase_admin';
-import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL, REGION, SCHEDULER_REGION } from '../config/environment';
+import { LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL, RECORDING_GCS_CREDENTIALS, REGION, SCHEDULER_REGION } from '../config/environment';
 import { parse, requirePrimaryDevice, requireSignedIn, requireUid, idSchema, tryNormalizePhone } from '../utils/validators';
 import { assertSessionAllowed, forgetCompanion } from '../auth/session_gate';
 import { consumeRateLimit, sha256 } from '../security/security.service';
@@ -228,6 +232,7 @@ export const endMeeting = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, a
   const m = await loadMeeting(meetingId);
   if (m.get('organizerId') !== uid) throw new HttpsError('permission-denied', 'Only the organiser can end the meeting');
   if (!isOpen(m)) return { ok: true };
+    await stopRecording(m).catch((err) => log.warn('recording stop on end', { err: String(err) }));
   await m.ref.update({ status: 'ended', endedAt: FieldValue.serverTimestamp(), nextNoticeAt: FieldValue.delete() });
   await closeRoom(m.get('room') as string);
   return { ok: true };
@@ -389,7 +394,7 @@ export async function markActive(m: DocumentSnapshot): Promise<void> {
  * The Flutter app's liveKitToken path for meetings: invited, not removed,
  * still open. Records the invitee as admitted so the meeting chat works.
  */
-export async function admitInviteeForToken(meetingId: string, uid: string): Promise<void> {
+export async function admitInviteeForToken(meetingId: string, uid: string): Promise<{ role: string; photoPath: string | null }> {
   const m = await meetings().doc(meetingId).get();
   if (!m.exists || !arr(m.get('participants')).includes(uid) || arr(m.get('removed')).includes(uid) || !isOpen(m)) {
     throw new HttpsError('permission-denied', 'You are not invited to this meeting');
@@ -402,7 +407,8 @@ export async function admitInviteeForToken(meetingId: string, uid: string): Prom
       state: 'admitted', invited: true, admittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   }
-  await markActive(m);
+    await markActive(m);
+  return { role: hostsOf(m).includes(uid) ? 'host' : 'participant', photoPath: await photoPathOf(uid) };
 }
 
 // ── Host controls ────────────────────────────────────────────────────────────
@@ -625,6 +631,127 @@ export const saveMeetingSticker = onCall({ region: REGION }, async (request) => 
     createdAt: FieldValue.serverTimestamp(),
   });
   return { saved: true, reason: null };
+});
+
+/**
+ * Host spotlight: one person on everyone's main stage (or none). Kept in the
+ * LiveKit room metadata, so guests and late joiners get it too.
+ */
+export const setMeetingSpotlight = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, async (request) => {
+  const input = parse(z.object({ meetingId: idSchema, participantId: z.string().min(1).max(128).nullable() }).strict(), request.data);
+  const { meeting } = await requireHost(request, input.meetingId);
+  const svc = roomService();
+  if (!svc) throw new HttpsError('failed-precondition', 'Meetings are not configured on the server');
+    await setRoomMeta(svc, meeting.get('room') as string, { spotlight: input.participantId });
+  return { ok: true };
+});
+
+/** Merge keys into the LiveKit room metadata (spotlight, recording). */
+async function setRoomMeta(svc: RoomServiceClient, room: string, patch: Record<string, unknown>): Promise<void> {
+  const [current] = await svc.listRooms([room]).catch(() => []);
+  let meta: Record<string, unknown> = {};
+  try { meta = JSON.parse(current?.metadata || '{}') as Record<string, unknown>; } catch { /* start fresh */ }
+  await svc.updateRoomMetadata(room, JSON.stringify({ ...meta, ...patch }));
+}
+
+// ── Recording (LiveKit Egress → the Storage bucket) ─────────────────────────
+// The whole meeting (speaker layout) as one MP4 at
+// meeting-recordings/{meetingId}/{time}.mp4. Everyone sees REC (room
+// metadata). Hosts get the files from getMeetingRecordings.
+const RECORDING_SECRETS = [...LIVEKIT_SECRETS, RECORDING_GCS_CREDENTIALS];
+
+function recordingCredentials(): { json: string; parsed: { client_email: string; private_key: string; project_id?: string } } {
+  const json = RECORDING_GCS_CREDENTIALS.value();
+  let parsed: { client_email?: string; private_key?: string; project_id?: string } = {};
+  try { parsed = JSON.parse(json || '{}'); } catch { /* not set */ }
+  if (!parsed.client_email || !parsed.private_key) {
+    throw new HttpsError('failed-precondition', 'Recording is not set up yet. Ask the ChitChat admin to add the recording storage key.');
+  }
+  return { json, parsed: parsed as { client_email: string; private_key: string; project_id?: string } };
+}
+
+function egressClient(): EgressClient {
+  return new EgressClient(LIVEKIT_URL.value().replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), LIVEKIT_API_KEY.value(), LIVEKIT_API_SECRET.value());
+}
+
+export const startMeetingRecording = onCall({ region: REGION, secrets: RECORDING_SECRETS }, async (request) => {
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  const { uid, meeting } = await requireHost(request, meetingId);
+  if (!isOpen(meeting)) throw new HttpsError('failed-precondition', 'This meeting is over');
+  const active = meeting.get('recording') as { egressId?: string } | undefined;
+  if (active?.egressId) return { recording: true };
+  const creds = recordingCredentials();
+  const room = meeting.get('room') as string;
+  const path = `meeting-recordings/${meetingId}/${new Date().toISOString().replace(/[:.]/g, '-')}.mp4`;
+  let info;
+  try {
+    info = await egressClient().startRoomCompositeEgress(
+      room,
+      new EncodedFileOutput({
+        fileType: EncodedFileType.MP4,
+        filepath: path,
+        output: { case: 'gcp', value: new GCPUpload({ credentials: creds.json, bucket: bucket().name }) },
+      }),
+      { layout: 'speaker' },
+    );
+  } catch (err) {
+    log.error('recording start failed', { meetingId, err: String(err) });
+    throw new HttpsError('unavailable', 'Recording could not start. Make sure someone is in the meeting and try again.');
+  }
+  const startedAt = FieldValue.serverTimestamp();
+  await meeting.ref.update({ recording: { egressId: info.egressId, path, startedBy: uid, startedAt } });
+  await meetings().doc(meetingId).collection('recordings').doc(info.egressId).set({ path, startedBy: uid, startedAt, status: 'recording' });
+  const svc = roomService();
+  if (svc) await setRoomMeta(svc, room, { recording: true }).catch(() => undefined);
+  log.info('recording started', { meetingId });
+  return { recording: true };
+});
+
+/** Stop the meeting's recording (also used when the meeting ends). */
+async function stopRecording(meeting: DocumentSnapshot): Promise<void> {
+  const active = meeting.get('recording') as { egressId?: string } | undefined;
+  if (!active?.egressId) return;
+  await egressClient().stopEgress(active.egressId).catch((err) => log.warn('stop egress', { err: String(err) }));
+  await meeting.ref.update({ recording: FieldValue.delete() });
+  await meeting.ref.collection('recordings').doc(active.egressId).set({ status: 'stopped', stoppedAt: FieldValue.serverTimestamp() }, { merge: true });
+  const svc = roomService();
+  if (svc) await setRoomMeta(svc, meeting.get('room') as string, { recording: false }).catch(() => undefined);
+}
+
+export const stopMeetingRecording = onCall({ region: REGION, secrets: RECORDING_SECRETS }, async (request) => {
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  const { meeting } = await requireHost(request, meetingId);
+  await stopRecording(meeting);
+  return { recording: false };
+});
+
+/** Hosts: the meeting's recordings, with a download link once the file is ready. */
+export const getMeetingRecordings = onCall({ region: REGION, secrets: RECORDING_SECRETS }, async (request) => {
+  const { meetingId } = parse(meetingIdSchema, request.data);
+  const { meeting } = await requireHost(request, meetingId);
+  const snap = await meeting.ref.collection('recordings').orderBy('startedAt', 'desc').limit(20).get();
+  if (snap.empty) return { recordings: [] };
+  const creds = recordingCredentials();
+  // Sign with the recording key itself (no signBlob permission needed).
+  const app = getApps().find((a) => a.name === 'recordings') ??
+    initializeApp({ credential: cert({ projectId: creds.parsed.project_id, clientEmail: creds.parsed.client_email, privateKey: creds.parsed.private_key }), storageBucket: getApp().options.storageBucket }, 'recordings');
+  const files = getStorage(app).bucket(bucket().name);
+  const recordings = await Promise.all(snap.docs.map(async (d) => {
+    const path = d.get('path') as string;
+    const file = files.file(path);
+    const [exists] = await file.exists().catch(() => [false]);
+    const url = exists
+      ? (await file.getSignedUrl({ action: 'read', expires: Date.now() + 60 * 60_000 }).catch(() => [null]))[0]
+      : null;
+    return {
+      id: d.id,
+      status: exists ? 'ready' : (d.get('status') as string),
+      startedAt: (d.get('startedAt') as Timestamp | undefined)?.toMillis() ?? null,
+      stoppedAt: (d.get('stoppedAt') as Timestamp | undefined)?.toMillis() ?? null,
+      url,
+    };
+  }));
+  return { recordings };
 });
 
 /** Mute one person's microphone. They can unmute themselves again. */

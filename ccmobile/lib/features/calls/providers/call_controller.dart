@@ -1481,6 +1481,35 @@ class CallController extends Notifier<CallSession?> {
     await _connectMedia(roomName);
   }
 
+    /// Join a meeting's video room (`meeting_<id>`) in the app, with the normal
+  /// call screen, so screen sharing works on phones (the website cannot
+  /// share a phone's screen). The server lets invitees in (liveKitToken).
+  Future<void> joinMeetingRoom(
+    String meetingId, {
+    required String title,
+    bool video = true,
+  }) async {
+    await _teardown();
+    if (!await _ensurePermissions(video: video)) {
+      throw Exception('Allow microphone${video ? ' and camera' : ''} access to join.');
+    }
+    final roomName = 'meeting_$meetingId';
+    state = CallSession(
+      callId: meetingId,
+      room: roomName,
+      type: video ? CallType.video : CallType.audio,
+      isOutgoing: true,
+      phase: CallPhase.connecting,
+      otherUid: '',
+      otherName: title,
+      micEnabled: true,
+      cameraEnabled: video,
+      speakerOn: true,
+    );
+    _pushCallRoute(meetingId);
+    await _connectMedia(roomName);
+  }
+
   Future<void> _connectMedia(String roomName) async {
     final s = state;
     if (s == null) return;

@@ -56,6 +56,12 @@ export const BULKSMS_SENDER_ID = defineString('BULKSMS_SENDER_ID', { default: 'n
 export const LIVEKIT_URL = defineSecret('LIVEKIT_URL');
 export const LIVEKIT_API_KEY = defineSecret('LIVEKIT_API_KEY');
 export const LIVEKIT_API_SECRET = defineSecret('LIVEKIT_API_SECRET');
+/**
+ * Google service-account key (JSON) that LiveKit uses to upload meeting
+ * recordings into the Storage bucket (Storage Object Creator + Viewer).
+ * "{}" until set up; Record then says it is not available yet.
+ */
+export const RECORDING_GCS_CREDENTIALS = defineSecret('RECORDING_GCS_CREDENTIALS');
 export const CALL_RING_TIMEOUT_SECONDS = defineInt('CALL_RING_TIMEOUT_SECONDS', { default: 60 });
 
 // ── iOS VoIP push (PushKit via APNs; FCM cannot deliver VoIP pushes) ─────────

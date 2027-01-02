@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CLIENT_ID</key>
-	<string>600971982253-3rhm51kscdotepnbh7crf03b9pft0kjb.apps.googleusercontent.com</string>
+	<string>600971982253-s1eauc293ccc47ndru33eg296b8uvd43.apps.googleusercontent.com</string>
 	<key>REVERSED_CLIENT_ID</key>
-	<string>com.googleusercontent.apps.600971982253-3rhm51kscdotepnbh7crf03b9pft0kjb</string>
+	<string>com.googleusercontent.apps.600971982253-s1eauc293ccc47ndru33eg296b8uvd43</string>
 	<key>ANDROID_CLIENT_ID</key>
 	<string>600971982253-1pjulj73tdfee4nq5lqk3ndl0a6i81t5.apps.googleusercontent.com</string>
 	<key>API_KEY</key>
@@ -15,7 +15,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>com.edhost.chitchat.app</string>
+	<string>com.edhost.ChitChatBusiness</string>
 	<key>PROJECT_ID</key>
 	<string>chitchatbusiness-880ce</string>
 	<key>STORAGE_BUCKET</key>
@@ -31,6 +31,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:600971982253:ios:2be5d29366233d1d4e5d24</string>
+	<string>1:600971982253:ios:dae9e576d686e56e4e5d24</string>
 </dict>
 </plist>
