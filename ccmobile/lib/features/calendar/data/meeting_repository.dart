@@ -15,6 +15,7 @@ import '../../../core/storage/local_prefs.dart';
 import '../../../core/utils/firestore_parsing.dart';
 import '../../business/domain/business_hours.dart' show ensureTimeZones;
 import 'calendar_chat.dart' show mirrorReminder, unmirrorReminder;
+import 'repeat_rule.dart';
 
 /// meetings/{id}, written by the createMeeting / endMeeting functions.
 class Meeting {
@@ -40,6 +41,9 @@ class Meeting {
     this.guestAccess = false,
     this.accessCode,
     this.locked = false,
+    this.seriesId,
+    this.repeatLabel,
+    this.seriesStopped = false,
   });
 
   final String id;
@@ -67,6 +71,16 @@ class Meeting {
   final bool guestAccess;
   final String? accessCode;
   final bool locked;
+
+  /// One meeting of a repeating series (meetingSeries/{seriesId}).
+  final String? seriesId;
+
+  /// "Every Tuesday at 08:30".
+  final String? repeatLabel;
+
+  /// The organiser stopped the series: no more meetings are scheduled.
+  final bool seriesStopped;
+  bool get repeats => seriesId != null;
 
   bool get inPerson => type == 'in-person';
 
@@ -133,6 +147,9 @@ class Meeting {
       guestAccess: m['guestAccess'] == true,
       accessCode: readString(m['accessCode']),
       locked: m['locked'] == true,
+      seriesId: readString(m['seriesId']),
+      repeatLabel: readString(readMap(m['repeat'])['label']),
+      seriesStopped: m['seriesStopped'] == true,
     );
   }
 }
@@ -219,6 +236,7 @@ class MeetingRepository {
     String? chatId,
     bool guestAccess = false,
     bool instant = false,
+    RepeatRule? repeat,
   }) => _api.createMeeting({
     'chatId': ?chatId,
     'title': title,
@@ -234,6 +252,12 @@ class MeetingRepository {
       'startsAt': startsAt.millisecondsSinceEpoch,
       'endsAt': endsAt.millisecondsSinceEpoch,
     },
+    if (repeat != null && !instant)
+      'repeat': {
+        'days': (repeat.days.toList()..sort()),
+        'offsetMinutes': startsAt.timeZoneOffset.inMinutes,
+        'until': ?repeat.untilMs,
+      },
     'type': type,
     'reminders': kMeetingReminders,
     if (locationName != null && locationName.isNotEmpty)
@@ -249,7 +273,9 @@ class MeetingRepository {
   });
 
   Future<void> end(String id) => _api.endMeeting(id);
-  Future<void> cancel(String id) => _api.cancelMeeting(id);
+  /// [series]: this meeting and every later one of its series.
+  Future<void> cancel(String id, {bool series = false}) =>
+      _api.cancelMeeting(id, series: series);
 
   /// The meeting in the browser, already signed in as me when the server
   /// allows it (invited, on my phone); otherwise the plain link (QR or guest).

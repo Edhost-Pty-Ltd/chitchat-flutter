@@ -3745,6 +3745,7 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
     final address = (loc['address'] as String?) ?? '';
     final host = mt['organizerName'] as String?;
     final people = (mt['people'] as num?)?.toInt();
+    final repeat = mt['repeat'] as String?;
     final ended =
         (id == null ? null : ref.watch(meetingProvider(id)).value?.ended) ??
         false;
@@ -4120,6 +4121,8 @@ class _MeetingCardState extends ConsumerState<_MeetingCard> {
                           ? _length(ends.difference(starts))
                           : null,
                     ),
+                  if (repeat != null && repeat.isNotEmpty)
+                    info(Icons.event_repeat_rounded, repeat),
                   if (inPerson && (place.isNotEmpty || address.isNotEmpty))
                     info(
                       Icons.place_outlined,

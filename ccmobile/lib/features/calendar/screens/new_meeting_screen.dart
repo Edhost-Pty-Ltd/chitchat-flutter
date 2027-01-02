@@ -12,6 +12,8 @@ import '../../../core/widgets/app_sheet.dart';
 import '../../chats/screens/location_picker_screen.dart';
 import '../../chats/widgets/location_card.dart';
 import '../data/meeting_repository.dart';
+import '../data/repeat_rule.dart';
+import '../widgets/repeat_picker.dart';
 import '../widgets/meeting_share.dart';
 
 /// "Organize Meeting" (RN CalenderScreen NewMeetingSheet). The function
@@ -47,6 +49,9 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
 
   /// Guests from the web with the access code, through the waiting room.
   bool _guests = false;
+
+  /// How the meeting repeats (null: once).
+  RepeatRule? _repeat;
   /// The meeting place picked on the map (null: typed in only).
   double? _lat;
   double? _lng;
@@ -104,14 +109,27 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
       showSnack(context, 'Pick at least one participant, or allow guests.', error: true);
       return;
     }
+    // Repeating: the first meeting is the first chosen day at this time.
+    final repeat = _instant && online ? null : _repeat;
+    var start = _start;
+    var end = _end;
+    if (repeat != null) {
+      final first = repeat.firstFrom(_start);
+      if (first == null) {
+        showSnack(context, 'No meeting falls before the end date.', error: true);
+        return;
+      }
+      end = first.add(_end.difference(_start));
+      start = first;
+    }
     setState(() => _saving = true);
     final router = GoRouter.of(context);
     try {
       final id = await ref.read(meetingRepositoryProvider).create(
             title: title,
             invitees: _participants,
-            startsAt: _start,
-            endsAt: _end,
+            startsAt: start,
+            endsAt: end,
             type: _venue,
             locationName: _venue == 'in-person' ? _place.text.trim() : null,
             locationAddress: _venue == 'in-person' ? _address.text.trim() : null,
@@ -121,6 +139,7 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
             chatId: widget.chatId,
             guestAccess: online && _guests,
             instant: online && _instant,
+            repeat: repeat,
           );
       router.pushReplacement(Routes.meeting(id));
       // Start now: the meeting opens in the browser straight away.
@@ -192,7 +211,12 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
             },
           ),
           ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.hourglass_bottom), title: Text('Duration: ${_duration()}')),
-          Gap.h8,
+          if (!(_instant && _venue == 'online')) ...[
+            Gap.h8,
+            RepeatPicker(value: _repeat, start: _start, onChanged: (r) => setState(() => _repeat = r)),
+            Gap.h16,
+          ] else
+            Gap.h8,
           SegmentedButton<String>(
             segments: const [
               ButtonSegment(value: 'online', icon: Icon(Icons.videocam_outlined), label: Text('Virtual')),
@@ -207,7 +231,7 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.link),
               title: Text('Runs in the web browser'),
-              subtitle: Text('Invitees get a card with a Join button that opens the meeting on chitchat-meetings.netlify.app, signed in with their ChitChat account.'),
+              subtitle: Text('Invitees get a card with a Join button that opens the meeting in their browser, signed in with their ChitChat account.'),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
@@ -272,11 +296,14 @@ class _NewMeetingScreenState extends ConsumerState<NewMeetingScreen> {
           ),
           TextField(controller: _notes, maxLength: 2000, maxLines: 3, minLines: 1, decoration: const InputDecoration(labelText: 'Notes (optional)')),
           Gap.h8,
-          const ListTile(
+          ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.notifications_active_outlined),
-            title: Text('Reminders'),
-            subtitle: Text("Each participant's phone reminds them 1 hr, 30 min, 15 min and 10 min before the start, once the app has received the invite."),
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Reminders'),
+            subtitle: Text(
+              'ChitChat Calendar reminds you and every participant 1 hr, 30, 15, 10, 5 and 2 min before, and when it starts'
+              '${_repeat != null && !(_instant && _venue == 'online') ? ', for every meeting in the series.' : '.'}',
+            ),
           ),
         ],
       ),

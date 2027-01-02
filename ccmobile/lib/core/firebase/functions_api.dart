@@ -475,8 +475,8 @@ class FunctionsApi {
   Future<String> createMeetingSignInLink(String meetingId) async =>
       (await _call('createMeetingSignInLink', {'meetingId': meetingId}))['code']
           as String;
-  Future<void> cancelMeeting(String meetingId) =>
-      _call('cancelMeeting', {'meetingId': meetingId});
+  Future<void> cancelMeeting(String meetingId, {bool series = false}) =>
+      _call('cancelMeeting', {'meetingId': meetingId, if (series) 'series': true});
 
   /// Host controls (functions meetings.service.ts updateMeetingSettings).
   Future<void> updateMeetingSettings(

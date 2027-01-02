@@ -79,6 +79,7 @@ export {
   updateMeetingSettings,
   setMeetingHost,
   expireMeetings,
+  scheduleRepeatingMeetings,
   createMeetingSignInLink,
   redeemMeetingSignInLink,
 } from './meetings/meetings.service';

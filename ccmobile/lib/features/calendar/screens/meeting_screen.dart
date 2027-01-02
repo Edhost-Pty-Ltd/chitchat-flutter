@@ -45,6 +45,26 @@ class _Details extends ConsumerWidget {
 
   final Meeting meeting;
 
+  /// Once only: confirm. Repeating: this one, or this and all later ones.
+  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
+    final repo = ref.read(meetingRepositoryProvider);
+    if (!meeting.repeats || meeting.seriesStopped) {
+      final ok = await confirm(context, title: 'Cancel this meeting?', message: 'Invitees will not be able to join.', confirmLabel: 'Cancel meeting', destructive: true);
+      if (ok && context.mounted) await runWithProgress(context, () => repo.cancel(meeting.id));
+      return;
+    }
+    final v = await showChoiceSheet<bool>(
+      context,
+      title: 'Cancel repeating meeting',
+      message: meeting.repeatLabel,
+      choices: const [
+        Choice(false, 'Only this meeting', icon: Icons.event_busy_outlined),
+        Choice(true, 'This and all following', icon: Icons.event_repeat_rounded, destructive: true),
+      ],
+    );
+    if (v != null && context.mounted) await runWithProgress(context, () => repo.cancel(meeting.id, series: v));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final me = ref.watch(currentUidProvider);
@@ -80,6 +100,15 @@ class _Details extends ConsumerWidget {
             title: Text(DateFormat.yMMMMEEEEd().format(meeting.startsAt)),
             subtitle: Text('${time.format(meeting.startsAt)} – ${time.format(meeting.endsAt)} · ${meeting.duration.inMinutes} min'),
           ),
+          if (meeting.repeats)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_repeat_rounded),
+              title: Text(meeting.repeatLabel ?? 'Repeating meeting'),
+              subtitle: Text(meeting.seriesStopped
+                  ? 'No longer repeating'
+                  : 'Each meeting is added to everyone\'s calendar a day before, with reminders from ChitChat Calendar.'),
+            ),
           // Picked on the map: the place, with directions on tap.
           if (meeting.inPerson && meeting.lat != null && meeting.lng != null)
             Padding(
@@ -143,12 +172,21 @@ class _Details extends ConsumerWidget {
           if (organizer && meeting.status == 'scheduled' && !live) ...[
             Gap.h8,
             OutlinedButton.icon(
-              onPressed: () async {
-                final ok = await confirm(context, title: 'Cancel this meeting?', message: 'Invitees will not be able to join.', confirmLabel: 'Cancel meeting', destructive: true);
-                if (ok && context.mounted) await runWithProgress(context, () => ref.read(meetingRepositoryProvider).cancel(meeting.id));
-              },
+              onPressed: () => _cancel(context, ref),
               icon: const Icon(Icons.event_busy_outlined),
               label: const Text('Cancel meeting'),
+            ),
+          ],
+          // Live or over: the series can still be stopped from here.
+          if (organizer && meeting.repeats && !meeting.seriesStopped && (live || meeting.status != 'scheduled')) ...[
+            Gap.h8,
+            OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await confirm(context, title: 'Stop repeating?', message: 'Later meetings in this series are cancelled and everyone stops getting reminders for them.', confirmLabel: 'Stop repeating', destructive: true);
+                if (ok && context.mounted) await runWithProgress(context, () => ref.read(meetingRepositoryProvider).cancel(meeting.id, series: true));
+              },
+              icon: const Icon(Icons.event_repeat_rounded),
+              label: const Text('Stop repeating'),
             ),
           ],
           if (organizer && !meeting.ended) ...[

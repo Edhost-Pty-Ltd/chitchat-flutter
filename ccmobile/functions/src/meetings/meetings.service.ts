@@ -35,6 +35,7 @@ import { firstNoticeAt } from '../calendar/calendar_bot';
 import { directChatId, ensureDirectChat } from '../chats/chats.service';
 import { canStartChat } from '../chats/message_privacy';
 import { log } from '../utils/logger';
+import { localMinutesOf, nextOccurrence, occurrenceFrom, repeatLabel, type RepeatRule } from './repeat';
 
 export type MeetingStatus = 'scheduled' | 'active' | 'ended' | 'cancelled' | 'expired';
 export const OPEN_STATUSES: MeetingStatus[] = ['scheduled', 'active'];
@@ -144,6 +145,16 @@ const meetingSchema = z.object({
   guestAccess: z.boolean().default(false),
   /** Post the invitation card in this chat (a group) instead of each direct chat. */
   chatId: z.string().min(1).max(128).optional(),
+  /**
+   * Repeats on these ISO weekdays (1 = Monday … 7 = Sunday) at the start's
+   * time of day, until [until] (ms) or until stopped. offsetMinutes is the
+   * organiser's UTC offset, so 08:30 stays 08:30 on their clock.
+   */
+  repeat: z.object({
+    days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    offsetMinutes: z.number().int().min(-840).max(840),
+    until: z.number().int().optional(),
+  }).optional(),
 });
 
 export const createMeeting = onCall({ region: REGION }, async (request) => {
@@ -151,9 +162,25 @@ export const createMeeting = onCall({ region: REGION }, async (request) => {
   const input = parse(meetingSchema, request.data);
   const now = Date.now();
   const startsAt = input.instant ? now : input.startsAt;
-  const endsAt = input.instant ? now + input.durationMinutes * 60000 : input.endsAt;
+  let endsAt = input.instant ? now + input.durationMinutes * 60000 : input.endsAt;
   if (startsAt === undefined || endsAt === undefined) throw new HttpsError('invalid-argument', 'Choose when the meeting starts and ends');
   if (endsAt <= startsAt) throw new HttpsError('invalid-argument', 'The meeting must end after it starts');
+  if (input.repeat && input.instant) throw new HttpsError('invalid-argument', 'A meeting that starts now cannot repeat');
+  // Repeating: the first meeting is the first chosen day at the chosen time.
+  let rule: RepeatRule | null = null;
+  let first = startsAt;
+  if (input.repeat) {
+    rule = {
+      days: [...new Set(input.repeat.days)].sort((a, b) => a - b),
+      localMinutes: localMinutesOf(startsAt, input.repeat.offsetMinutes),
+      offsetMinutes: input.repeat.offsetMinutes,
+      until: input.repeat.until ?? null,
+    };
+    const at = occurrenceFrom(rule, startsAt);
+    if (at === null) throw new HttpsError('invalid-argument', 'No meeting falls before the repeat end date');
+    first = at;
+    endsAt = first + (endsAt - startsAt);
+  }
   if (!input.instant && input.participants.length === 0 && !input.chatId && !input.guestAccess) {
     throw new HttpsError('invalid-argument', 'Invite someone or turn on guest access');
   }
@@ -163,7 +190,10 @@ export const createMeeting = onCall({ region: REGION }, async (request) => {
   const ref = meetings().doc();
   const organizerName = await displayNameOf(uid);
   const tokenApp = request.auth?.token?.app;
-  await ref.set({
+  const seriesRef = rule ? db.collection('meetingSeries').doc() : null;
+  const repeat = rule ? { days: rule.days, until: rule.until, label: repeatLabel(rule.days, rule.localMinutes) } : null;
+  // What every meeting of a series shares (the series keeps a copy).
+  const shared = {
     title: input.title,
     organizerId: uid,
     organizerName,
@@ -171,8 +201,6 @@ export const createMeeting = onCall({ region: REGION }, async (request) => {
     participants: [uid, ...allowed],
     hosts: [uid],
     removed: [],
-    startsAt: Timestamp.fromMillis(startsAt),
-    endsAt: Timestamp.fromMillis(endsAt),
     instant: input.instant,
     type: input.type,
     reminders: input.reminders,
@@ -181,17 +209,40 @@ export const createMeeting = onCall({ region: REGION }, async (request) => {
     description: input.description ?? '',
     guestAccess: input.guestAccess,
     accessCode: newAccessCode(),
+    seriesId: seriesRef?.id ?? null,
+    repeat,
+  };
+  const batch = db.batch();
+  batch.set(ref, {
+    ...shared,
+    startsAt: Timestamp.fromMillis(first),
+    endsAt: Timestamp.fromMillis(endsAt),
     locked: false,
     room: `meeting_${ref.id}`,
     status: 'scheduled',
     // ChitChat Calendar messages before it starts (calendar_bot.ts). An
     // instant meeting is already starting: nothing to remind about.
     noticesSent: [],
-    ...(input.instant ? {} : { nextNoticeAt: firstNoticeAt(startsAt) }),
+    ...(input.instant ? {} : { nextNoticeAt: firstNoticeAt(first) }),
     createdAt: FieldValue.serverTimestamp(),
   });
+  if (seriesRef && rule) {
+    const next = nextOccurrence(rule, first);
+    batch.set(seriesRef, {
+      organizerId: uid,
+      rule,
+      durationMs: endsAt - first,
+      shared,
+      lastMeetingId: ref.id,
+      active: next !== null,
+      ...(next !== null ? { nextAt: Timestamp.fromMillis(next) } : {}),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  }
+  await batch.commit();
   const card = {
-    meetingId: ref.id, title: input.title, startsAt, endsAt, type: input.type, location: input.location ?? null,
+    meetingId: ref.id, title: input.title, startsAt: first, endsAt, type: input.type, location: input.location ?? null,
+    ...(repeat ? { repeat: repeat.label } : {}),
   };
   const message = (meeting: Record<string, unknown>) => ({
     senderId: uid,
@@ -240,9 +291,31 @@ export const endMeeting = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, a
 
 export const cancelMeeting = onCall({ region: REGION, secrets: LIVEKIT_SECRETS }, async (request) => {
   const uid = await requireUid(request);
-  const { meetingId } = parse(meetingIdSchema, request.data);
+  const { meetingId, series } = parse(z.object({ meetingId: idSchema, series: z.boolean().default(false) }).strict(), request.data);
   const m = await loadMeeting(meetingId);
   if (m.get('organizerId') !== uid) throw new HttpsError('permission-denied', 'Only the organiser can cancel the meeting');
+  const seriesId = m.get('seriesId') as string | null | undefined;
+  if (series && seriesId) {
+    // This and every later meeting: no more are scheduled, the ones already
+    // on the calendar are cancelled. One in progress carries on.
+    await db.collection('meetingSeries').doc(seriesId).update({ active: false, nextAt: FieldValue.delete(), stoppedAt: FieldValue.serverTimestamp() });
+    const all = await meetings().where('seriesId', '==', seriesId).get();
+    const batch = db.batch();
+    const rooms: string[] = [];
+    for (const d of all.docs) {
+      const start = (d.get('startsAt') as Timestamp).toMillis();
+      const later = start >= (m.get('startsAt') as Timestamp).toMillis() && start > Date.now();
+      if (d.get('status') === 'scheduled' && later) {
+        batch.update(d.ref, { status: 'cancelled', cancelledAt: FieldValue.serverTimestamp(), nextNoticeAt: FieldValue.delete(), seriesStopped: true });
+        rooms.push(d.get('room') as string);
+      } else {
+        batch.update(d.ref, { seriesStopped: true });
+      }
+    }
+    await batch.commit();
+    await Promise.all(rooms.map(closeRoom));
+    return { ok: true };
+  }
   if (m.get('status') !== 'scheduled') throw new HttpsError('failed-precondition', 'Only a meeting that has not started can be cancelled');
   await m.ref.update({ status: 'cancelled', cancelledAt: FieldValue.serverTimestamp(), nextNoticeAt: FieldValue.delete() });
   await closeRoom(m.get('room') as string);
@@ -847,6 +920,65 @@ export const expireMeetings = onSchedule(
     if (stale.size + overrun.size > 0) await batch.commit();
     await Promise.all(overrun.docs.map((d) => closeRoom(d.get('room') as string)));
     if (stale.size + overrun.size > 0) log.info('meetings closed', { expired: stale.size, ended: overrun.size });
+  },
+);
+
+/** Each next meeting of a series goes on the calendar this long before it starts. */
+const SERIES_LEAD_MS = 24 * 3600 * 1000;
+
+/**
+ * Repeating meetings (meetingSeries/{id}): puts each next meeting on
+ * everyone's calendar a day ahead. It is an ordinary meeting of its own (its
+ * own chat, attendance and report), so ChitChat Calendar reminds every
+ * participant 60, 30, 15, 10, 5 and 2 minutes before, and at the start.
+ */
+export const scheduleRepeatingMeetings = onSchedule(
+  { schedule: 'every 15 minutes', region: SCHEDULER_REGION, timeoutSeconds: 120 },
+  async () => {
+    const now = Date.now();
+    const due = await db.collection('meetingSeries').where('nextAt', '<=', Timestamp.fromMillis(now + SERIES_LEAD_MS)).limit(200).get();
+    let made = 0;
+    for (const s of due.docs) {
+      try {
+        made += await db.runTransaction(async (tx) => {
+          const fresh = await tx.get(s.ref);
+          const rule = fresh.get('rule') as RepeatRule | undefined;
+          const shared = fresh.get('shared') as Record<string, unknown> | undefined;
+          let at = (fresh.get('nextAt') as Timestamp | undefined)?.toMillis() ?? null;
+          if (!fresh.get('active') || !rule || !shared || at === null) return 0;
+          const durationMs = fresh.get('durationMs') as number;
+          let count = 0;
+          let last = fresh.get('lastMeetingId') as string;
+          // Catch up at most a week (the job was off): long-past ones are skipped.
+          while (at !== null && at <= now + SERIES_LEAD_MS && count < 7) {
+            if (at + durationMs > now) {
+              const ref = meetings().doc();
+              tx.set(ref, {
+                ...shared,
+                startsAt: Timestamp.fromMillis(at),
+                endsAt: Timestamp.fromMillis(at + durationMs),
+                locked: false,
+                room: `meeting_${ref.id}`,
+                status: 'scheduled',
+                noticesSent: [],
+                nextNoticeAt: firstNoticeAt(at),
+                createdAt: FieldValue.serverTimestamp(),
+              });
+              last = ref.id;
+              count++;
+            }
+            at = nextOccurrence(rule, at);
+          }
+          tx.update(s.ref, at === null
+            ? { active: false, nextAt: FieldValue.delete(), lastMeetingId: last }
+            : { nextAt: Timestamp.fromMillis(at), lastMeetingId: last });
+          return count;
+        });
+      } catch (err) {
+        log.warn('repeating meeting failed', { seriesId: s.id, err: String(err) });
+      }
+    }
+    if (made) log.info('repeating meetings scheduled', { made });
   },
 );
 

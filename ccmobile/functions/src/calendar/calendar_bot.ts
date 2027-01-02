@@ -273,13 +273,14 @@ export const calendarReminders = onSchedule(
       const people = (doc.get('participants') as string[] | undefined) ?? [];
       work.push({
         ref: doc.ref, at: c.at, send: c.send, people,
-        text: noticeText('meeting', title, c.at, c.send, now, where ? `\n📍 ${where}` : ''),
+        text: noticeText('meeting', title, c.at, c.send, now, (where ? `\n📍 ${where}` : '') + (doc.get('repeat.label') ? `\n🔁 ${doc.get('repeat.label') as string}` : '')),
         meeting: {
           meetingId: doc.id, title, startsAt: c.at,
           endsAt: (doc.get('endsAt') as Timestamp | undefined)?.toMillis() ?? c.at,
           type: doc.get('type') ?? 'online', location: doc.get('location') ?? null,
           organizerId: doc.get('organizerId') ?? null, organizerName: doc.get('organizerName') ?? null,
           people: people.length,
+          repeat: (doc.get('repeat.label') as string | undefined) ?? null,
         },
       });
     }

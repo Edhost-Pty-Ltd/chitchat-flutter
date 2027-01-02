@@ -237,6 +237,10 @@ class _MeetingTile extends ConsumerWidget {
         leading: Container(width: 4, height: 40, color: live ? AppColors.success : Theme.of(context).colorScheme.primary),
         title: Row(children: [
           Flexible(child: Text(meeting.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          if (meeting.repeats && !meeting.seriesStopped) ...[
+            Gap.w4,
+            Tooltip(message: meeting.repeatLabel ?? 'Repeats', child: Icon(Icons.event_repeat_rounded, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ],
           if (live) ...[Gap.w8, const _Badge('LIVE', AppColors.success)],
           if (meeting.organizerId == me) ...[Gap.w8, _Badge('Organizer', Theme.of(context).colorScheme.primary)],
         ]),
