@@ -15,7 +15,9 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "turbo": "^2.11.19",
     "typescript": "^5",
     "vitest": "^4"
-  }
+  },
+  "packageManager": "npm@11.21.3"
 }

@@ -1,0 +1,35 @@
+# Firebase App Hosting: ChitChat Meetings (backend "chitchat-meetings").
+# Built as a Turborepo app from ccweb/ (turbo.json), so the shared packages in
+# ccweb/packages come along. Deploy: from ccweb/, `firebase deploy --only apphosting`.
+runConfig:
+  minInstances: 0
+  maxInstances: 10
+  concurrency: 80
+  cpu: 1
+  memoryMiB: 512
+
+env:
+  # Firebase web config: public values (they ship to every browser), same
+  # project as the apps. No secrets: LiveKit tokens come from Cloud Functions.
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: AIzaSyCI0JKu1z1VqiDo3y7iVRrkmkAEAs-8SVk
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: chitchatbusiness-880ce.firebaseapp.com
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: chitchatbusiness-880ce
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: chitchatbusiness-880ce.firebasestorage.app
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "600971982253"
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: 1:600971982253:web:dd538d6ce55373234e5d24
+  - variable: NEXT_PUBLIC_FUNCTIONS_REGION
+    value: africa-south1
+  - variable: NEXT_PUBLIC_WEBSITE_URL
+    value: https://mychitchat.co.za
+  - variable: NEXT_PUBLIC_MEETINGS_URL
+    value: https://chitchat-meetings--chitchatbusiness-880ce.europe-west4.hosted.app
+  - variable: NEXT_PUBLIC_WEB_APP_URL
+    value: https://web.mychitchat.co.za
+  - variable: NEXT_TELEMETRY_DISABLED
+    value: "1"

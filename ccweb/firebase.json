@@ -1,0 +1,17 @@
+{
+  "apphosting": [
+    {
+      "backendId": "chitchat-meetings",
+      "rootDir": "./apps/meetings",
+      "ignore": [
+        "node_modules",
+        ".git",
+        ".next",
+        ".turbo",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "**/.env.local"
+      ]
+    }
+  ]
+}
