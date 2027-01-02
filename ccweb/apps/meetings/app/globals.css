@@ -49,3 +49,10 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .animate-toast-in, .animate-reaction-float, .animate-reaction-pop { animation-duration: 0.01s; }
 }
+
+@keyframes wave {
+  0%, 60%, 100% { transform: rotate(0deg); }
+  15% { transform: rotate(18deg); }
+  30% { transform: rotate(-10deg); }
+  45% { transform: rotate(14deg); }
+}

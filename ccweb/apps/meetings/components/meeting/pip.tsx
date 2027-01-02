@@ -43,6 +43,20 @@ function copyStyles(target: Window) {
   target.document.title = document.title;
 }
 
+type WebkitVideo = HTMLVideoElement & {
+  webkitSupportsPresentationMode?: (mode: string) => boolean;
+  webkitSetPresentationMode?: (mode: string) => void;
+  webkitPresentationMode?: string;
+};
+
+/** Phones: the standard video PiP (Chrome Android, iOS 14+) or Safari's own API. */
+function videoPipSupported(): boolean {
+  if (typeof document === "undefined") return false;
+  if ("pictureInPictureEnabled" in document && document.pictureInPictureEnabled) return true;
+  const v = document.createElement("video") as WebkitVideo;
+  return typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture");
+}
+
 /** Find the main tile's <video> for the classic video PiP fallback. */
 function mainVideo(): HTMLVideoElement | null {
   return document.querySelector<HTMLVideoElement>("[data-main-tile] video");
@@ -57,7 +71,7 @@ export function usePictureInPicture() {
   useEffect(() => {
     // Feature detection only after mount (SSR has no window).
     // eslint-disable-next-line react-hooks/set-state-in-effect -- browser capability check
-    setSupported(!!docPip() || (typeof document !== "undefined" && "pictureInPictureEnabled" in document && document.pictureInPictureEnabled));
+        setSupported(!!docPip() || videoPipSupported());
   }, []);
 
   const close = useCallback(() => {
@@ -67,8 +81,9 @@ export function usePictureInPicture() {
     setVideoPip(false);
   }, [pipWindow]);
 
-  const open = useCallback(async () => {
-    if (opening.current || pipWindow || videoPip) return;
+    /** Returns false when there is no video to float (main stage camera off). */
+  const open = useCallback(async (): Promise<boolean> => {
+    if (opening.current || pipWindow || videoPip) return true;
     opening.current = true;
     try {
       const api = docPip();
@@ -76,17 +91,34 @@ export function usePictureInPicture() {
         const w = await api.requestWindow({ width: 380, height: 260 });
         copyStyles(w);
         w.addEventListener("pagehide", () => setPipWindow(null), { once: true });
-        setPipWindow(w);
-        return;
+                setPipWindow(w);
+        return true;
       }
-      const v = mainVideo();
-      if (v && document.pictureInPictureEnabled) {
+      const v = mainVideo() as WebkitVideo | null;
+      if (!v) return false;
+      if ("pictureInPictureEnabled" in document && document.pictureInPictureEnabled && v.requestPictureInPicture) {
         await v.requestPictureInPicture();
         setVideoPip(true);
         v.addEventListener("leavepictureinpicture", () => setVideoPip(false), { once: true });
+        return true;
       }
+      if (typeof v.webkitSetPresentationMode === "function") {
+        // Older iOS Safari.
+        v.webkitSetPresentationMode("picture-in-picture");
+        setVideoPip(true);
+        const onMode = () => {
+          if (v.webkitPresentationMode !== "picture-in-picture") {
+            setVideoPip(false);
+            v.removeEventListener("webkitpresentationmodechanged", onMode);
+          }
+        };
+        v.addEventListener("webkitpresentationmodechanged", onMode);
+        return true;
+      }
+      return false;
     } catch {
       /* the browser refused (no user gesture, or the window is already open) */
+      return true;
     } finally {
       opening.current = false;
     }

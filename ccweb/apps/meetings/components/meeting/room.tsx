@@ -6,13 +6,13 @@ import {
   Room, RoomEvent, Track,
   type Participant, type TrackPublication, type RemoteTrackPublication,
 } from "livekit-client";
-import { Copy, Info, LogIn, Smartphone, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
+import { BarChart3, Copy, Expand, Hand, Info, LayoutGrid, LogIn, Shrink, Smartphone, SquareUser, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
 import { sounds } from "../../lib/sounds";
 import type { Session } from "@chitchat/auth";
 import { meetingUrl } from "@chitchat/config";
 import { errorMessage } from "@chitchat/firebase";
 import {
-  REACTIONS, formatDuration, initials, meetingsApi, useChat, useMeeting, useMyParticipant, useParticipants as useMeetingPeople, visibleTiles,
+    REACTIONS, attendanceHand, formatDuration, initials, meetingsApi, useChat, useMeeting, useMyParticipant, useParticipants as useMeetingPeople, visibleTiles,
   type MeetingPreview, type Participant as MeetingParticipant,
 } from "@chitchat/meetings";
 import { Logo, cn } from "@chitchat/ui";
@@ -20,6 +20,8 @@ import type { DeviceChoices } from "./lobby";
 import type { TrackRef } from "./tile";
 import { Tile } from "./tile";
 import { PipView, usePictureInPicture } from "./pip";
+import { InsightsPanel } from "./insights-panel";
+import { useAttendanceTracker } from "./attendance";
 import { OtpSignInForm } from "./lobby";
 import { Tip } from "../tip";
 import { ErrorBoundary } from "../error-boundary";
@@ -28,7 +30,8 @@ import { PeoplePanel } from "./people-panel";
 import { InfoPanel } from "./info-panel";
 
 export interface RoomAccess { token: string; url: string; role: string; identity: string; }
-type PanelTab = "chat" | "people" | "info";
+type PanelTab = "chat" | "people" | "insights" | "info";
+type Layout = "speaker" | "grid";
 
 // ── Custom hook: all LiveKit state without @livekit/components-react ──────────
 
@@ -37,8 +40,13 @@ interface RoomState {
   localParticipant: Participant | null;
   isMicEnabled: boolean;
   isCamEnabled: boolean;
-  isScreenSharing: boolean;
+    isScreenSharing: boolean;
   tracks: TrackRef[];
+  /** Host spotlight from the room metadata (participant identity). */
+  spotlight: string | null;
+  /** Identities with a raised hand. */
+  hands: Set<string>;
+  connected: boolean;
 }
 
 export interface RoomEvents {
@@ -46,9 +54,20 @@ export interface RoomEvents {
   onLeft: (name: string) => void;
   onConnection: (state: "reconnecting" | "reconnected") => void;
   onReaction: (emoji: string, name: string, mine: boolean) => void;
-  onMutedByHost: () => void;
+    onMutedByHost: () => void;
+  onHand: (name: string, up: boolean, mine: boolean) => void;
 }
 const REACTION_TOPIC = "reaction";
+const HAND_TOPIC = "hand";
+
+function spotlightOf(metadata: string | undefined): string | null {
+  try {
+    const m = JSON.parse(metadata || "{}") as { spotlight?: string | null };
+    return typeof m.spotlight === "string" ? m.spotlight : null;
+  } catch {
+    return null;
+  }
+}
 function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void, events: RoomEvents) {
   const roomRef = useRef<Room | null>(null);
   const eventsRef = useRef(events);
@@ -58,8 +77,10 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
   const [state, setState] = useState<RoomState>({
     participants: [], localParticipant: null,
     isMicEnabled: choices.audio, isCamEnabled: choices.video,
-    isScreenSharing: false, tracks: [],
+        isScreenSharing: false, tracks: [], spotlight: null, hands: new Set(), connected: false,
   });
+  const handsRef = useRef<Set<string>>(new Set());
+  const myHand = useRef(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
 
   const buildTracks = useCallback((room: Room): TrackRef[] => {
@@ -69,12 +90,17 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
         refs.push({ participant: p, publication: pub, source: pub.source });
       }
     };
-    // Local
-    for (const pub of room.localParticipant.trackPublications.values()) addPub(room.localParticipant, pub);
-    // Remote
-    for (const p of room.remoteParticipants.values()) {
+        // Everyone gets a tile: people without a camera publication show their
+    // photo / initials (publication undefined).
+    const addAll = (p: Participant) => {
+      const before = refs.length;
       for (const pub of p.trackPublications.values()) addPub(p, pub);
-    }
+      if (!refs.slice(before).some((r) => r.source === Track.Source.Camera)) {
+        refs.push({ participant: p, source: Track.Source.Camera });
+      }
+    };
+    addAll(room.localParticipant);
+    for (const p of room.remoteParticipants.values()) addAll(p);
     return refs;
   }, []);
 
@@ -86,8 +112,11 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
       localParticipant: local,
       isMicEnabled: local.isMicrophoneEnabled,
       isCamEnabled: local.isCameraEnabled,
-      isScreenSharing: local.isScreenShareEnabled,
+            isScreenSharing: local.isScreenShareEnabled,
       tracks: buildTracks(room),
+      spotlight: spotlightOf(room.metadata),
+      hands: new Set(handsRef.current),
+      connected: room.state === "connected",
     });
   }, [buildTracks]);
 
@@ -96,11 +125,46 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
     roomRef.current = room;
 
     const onAny = () => sync(room);
-    room.on(RoomEvent.ParticipantConnected, (p) => { onAny(); eventsRef.current.onJoined(p.name || p.identity); })
-      .on(RoomEvent.ParticipantDisconnected, (p) => { onAny(); eventsRef.current.onLeft(p.name || p.identity); })
+        const sendHand = (up: boolean, to?: string[]) =>
+      room.localParticipant
+        .publishData(new TextEncoder().encode(up ? "up" : "down"), { reliable: true, topic: HAND_TOPIC, ...(to ? { destinationIdentities: to } : {}) })
+        .catch(() => undefined);
+    room.on(RoomEvent.ParticipantConnected, (p) => {
+      onAny();
+      eventsRef.current.onJoined(p.name || p.identity);
+      // Late joiner: tell them my hand is up.
+      if (myHand.current) void sendHand(true, [p.identity]);
+    })
+      .on(RoomEvent.ParticipantDisconnected, (p) => {
+        handsRef.current.delete(p.identity);
+        onAny();
+        eventsRef.current.onLeft(p.name || p.identity);
+      })
+      .on(RoomEvent.RoomMetadataChanged, onAny)
       .on(RoomEvent.Reconnecting, () => eventsRef.current.onConnection("reconnecting"))
       .on(RoomEvent.Reconnected, () => { eventsRef.current.onConnection("reconnected"); onAny(); })
-      .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+            .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+                if (topic === HAND_TOPIC && participant) {
+          const text = new TextDecoder().decode(payload);
+          if (text === "lower") {
+            // A host lowered my hand.
+            if (myHand.current) {
+              myHand.current = false;
+              handsRef.current.delete(room.localParticipant.identity);
+              void sendHand(false);
+              onAny();
+              eventsRef.current.onHand("A host", false, true);
+            }
+            return;
+          }
+          const up = text === "up";
+          const had = handsRef.current.has(participant.identity);
+          if (up) handsRef.current.add(participant.identity);
+          else handsRef.current.delete(participant.identity);
+          onAny();
+          if (up !== had) eventsRef.current.onHand(participant.name || participant.identity, up, false);
+          return;
+        }
         if (topic !== REACTION_TOPIC) return;
         const emoji = new TextDecoder().decode(payload).slice(0, 8);
         if (!(REACTIONS as readonly string[]).includes(emoji)) return;
@@ -177,7 +241,32 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
       .publishData(new TextEncoder().encode(emoji), { reliable: false, topic: REACTION_TOPIC })
       .catch(() => undefined);
   }, []);
-  return { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction };
+    /** Raise / lower my hand (everyone sees it; late joiners are told). */
+  const setHand = useCallback((up: boolean) => {
+    const room = roomRef.current;
+    if (!room) return;
+    myHand.current = up;
+    if (up) handsRef.current.add(room.localParticipant.identity);
+    else handsRef.current.delete(room.localParticipant.identity);
+    sync(room);
+    eventsRef.current.onHand("You", up, true);
+    void room.localParticipant
+      .publishData(new TextEncoder().encode(up ? "up" : "down"), { reliable: true, topic: HAND_TOPIC })
+      .catch(() => undefined);
+  }, [sync]);
+
+  /** Host: lower someone else's hand (they get a "down" from me). */
+  const lowerHand = useCallback((identity: string) => {
+    const room = roomRef.current;
+    if (!room) return;
+    handsRef.current.delete(identity);
+    sync(room);
+    void room.localParticipant
+      .publishData(new TextEncoder().encode("lower"), { reliable: true, topic: HAND_TOPIC, destinationIdentities: [identity] })
+      .catch(() => undefined);
+  }, [sync]);
+
+  return { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction, setHand, lowerHand, myHand };
 }
 
 // ── Audio renderer — attaches remote audio tracks to hidden audio elements ───
@@ -236,13 +325,25 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
     setToasts((t) => [...t.slice(-3), { id, text, tone }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500);
   }, []);
-  const { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction } = useRoom(access, choices, onLeft, {
+    const interruptRef = useRef<(() => void) | null>(null);
+  const { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction, setHand, lowerHand, myHand } = useRoom(access, choices, onLeft, {
+    onHand: (name, up, mine) => {
+      if (mine) {
+        if (up) void attendanceHand(meetingId, access.identity).catch(() => undefined);
+        else if (name === "A host") toast("A host lowered your hand");
+        return;
+      }
+      if (up) {
+        sounds.reaction();
+        toast(`✋ ${name} raised their hand`, "join");
+      }
+    },
     onJoined: (name) => { sounds.join(); toast(`${name} joined`, "join"); },
     onLeft: (name) => { sounds.leave(); toast(`${name} left`); },
     onMutedByHost: () => toast("A host muted you. Tap the mic to unmute."),
     onConnection: (c) => {
       if (c === "reconnecting") { setOffline(true); sounds.offline(); }
-      else { setOffline(false); sounds.online(); toast("You're back online", "join"); }
+            else { setOffline(false); sounds.online(); toast("You're back online", "join"); interruptRef.current?.(); }
     },
     onReaction: (emoji, name, mine) => {
       if (!mine) sounds.reaction();
@@ -299,11 +400,16 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const isHost = access.role === "host";
   const invited = preview.invited;
   const meeting = useMeeting(meetingId, invited);
-  const me = useMyParticipant(meetingId, access.identity);
+    const me = useMyParticipant(meetingId, access.identity);
+  const tracker = useAttendanceTracker(meetingId, me.data, state.connected);
+  interruptRef.current = tracker.interrupted;
+  const [layout, setLayout] = useState<Layout>("speaker");
   const people = useMeetingPeople(meetingId, true);
   const chat = useChat(meetingId, true);
   const [panel, setPanel] = useState<PanelTab | null>("chat");
-  const [pinned, setPinned] = useState<string | null>(null);
+    // Pinned by me (identity): my main stage. The host spotlight beats it.
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const togglePin = useCallback((id: string) => setPinnedId((p) => (p === id ? null : id)), []);
   const [joinedAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
   const [seenChat, setSeenChat] = useState(0);
@@ -326,14 +432,46 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const tracks = state.tracks;
   const key = (t: TrackRef) => `${t.participant.identity}:${t.source}`;
 
+    const spotlightId = state.spotlight && state.participants.some((p) => p.identity === state.spotlight) ? state.spotlight : null;
   const main = useMemo(() => {
-    if (pinned) { const f = tracks.find((t) => key(t) === pinned); if (f) return f; }
+    // Spotlight (host, everyone) > my pin > someone presenting > the first other person.
+    const stageId = spotlightId ?? pinnedId;
+    if (stageId) {
+      const f = tracks.find((t) => t.participant.identity === stageId && t.source === Track.Source.ScreenShare && t.publication?.track)
+        ?? tracks.find((t) => t.participant.identity === stageId && t.source === Track.Source.Camera);
+      if (f) return f;
+    }
     const screen = tracks.find((t) => t.source === Track.Source.ScreenShare && t.publication?.track);
     if (screen) return screen;
     const remote = tracks.find((t) => !t.participant.isLocal && t.source === Track.Source.Camera);
     return remote ?? tracks[0];
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tracks, pinned]);
+    }, [tracks, pinnedId, spotlightId]);
+  const tileProps = (t: TrackRef) => ({
+    pinned: pinnedId === t.participant.identity,
+    spotlight: spotlightId === t.participant.identity,
+    hand: state.hands.has(t.participant.identity),
+    onPin: () => togglePin(t.participant.identity),
+  });
+  const gridCols = tracks.length <= 1 ? "grid-cols-1" : tracks.length <= 4 ? "grid-cols-2" : tracks.length <= 9 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-3 sm:grid-cols-4";
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const on = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  };
+  const spotlight = async (id: string | null) => {
+    try {
+      await meetingsApi.setSpotlight(meetingId, id);
+      toast(id ? "Spotlight on for everyone" : "Spotlight removed", "join");
+    } catch (err) {
+      toast(errorMessage(err, "Could not change the spotlight."));
+    }
+  };
 
   const others = tracks.filter((t) => t !== main);
   const { shown, more } = visibleTiles(others, 6);
@@ -363,7 +501,8 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const isOrganizer = session.status === "user" && meeting.data?.organizerId === session.uid;
   const tabs: { id: PanelTab; icon: React.ElementType; label: string; badge?: number }[] = [
     { id: "chat", icon: MessageSquareText, label: "Chat", badge: unread },
-    { id: "people", icon: Users, label: "Participants", badge: isHost ? waiting.length : 0 },
+        { id: "people", icon: Users, label: "Participants", badge: (isHost ? waiting.length : 0) + state.hands.size },
+    ...(isHost ? [{ id: "insights" as const, icon: BarChart3, label: "Insights" }] : []),
     { id: "info", icon: Info, label: "Meeting info" },
   ];
 
@@ -386,15 +525,22 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
 
       {/* Stage */}
       <section className="flex min-w-0 flex-1 flex-col gap-3">
-        <Header title={preview.title} elapsed={formatDuration(now - joinedAt)} meetingId={meetingId} people={state.participants.map((p) => p.name || p.identity)} />
+                <Header title={preview.title} elapsed={formatDuration(now - joinedAt)} meetingId={meetingId} people={state.participants.map((p) => p.name || p.identity)}
+          layout={layout} onLayout={setLayout} fullscreen={fullscreen} onFullscreen={toggleFullscreen} />
         <div className="relative min-h-0 flex-1">
-          {main && (
+          {layout === "grid" ? (
+            <div className={cn("grid size-full auto-rows-fr gap-2 overflow-y-auto pb-20 sm:gap-3", gridCols)}>
+              {tracks.map((t) => (
+                <Tile key={key(t)} trackRef={t} mainTile={t === main} className="size-full min-h-28" {...tileProps(t)} />
+              ))}
+            </div>
+          ) : main && (
             <Tile
               trackRef={main}
               large
               mainTile
               className="size-full"
-              onClick={pinned ? () => setPinned(null) : undefined}
+              {...tileProps(main)}
             />
           )}
           <Controls
@@ -412,9 +558,19 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
               }
               void toggleScreen();
             }}
-            onLeave={() => disconnect()}
+                        onLeave={() => disconnect()}
             onReact={sendReaction}
-            pip={pip.supported ? { active: pip.active, toggle: () => void (pip.active ? pip.close() : pip.open()) } : undefined}
+                        hand={state.hands.has(state.localParticipant?.identity ?? "")}
+            onHand={() => setHand(!myHand.current)}
+                        pip={pip.supported ? {
+              active: pip.active,
+              toggle: () => {
+                if (pip.active) { pip.close(); return; }
+                void pip.open().then((ok) => {
+                  if (!ok) toast("Picture-in-picture needs a video on the main stage. Pin someone with their camera on.");
+                });
+              },
+            } : undefined}
           />
           {pip.pipWindow && (
             <PipView
@@ -503,10 +659,10 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             </div>
           )}
         </div>
-        {others.length > 0 && (
+                {layout === "speaker" && others.length > 0 && (
           <div className="scroll-thin flex h-24 shrink-0 snap-x gap-2 overflow-x-auto sm:grid sm:h-32 sm:grid-cols-6 sm:gap-3 sm:overflow-visible">
             {shown.map((t) => (
-              <Tile key={key(t)} trackRef={t} className="h-full w-32 shrink-0 snap-start sm:w-auto" onClick={() => setPinned(pinned === key(t) ? null : key(t))} />
+                            <Tile key={key(t)} trackRef={t} className="h-full w-32 shrink-0 snap-start sm:w-auto" onClick={() => togglePin(t.participant.identity)} {...tileProps(t)} />
             ))}
             {more > 0 && (
               <button type="button" onClick={() => setPanel("people")} className="flex h-full w-24 shrink-0 items-center justify-center rounded-card bg-ink-800 text-lg font-semibold text-fg ring-1 ring-fg/8 hover:bg-ink-700 sm:w-auto">
@@ -532,7 +688,10 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             <Tip label="Close panel" side="left"><button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="rounded-full p-1.5 text-muted hover:bg-fg/8 hover:text-fg"><X className="size-4" /></button></Tip>
           </div>
           {panel === "chat" && <ErrorBoundary compact><ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} signedIn={signedIn} onSaveSticker={(id) => void saveSticker(id)} onSignIn={() => void startSignIn(null)} /></ErrorBoundary>}
-          {panel === "people" && <ErrorBoundary compact><PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} micOn={micOn} isHost={isHost} meeting={meeting.data} /></ErrorBoundary>}
+          {panel === "people" && <ErrorBoundary compact><PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} micOn={micOn} isHost={isHost} meeting={meeting.data}
+            hands={state.hands} pinnedId={pinnedId} onPin={togglePin} spotlightId={spotlightId} onSpotlight={isHost ? (id) => void spotlight(id) : undefined}
+            onLowerHand={isHost ? lowerHand : undefined} /></ErrorBoundary>}
+                    {panel === "insights" && isHost && <ErrorBoundary compact><InsightsPanel meetingId={meetingId} startsAt={preview.startsAt} now={now} /></ErrorBoundary>}
           {panel === "info" && <ErrorBoundary compact><InfoPanel meetingId={meetingId} preview={preview} meeting={meeting.data} isHost={isHost} isOrganizer={isOrganizer} onEnded={() => disconnect()} /></ErrorBoundary>}
         </aside>
       )}
@@ -567,8 +726,9 @@ function RailButton({ active, label, badge, onClick, children, side = "right" }:
   );
 }
 
-function Header({ title, elapsed, meetingId, people }: {
+function Header({ title, elapsed, meetingId, people, layout, onLayout, fullscreen, onFullscreen }: {
   title: string; elapsed: string; meetingId: string; people: string[];
+  layout: Layout; onLayout: (l: Layout) => void; fullscreen: boolean; onFullscreen: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -592,6 +752,30 @@ function Header({ title, elapsed, meetingId, people }: {
         ))}
         {people.length > faces.length && <span className="flex size-8 items-center justify-center rounded-full bg-ink-700 text-[11px] text-fg ring-2 ring-ink-900">+{people.length - faces.length}</span>}
       </div>
+      <div className="hidden items-center gap-1 rounded-full bg-fg/8 p-1 ring-1 ring-fg/10 sm:flex" role="group" aria-label="Layout">
+        <Tip label="Speaker view" side="bottom">
+          <button type="button" aria-pressed={layout === "speaker"} aria-label="Speaker view" onClick={() => onLayout("speaker")}
+            className={cn("flex size-7 items-center justify-center rounded-full transition", layout === "speaker" ? "bg-accent text-white" : "text-muted hover:text-fg")}>
+            <SquareUser className="size-4" />
+          </button>
+        </Tip>
+        <Tip label="Grid view" side="bottom">
+          <button type="button" aria-pressed={layout === "grid"} aria-label="Grid view" onClick={() => onLayout("grid")}
+            className={cn("flex size-7 items-center justify-center rounded-full transition", layout === "grid" ? "bg-accent text-white" : "text-muted hover:text-fg")}>
+            <LayoutGrid className="size-4" />
+          </button>
+        </Tip>
+      </div>
+      <button type="button" onClick={() => onLayout(layout === "grid" ? "speaker" : "grid")} aria-label={layout === "grid" ? "Speaker view" : "Grid view"}
+        className="inline-flex shrink-0 items-center rounded-full bg-fg/8 p-2 text-fg ring-1 ring-fg/10 hover:bg-fg/14 sm:hidden">
+        {layout === "grid" ? <SquareUser className="size-3.5" /> : <LayoutGrid className="size-3.5" />}
+      </button>
+      <Tip label={fullscreen ? "Exit full screen" : "Full screen"} side="bottom">
+        <button type="button" onClick={onFullscreen} aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+          className="hidden shrink-0 items-center rounded-full bg-fg/8 p-2 text-fg ring-1 ring-fg/10 hover:bg-fg/14 sm:inline-flex">
+          {fullscreen ? <Shrink className="size-3.5" /> : <Expand className="size-3.5" />}
+        </button>
+      </Tip>
       <Tip label="Copy meeting link" side="bottom"><button type="button" onClick={() => void copy()} aria-label="Copy meeting link" className="inline-flex shrink-0 items-center gap-2 rounded-full bg-fg/8 px-3 py-2 text-xs text-fg ring-1 ring-fg/10 hover:bg-fg/14 sm:px-4">
         <Copy className="size-3.5" aria-hidden /> <span className="hidden sm:inline">{copied ? "Link copied" : "Copy link"}</span>
       </button></Tip>
@@ -669,16 +853,18 @@ function ReactionButton({ onReact, className }: { onReact: (emoji: string) => vo
     </div>
   );
 }
-function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave, onReact, pip }: {
+function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave, onReact, pip, hand, onHand }: {
   isMicEnabled: boolean; isCamEnabled: boolean; isScreenSharing: boolean;
   onToggleMic: () => void; onToggleCam: () => void; onToggleScreen: () => void; onLeave: () => void;
   onReact: (emoji: string) => void;
   pip?: { active: boolean; toggle: () => void };
+  hand: boolean;
+  onHand: () => void;
 }) {
-  const btn = "flex size-11 items-center justify-center rounded-full transition sm:size-12";
+  const btn = "flex size-10 items-center justify-center rounded-full transition sm:size-12";
   return (
     <div className="absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 sm:bottom-5">
-      <div className="flex items-center gap-2 rounded-full bg-night/70 p-1.5 ring-1 ring-white/10 backdrop-blur-xl sm:gap-3 sm:p-2">
+      <div className="flex items-center gap-1 rounded-full bg-night/70 p-1 ring-1 ring-white/10 backdrop-blur-xl sm:gap-3 sm:p-2">
         <Tip label={isMicEnabled ? "Mute" : "Unmute"} side="top"><button type="button" aria-pressed={isMicEnabled} aria-label={isMicEnabled ? "Mute microphone" : "Unmute microphone"} onClick={onToggleMic}
           className={cn(btn, isMicEnabled ? "bg-white/12 text-white hover:bg-white/20" : "bg-danger text-white")}>
           {isMicEnabled ? <Mic className="size-5" /> : <MicOff className="size-5" />}
@@ -691,10 +877,16 @@ function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, on
           className={cn(btn, isScreenSharing ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
           <MonitorUp className="size-5" />
         </button></Tip>
-        <ReactionButton onReact={onReact} className={btn} />
+                <ReactionButton onReact={onReact} className={btn} />
+        <Tip label={hand ? "Lower hand" : "Raise hand"} side="top">
+          <button type="button" aria-pressed={hand} aria-label={hand ? "Lower hand" : "Raise hand"} onClick={onHand}
+            className={cn(btn, hand ? "bg-warning text-night" : "bg-white/12 text-white hover:bg-white/20")}>
+            <Hand className="size-5" />
+          </button>
+        </Tip>
         {pip && (
           <Tip label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"} side="top"><button type="button" aria-pressed={pip.active} aria-label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"} onClick={pip.toggle}
-            className={cn(btn, "hidden sm:flex", pip.active ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
+            className={cn(btn, pip.active ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
             <PictureInPicture2 className="size-5" />
           </button></Tip>
         )}

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef } from "react";
 import { Track, type Participant, type TrackPublication } from "livekit-client";
-import { MicOff, MonitorUp } from "lucide-react";
+import { MicOff, MonitorUp, Pin, PinOff, Star } from "lucide-react";
+import { Tip } from "../tip";
 import { GUEST_AVATARS, initials, usePhotoUrl } from "@chitchat/meetings";
 import { cn } from "@chitchat/ui";
 
@@ -23,8 +24,14 @@ export interface TrackRef {
 }
 
 /** One person (or a screen share) tile — uses livekit-client directly, no @livekit/components-react. */
-export function Tile({ trackRef, large, mainTile, className, onClick }: {
+export function Tile({ trackRef, large, mainTile, className, onClick, pinned, spotlight, hand, onPin }: {
   trackRef: TrackRef; large?: boolean; mainTile?: boolean; className?: string; onClick?: () => void;
+  /** Pinned by me (my main stage). */
+  pinned?: boolean;
+  /** The host's spotlight (everyone's main stage). */
+  spotlight?: boolean;
+  hand?: boolean;
+  onPin?: () => void;
 }) {
   const p = trackRef.participant;
   const pub = trackRef.publication;
@@ -97,10 +104,29 @@ export function Tile({ trackRef, large, mainTile, className, onClick }: {
         <span className={cn("truncate", large ? "max-w-48 sm:max-w-72" : "max-w-24 sm:max-w-40")}>
           {screen ? `${name} is presenting` : p.isLocal ? `${name} (you)` : name}
         </span>
+                {spotlight && <Star className="size-3.5 fill-warning text-warning" aria-label="Spotlight" />}
+        {pinned && !spotlight && <Pin className="size-3.5 text-accent-300" aria-label="Pinned" />}
         {!screen && meta.kind === "guest" && <span className="rounded bg-white/15 px-1 text-[10px] text-white/80">Guest</span>}
         {!screen && meta.role === "host" && <span className="rounded bg-accent/30 px-1 text-[10px] text-accent-300">Host</span>}
         {!screen && micMuted && <MicOff className="size-3.5 text-danger" aria-label="Muted" />}
       </div>
+      {hand && (
+        <span className={cn("animate-reaction-pop absolute flex items-center gap-1 rounded-full bg-warning px-2 py-1 text-xs font-semibold text-night shadow-lg",
+          large ? "right-3 top-3 sm:right-5 sm:top-5" : "right-2 top-2")}>
+          <span className="inline-block origin-bottom animate-[wave_1.2s_ease-in-out_infinite]" aria-hidden>✋</span>
+          {large && "Hand raised"}
+        </span>
+      )}
+      {onPin && !screen && (
+        <Tip label={pinned ? "Unpin" : "Pin to the top"} side="left" className={cn("absolute", large ? "bottom-3 right-3 sm:bottom-5 sm:right-5" : "bottom-2 right-2", hand && !large && "top-9")}>
+          <button type="button" aria-label={pinned ? "Unpin" : "Pin to the top"} aria-pressed={pinned}
+            onClick={(e) => { e.stopPropagation(); onPin(); }}
+            className={cn("flex size-8 items-center justify-center rounded-full backdrop-blur transition",
+              pinned ? "bg-accent text-white" : "bg-night/70 text-white opacity-100 hover:bg-night sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100")}>
+            {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+          </button>
+        </Tip>
+      )}
     </div>
   );
 }

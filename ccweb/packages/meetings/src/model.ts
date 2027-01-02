@@ -89,6 +89,25 @@ export interface ChatMessage {
   createdAt: number | null;
 }
 
+/** One person's attendance (meetings/{id}/attendance/{uid}), for Insights. */
+export interface AttendanceRow {
+  uid: string;
+  name: string;
+  kind: ParticipantKind;
+  firstJoinedAt: number | null;
+  lastJoinedAt: number | null;
+  lastSeenAt: number | null;
+  lastLeftAt: number | null;
+  /** How many times they joined (1 = stayed in since joining). */
+  sessions: number;
+  /** Connection drops that reconnected. */
+  interruptions: number;
+  /** Time in the meeting, in ms (heartbeats). */
+  totalMs: number;
+  online: boolean;
+  handRaises: number;
+}
+
 /** Quick reactions offered in the chat and on the call controls. */
 export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '👏', '🎉', '🙏'] as const;
 

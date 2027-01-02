@@ -2,11 +2,11 @@
 // ─── Meeting data for the web: callables + live Firestore reads ─────────────
 import { useEffect, useState } from 'react';
 import {
-  addDoc, collection, deleteField, doc, updateDoc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
+    addDoc, collection, deleteField, doc, increment, setDoc, updateDoc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
 } from 'firebase/firestore';
 import { getDownloadURL, getStorage, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { call, firebase, storageUrl } from '@chitchat/firebase';
-import type { ChatMessage, Meeting, MySticker, StickerRef, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
+import type { AttendanceRow, ChatMessage, Meeting, MySticker, StickerRef, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
 
 export * from './model';
 
@@ -54,6 +54,9 @@ export const meetingsApi = {
     call<{ meetingId: string }, { ticket: string }>('createGuestUpgradeTicket', { meetingId }),
   /** After signing in: take over the guest seat under my ChitChat account. */
   claimGuestSeat: (ticket: string) => call<{ ticket: string }, { meetingId: string }>('claimGuestSeat', { ticket }),
+    /** Host: put one person on everyone's main stage (null clears it). */
+  setSpotlight: (meetingId: string, participantId: string | null) =>
+    call('setMeetingSpotlight', { meetingId, participantId }),
   mute: (meetingId: string, participantId: string) => call('muteMeetingParticipant', { meetingId, participantId }),
   muteAll: (meetingId: string) => call<{ meetingId: string }, { muted: number }>('muteAllMeetingParticipants', { meetingId }),
   settings: (meetingId: string, s: { locked?: boolean; guestAccess?: boolean; rotateAccessCode?: boolean }) =>
@@ -165,6 +168,65 @@ export async function sendChat(meetingId: string, me: Participant, text: string)
   await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
     senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: body, createdAt: serverTimestamp(),
   });
+}
+
+// ── Attendance (host Insights) ───────────────────────────────────────────────
+const attendanceDoc = (meetingId: string, uid: string) => doc(firebase().db, `meetings/${meetingId}/attendance/${uid}`);
+const ms = (v: unknown): number | null => (v && typeof (v as Timestamp).toMillis === 'function' ? (v as Timestamp).toMillis() : null);
+
+/** I joined (or rejoined) the room. */
+export async function attendanceJoined(meetingId: string, me: Participant): Promise<void> {
+  const ref = attendanceDoc(meetingId, me.uid);
+  const snap = await getDoc(ref).catch(() => null);
+  await setDoc(ref, {
+    uid: me.uid, name: me.displayName, kind: me.kind,
+    ...(snap?.exists() ? {} : { firstJoinedAt: serverTimestamp(), totalMs: 0, interruptions: 0, handRaises: 0 }),
+    lastJoinedAt: serverTimestamp(), lastSeenAt: serverTimestamp(),
+    sessions: increment(1), online: true,
+  }, { merge: true });
+}
+
+/** Every 30 s while I am in the room. */
+export async function attendanceHeartbeat(meetingId: string, uid: string, elapsedMs: number): Promise<void> {
+  await updateDoc(attendanceDoc(meetingId, uid), { lastSeenAt: serverTimestamp(), totalMs: increment(Math.round(elapsedMs)), online: true });
+}
+
+/** My connection dropped and came back. */
+export async function attendanceInterrupted(meetingId: string, uid: string): Promise<void> {
+  await updateDoc(attendanceDoc(meetingId, uid), { interruptions: increment(1), lastSeenAt: serverTimestamp() });
+}
+
+export async function attendanceHand(meetingId: string, uid: string): Promise<void> {
+  await updateDoc(attendanceDoc(meetingId, uid), { handRaises: increment(1) });
+}
+
+/** I left (best effort: a closed tab shows up as lastSeenAt going stale). */
+export async function attendanceLeft(meetingId: string, uid: string, elapsedMs: number): Promise<void> {
+  await updateDoc(attendanceDoc(meetingId, uid), {
+    online: false, lastLeftAt: serverTimestamp(), lastSeenAt: serverTimestamp(), totalMs: increment(Math.round(elapsedMs)),
+  });
+}
+
+/** Everyone's attendance (hosts only, firestore.rules). */
+export function useAttendance(meetingId: string, enabled: boolean): Live<AttendanceRow[]> {
+  return useLive<AttendanceRow[]>([], enabled ? (next, fail) =>
+    onSnapshot(collection(firebase().db, `meetings/${meetingId}/attendance`), (q) => next(q.docs.map((d) => {
+      const m = d.data({ serverTimestamps: 'estimate' });
+      // No heartbeat for 90 s: they are gone even if the tab never said so.
+      const seen = ms(m.lastSeenAt);
+      return {
+        uid: d.id,
+        name: typeof m.name === 'string' ? m.name : 'Someone',
+        kind: m.kind === 'guest' ? 'guest' : 'user',
+        firstJoinedAt: ms(m.firstJoinedAt), lastJoinedAt: ms(m.lastJoinedAt), lastSeenAt: seen, lastLeftAt: ms(m.lastLeftAt),
+        sessions: typeof m.sessions === 'number' ? m.sessions : 1,
+        interruptions: typeof m.interruptions === 'number' ? m.interruptions : 0,
+        totalMs: typeof m.totalMs === 'number' ? m.totalMs : 0,
+        online: m.online === true && seen !== null && Date.now() - seen < 90_000,
+        handRaises: typeof m.handRaises === 'number' ? m.handRaises : 0,
+      } satisfies AttendanceRow;
+    })), fail)
+    : null, [meetingId, enabled]);
 }
 
 /** Send one of my ChitChat stickers to the meeting chat. */

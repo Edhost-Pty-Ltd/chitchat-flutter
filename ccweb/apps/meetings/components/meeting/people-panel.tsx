@@ -1,12 +1,12 @@
 "use client";
 import { useState } from "react";
-import { Check, Crown, Hourglass, Mic, MicOff, UserMinus, X } from "lucide-react";
+import { Check, Crown, Hand, Hourglass, Mic, MicOff, Pin, PinOff, Star, StarOff, UserMinus, X } from "lucide-react";
 import { errorMessage } from "@chitchat/firebase";
 import { initials, meetingsApi, type Meeting, type Participant } from "@chitchat/meetings";
 import { cn } from "@chitchat/ui";
 import { Tip } from "../tip";
 
-export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meeting }: {
+export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meeting, hands, pinnedId, onPin, spotlightId, onSpotlight, onLowerHand }: {
   meetingId: string;
   me: Participant | null;
   people: Participant[];
@@ -14,8 +14,17 @@ export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meet
   /** Identities whose microphone is live right now. */
   micOn: Set<string>;
   isHost: boolean;
-  /** Invitees and hosts can read it; guests cannot. */
+    /** Invitees and hosts can read it; guests cannot. */
   meeting: Meeting | null;
+  /** Identities with a raised hand. */
+  hands: Set<string>;
+  pinnedId: string | null;
+  onPin: (identity: string) => void;
+  spotlightId: string | null;
+  /** Hosts only: spotlight someone for everyone (null clears). */
+  onSpotlight?: (identity: string | null) => void;
+  /** Hosts only. */
+  onLowerHand?: (identity: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<Participant | null>(null);
@@ -64,6 +73,23 @@ export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meet
           </ul>
         </section>
       )}
+            {hands.size > 0 && (
+        <section>
+          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-warning">
+            <Hand className="size-3.5" aria-hidden /> Raised hands ({hands.size})
+          </h3>
+          <ul className="space-y-2">
+            {people.filter((p) => hands.has(p.uid)).map((p) => (
+              <Row key={`hand-${p.id}`} p={p} online={online.has(p.uid)} me={p.uid === me?.uid}>
+                <span className="flex size-8 items-center justify-center text-lg" aria-hidden>✋</span>
+                {onLowerHand && p.uid !== me?.uid && (
+                  <IconBtn label={`Lower ${p.displayName}'s hand`} onClick={() => onLowerHand(p.uid)}><X className="size-4" /></IconBtn>
+                )}
+              </Row>
+            ))}
+          </ul>
+        </section>
+      )}
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">In this meeting ({inside.filter((p) => online.has(p.uid)).length} online)</h3>
@@ -83,7 +109,20 @@ export function PeoplePanel({ meetingId, me, people, online, micOn, isHost, meet
         </div>
         <ul className="space-y-2">
           {inside.map((p) => (
-            <Row key={p.id} p={p} online={online.has(p.uid)} me={p.uid === me?.uid}>
+                        <Row key={p.id} p={p} online={online.has(p.uid)} me={p.uid === me?.uid}>
+              {hands.has(p.uid) && <span className="flex size-8 items-center justify-center" aria-label="Hand raised">✋</span>}
+              {online.has(p.uid) && (
+                <IconBtn label={pinnedId === p.uid ? "Unpin" : "Pin to the top (just for you)"} className={pinnedId === p.uid ? "bg-accent/25 text-accent-300" : ""}
+                  onClick={() => onPin(p.uid)}>
+                  {pinnedId === p.uid ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+                </IconBtn>
+              )}
+              {onSpotlight && online.has(p.uid) && (
+                <IconBtn label={spotlightId === p.uid ? "Remove spotlight" : "Spotlight for everyone"} className={spotlightId === p.uid ? "bg-warning/25 text-warning" : ""}
+                  onClick={() => onSpotlight(spotlightId === p.uid ? null : p.uid)}>
+                  {spotlightId === p.uid ? <StarOff className="size-4" /> : <Star className="size-4" />}
+                </IconBtn>
+              )}
               {me?.uid === organizerId && p.uid !== organizerId && p.invited && (
                 <IconBtn
                   label={p.role === "host" ? `Remove host role from ${p.displayName}` : `Make ${p.displayName} a host`}
