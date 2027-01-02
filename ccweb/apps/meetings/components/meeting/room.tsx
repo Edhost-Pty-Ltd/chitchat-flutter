@@ -6,7 +6,7 @@ import {
   Room, RoomEvent, Track,
   type Participant, type TrackPublication, type RemoteTrackPublication,
 } from "livekit-client";
-import { BarChart3, Copy, Expand, Hand, Info, LayoutGrid, LogIn, Shrink, Smartphone, SquareUser, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
+import { BarChart3, Circle, Copy, Expand, Loader2, MoreHorizontal, Sparkles, Hand, Info, LayoutGrid, LogIn, Shrink, Smartphone, SquareUser, PictureInPicture2, MessageSquareText, Mic, MicOff, MonitorUp, PhoneOff, Share2, SmilePlus, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
 import { sounds } from "../../lib/sounds";
 import type { Session } from "@chitchat/auth";
 import { meetingUrl } from "@chitchat/config";
@@ -22,6 +22,8 @@ import { Tile } from "./tile";
 import { PipView, usePictureInPicture } from "./pip";
 import { InsightsPanel } from "./insights-panel";
 import { useAttendanceTracker } from "./attendance";
+import { useBackgroundEffects } from "./effects";
+import { EffectsSheet } from "./effects-sheet";
 import { OtpSignInForm } from "./lobby";
 import { Tip } from "../tip";
 import { ErrorBoundary } from "../error-boundary";
@@ -45,8 +47,10 @@ interface RoomState {
   /** Host spotlight from the room metadata (participant identity). */
   spotlight: string | null;
   /** Identities with a raised hand. */
-  hands: Set<string>;
+    hands: Set<string>;
   connected: boolean;
+  /** A host is recording (room metadata). */
+  recording: boolean;
 }
 
 export interface RoomEvents {
@@ -55,7 +59,8 @@ export interface RoomEvents {
   onConnection: (state: "reconnecting" | "reconnected") => void;
   onReaction: (emoji: string, name: string, mine: boolean) => void;
     onMutedByHost: () => void;
-  onHand: (name: string, up: boolean, mine: boolean) => void;
+    onHand: (name: string, up: boolean, mine: boolean) => void;
+  onCameraStarted?: () => void;
 }
 const REACTION_TOPIC = "reaction";
 const HAND_TOPIC = "hand";
@@ -68,6 +73,14 @@ function spotlightOf(metadata: string | undefined): string | null {
     return null;
   }
 }
+
+function recordingOf(metadata: string | undefined): boolean {
+  try {
+    return (JSON.parse(metadata || "{}") as { recording?: boolean }).recording === true;
+  } catch {
+    return false;
+  }
+}
 function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void, events: RoomEvents) {
   const roomRef = useRef<Room | null>(null);
   const eventsRef = useRef(events);
@@ -77,7 +90,7 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
   const [state, setState] = useState<RoomState>({
     participants: [], localParticipant: null,
     isMicEnabled: choices.audio, isCamEnabled: choices.video,
-        isScreenSharing: false, tracks: [], spotlight: null, hands: new Set(), connected: false,
+            isScreenSharing: false, tracks: [], spotlight: null, hands: new Set(), connected: false, recording: false,
   });
   const handsRef = useRef<Set<string>>(new Set());
   const myHand = useRef(false);
@@ -114,7 +127,8 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
       isCamEnabled: local.isCameraEnabled,
             isScreenSharing: local.isScreenShareEnabled,
       tracks: buildTracks(room),
-      spotlight: spotlightOf(room.metadata),
+            spotlight: spotlightOf(room.metadata),
+      recording: recordingOf(room.metadata),
       hands: new Set(handsRef.current),
       connected: room.state === "connected",
     });
@@ -179,7 +193,10 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
         if (p.isLocal && pub.source === Track.Source.Microphone && !selfMuting.current) eventsRef.current.onMutedByHost();
       })
       .on(RoomEvent.TrackUnmuted, onAny)
-      .on(RoomEvent.LocalTrackPublished, onAny)
+            .on(RoomEvent.LocalTrackPublished, (pub) => {
+        onAny();
+        if (pub.source === Track.Source.Camera) eventsRef.current.onCameraStarted?.();
+      })
       .on(RoomEvent.LocalTrackUnpublished, onAny)
       .on(RoomEvent.ParticipantMetadataChanged, onAny)
       .on(RoomEvent.ActiveSpeakersChanged, onAny)
@@ -266,7 +283,8 @@ function useRoom(access: RoomAccess, choices: DeviceChoices, onLeft: () => void,
       .catch(() => undefined);
   }, [sync]);
 
-  return { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction, setHand, lowerHand, myHand };
+    const getRoom = useCallback(() => roomRef.current, []);
+  return { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction, setHand, lowerHand, myHand, getRoom };
 }
 
 // ── Audio renderer — attaches remote audio tracks to hidden audio elements ───
@@ -326,7 +344,9 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500);
   }, []);
     const interruptRef = useRef<(() => void) | null>(null);
-  const { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction, setHand, lowerHand, myHand } = useRoom(access, choices, onLeft, {
+    const cameraStarted = useRef<(() => void) | null>(null);
+  const { state, mediaError, toggleMic, toggleCam, toggleScreen, disconnect, sendReaction, setHand, lowerHand, myHand, getRoom } = useRoom(access, choices, onLeft, {
+    onCameraStarted: () => cameraStarted.current?.(),
     onHand: (name, up, mine) => {
       if (mine) {
         if (up) void attendanceHand(meetingId, access.identity).catch(() => undefined);
@@ -400,7 +420,21 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const isHost = access.role === "host";
   const invited = preview.invited;
   const meeting = useMeeting(meetingId, invited);
-    const me = useMyParticipant(meetingId, access.identity);
+      const me = useMyParticipant(meetingId, access.identity);
+  const fx = useBackgroundEffects(getRoom);
+  cameraStarted.current = fx.onCameraStarted;
+  const [fxOpen, setFxOpen] = useState(false);
+  const [pollRequest, setPollRequest] = useState(0);
+  const [recBusy, setRecBusy] = useState(false);
+  // Everyone hears about recording starting and stopping.
+  const wasRecording = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (wasRecording.current !== null && wasRecording.current !== state.recording) {
+      toast(state.recording ? "🔴 This meeting is now being recorded" : "Recording stopped", state.recording ? "info" : "join");
+    }
+    wasRecording.current = state.recording;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.recording]);
   const tracker = useAttendanceTracker(meetingId, me.data, state.connected);
   interruptRef.current = tracker.interrupted;
   const [layout, setLayout] = useState<Layout>("speaker");
@@ -464,6 +498,18 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     else void document.documentElement.requestFullscreen?.().catch(() => undefined);
   };
+    const toggleRecording = async () => {
+    if (recBusy) return;
+    setRecBusy(true);
+    try {
+      if (state.recording) await meetingsApi.stopRecording(meetingId);
+      else await meetingsApi.startRecording(meetingId);
+    } catch (err) {
+      toast(errorMessage(err, "Recording could not be changed."));
+    } finally {
+      setRecBusy(false);
+    }
+  };
   const spotlight = async (id: string | null) => {
     try {
       await meetingsApi.setSpotlight(meetingId, id);
@@ -477,6 +523,15 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
   const { shown, more } = visibleTiles(others, 6);
 
   const pip = usePictureInPicture();
+  const pipControl = pip.supported ? {
+              active: pip.active,
+              toggle: () => {
+                if (pip.active) { pip.close(); return; }
+                void pip.open().then((ok) => {
+                  if (!ok) toast("Picture-in-picture needs a video on the main stage. Pin someone with their camera on.");
+                });
+              },
+            } : undefined;
   const online = useMemo(() => new Set(state.participants.map((p) => p.identity)), [state.participants]);
   const micOn = useMemo(() => new Set(state.participants.filter((p) => {
     const mic = p.getTrackPublication(Track.Source.Microphone);
@@ -560,17 +615,18 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             }}
                         onLeave={() => disconnect()}
             onReact={sendReaction}
-                        hand={state.hands.has(state.localParticipant?.identity ?? "")}
+                                    hand={state.hands.has(state.localParticipant?.identity ?? "")}
             onHand={() => setHand(!myHand.current)}
-                        pip={pip.supported ? {
-              active: pip.active,
-              toggle: () => {
-                if (pip.active) { pip.close(); return; }
-                void pip.open().then((ok) => {
-                  if (!ok) toast("Picture-in-picture needs a video on the main stage. Pin someone with their camera on.");
-                });
-              },
-            } : undefined}
+            more={{
+              effectOn: fx.effect.kind !== "none",
+              onEffects: () => setFxOpen(true),
+              onPoll: isHost ? () => { setPanel("chat"); setPollRequest((n) => n + 1); } : undefined,
+              recording: state.recording,
+              recBusy,
+              onRecord: isHost ? () => void toggleRecording() : undefined,
+              pip: pipControl,
+            }}
+                        pip={pipControl}
           />
           {pip.pipWindow && (
             <PipView
@@ -586,7 +642,17 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
               onBack={() => { window.focus(); pip.close(); }}
             />
           )}
-                    <Reactions items={floaters} />
+                              <Reactions items={floaters} />
+          {fxOpen && (
+            <EffectsSheet effect={fx.effect} busy={fx.busy} error={fx.error} cameraOn={state.isCamEnabled}
+              onPick={(e) => void fx.apply(e)} onClose={() => setFxOpen(false)} />
+          )}
+          {state.recording && (
+            <div className="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-full bg-danger px-2.5 py-1 text-[11px] font-bold tracking-wider text-white shadow-lg sm:left-5 sm:top-5"
+              role="status" aria-label="This meeting is being recorded">
+              <span className="size-2 animate-pulse rounded-full bg-white" /> REC
+            </div>
+          )}
           {noShare && (
             <div role="dialog" aria-modal="true" aria-labelledby="no-share-title"
               className="animate-toast-in fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 backdrop-blur-sm sm:items-center"
@@ -687,7 +753,7 @@ export function MeetingRoom({ meetingId, preview, session, access, choices, onLe
             </div>
             <Tip label="Close panel" side="left"><button type="button" onClick={() => setPanel(null)} aria-label="Close panel" className="rounded-full p-1.5 text-muted hover:bg-fg/8 hover:text-fg"><X className="size-4" /></button></Tip>
           </div>
-          {panel === "chat" && <ErrorBoundary compact><ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} signedIn={signedIn} onSaveSticker={(id) => void saveSticker(id)} onSignIn={() => void startSignIn(null)} /></ErrorBoundary>}
+          {panel === "chat" && <ErrorBoundary compact><ChatPanel meetingId={meetingId} me={me.data} messages={chat.data} canSend={canSend} signedIn={signedIn} isHost={isHost} pollRequest={pollRequest} onSaveSticker={(id) => void saveSticker(id)} onSignIn={() => void startSignIn(null)} /></ErrorBoundary>}
           {panel === "people" && <ErrorBoundary compact><PeoplePanel meetingId={meetingId} me={me.data} people={people.data} online={online} micOn={micOn} isHost={isHost} meeting={meeting.data}
             hands={state.hands} pinnedId={pinnedId} onPin={togglePin} spotlightId={spotlightId} onSpotlight={isHost ? (id) => void spotlight(id) : undefined}
             onLowerHand={isHost ? lowerHand : undefined} /></ErrorBoundary>}
@@ -853,13 +919,76 @@ function ReactionButton({ onReact, className }: { onReact: (emoji: string) => vo
     </div>
   );
 }
-function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave, onReact, pip, hand, onHand }: {
+interface MoreActions {
+  effectOn: boolean;
+  onEffects: () => void;
+  onPoll?: () => void;
+  recording: boolean;
+    recBusy: boolean;
+  onRecord?: () => void;
+  /** Phones: picture-in-picture lives here (the bar is narrow). */
+  pip?: { active: boolean; toggle: () => void };
+}
+
+/** ⋯ More: background effects, polls and recording (hosts). */
+function MoreButton({ more, className }: { more: MoreActions; className: string }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+  const item = (icon: React.ReactNode, label: string, hint: string, onClick: () => void, tone?: "danger") => (
+    <button type="button" role="menuitem" onClick={() => { setOpen(false); onClick(); }}
+      className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-white/10", tone === "danger" ? "text-danger" : "text-white")}>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white/10">{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="block text-[11px] text-white/60">{hint}</span>
+      </span>
+    </button>
+  );
+  return (
+    <div ref={wrap} className="relative">
+      {open && (
+        <div role="menu" className="animate-toast-in absolute bottom-full right-0 mb-3 w-64 rounded-2xl bg-night/95 p-1.5 ring-1 ring-white/10 backdrop-blur-xl sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
+          {item(<Sparkles className="size-4" />, "Background effects", more.effectOn ? "On · blur or background" : "Blur or replace your background", more.onEffects)}
+                    {more.onPoll && item(<BarChart3 className="size-4" />, "Create a poll", "Everyone votes in the chat", more.onPoll)}
+          {more.pip && (
+            <div className="sm:hidden">
+              {item(<PictureInPicture2 className="size-4" />, more.pip.active ? "Close picture-in-picture" : "Picture-in-picture",
+                "Keep the video floating while you use other apps", more.pip.toggle)}
+            </div>
+          )}
+          {more.onRecord && item(
+            more.recBusy ? <Loader2 className="size-4 animate-spin" /> : <Circle className={cn("size-4", more.recording ? "fill-danger text-danger" : "")} />,
+            more.recording ? "Stop recording" : "Record meeting",
+            more.recording ? "Saved for hosts in Meeting info" : "Everyone is told it is being recorded",
+            more.onRecord,
+            more.recording ? "danger" : undefined,
+          )}
+        </div>
+      )}
+      <Tip label="More" side="top">
+        <button type="button" aria-label="More options" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+          className={cn(className, open || more.effectOn || more.recording ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
+          <MoreHorizontal className="size-5" />
+        </button>
+      </Tip>
+    </div>
+  );
+}
+
+function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, onToggleCam, onToggleScreen, onLeave, onReact, pip, hand, onHand, more }: {
   isMicEnabled: boolean; isCamEnabled: boolean; isScreenSharing: boolean;
   onToggleMic: () => void; onToggleCam: () => void; onToggleScreen: () => void; onLeave: () => void;
   onReact: (emoji: string) => void;
   pip?: { active: boolean; toggle: () => void };
-  hand: boolean;
+    hand: boolean;
   onHand: () => void;
+  more: MoreActions;
 }) {
   const btn = "flex size-10 items-center justify-center rounded-full transition sm:size-12";
   return (
@@ -878,6 +1007,7 @@ function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, on
           <MonitorUp className="size-5" />
         </button></Tip>
                 <ReactionButton onReact={onReact} className={btn} />
+                <MoreButton more={more} className={btn} />
         <Tip label={hand ? "Lower hand" : "Raise hand"} side="top">
           <button type="button" aria-pressed={hand} aria-label={hand ? "Lower hand" : "Raise hand"} onClick={onHand}
             className={cn(btn, hand ? "bg-warning text-night" : "bg-white/12 text-white hover:bg-white/20")}>
@@ -886,7 +1016,7 @@ function Controls({ isMicEnabled, isCamEnabled, isScreenSharing, onToggleMic, on
         </Tip>
         {pip && (
           <Tip label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"} side="top"><button type="button" aria-pressed={pip.active} aria-label={pip.active ? "Close picture-in-picture" : "Picture-in-picture"} onClick={pip.toggle}
-            className={cn(btn, pip.active ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
+            className={cn(btn, "hidden sm:flex", pip.active ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20")}>
             <PictureInPicture2 className="size-5" />
           </button></Tip>
         )}

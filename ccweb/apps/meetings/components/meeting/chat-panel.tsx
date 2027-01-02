@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BookmarkPlus, Download, FileText, LogIn, Maximize2, Paperclip, SendHorizontal, Sticker, X } from "lucide-react";
+import { BarChart3, BookmarkPlus, Download, FileText, LogIn, Maximize2, Paperclip, SendHorizontal, Sticker, X } from "lucide-react";
 import { errorMessage } from "@chitchat/firebase";
 import { REACTIONS, reactToMessage, sendChat, sendChatFile, sendSticker, useMyStickers, type ChatMessage, type MySticker, type Participant } from "@chitchat/meetings";
 import { Tip } from "../tip";
 import { StickerView } from "./sticker-view";
+import { PollCard, PollComposer } from "./polls";
 import { cn } from "@chitchat/ui";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -68,7 +69,7 @@ function ReactionChips({ m, myUid, onToggle }: { m: ChatMessage; myUid: string |
   );
 }
 
-export function ChatPanel({ meetingId, me, messages, canSend, signedIn, onSaveSticker, onSignIn }: {
+export function ChatPanel({ meetingId, me, messages, canSend, signedIn, onSaveSticker, onSignIn, isHost = false, pollRequest = 0 }: {
   meetingId: string;
   me: Participant | null;
   messages: ChatMessage[];
@@ -76,9 +77,18 @@ export function ChatPanel({ meetingId, me, messages, canSend, signedIn, onSaveSt
   /** Signed in with a ChitChat account (not a guest). */
   signedIn: boolean;
   onSaveSticker: (messageId: string) => void;
-  /** Guest wants a ChitChat feature: sign in without leaving the call. */
+    /** Guest wants a ChitChat feature: sign in without leaving the call. */
   onSignIn: () => void;
+  /** Hosts can ask polls. */
+  isHost?: boolean;
+  /** Bumped by "Create poll" in the More menu: opens the poll form. */
+  pollRequest?: number;
 }) {
+  const [pollOpen, setPollOpen] = useState(false);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- opened from the More menu
+    if (pollRequest > 0 && isHost) setPollOpen(true);
+  }, [pollRequest, isHost]);
   const [stickersOpen, setStickersOpen] = useState(false);
   const myStickers = useMyStickers(signedIn && stickersOpen ? me?.uid ?? null : null);
   const pickSticker = async (st: MySticker) => {
@@ -200,7 +210,8 @@ export function ChatPanel({ meetingId, me, messages, canSend, signedIn, onSaveSt
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col">
+      {pollOpen && me && <PollComposer meetingId={meetingId} me={me} onClose={() => setPollOpen(false)} />}
       {viewing && <Lightbox url={viewing.url} name={viewing.name} video={viewing.video} onClose={() => setViewing(null)} />}
       {/* Messages */}
       <div className="scroll-thin flex-1 space-y-2 overflow-y-auto px-4 py-4" aria-live="polite">
@@ -241,8 +252,10 @@ export function ChatPanel({ meetingId, me, messages, canSend, signedIn, onSaveSt
                 </span>
               )}
 
-              {/* Sticker: no bubble, like in ChitChat chats */}
-              {m.sticker && m.stickerUrl ? (
+                            {/* Poll card, then sticker: no bubble, like in ChitChat chats */}
+              {m.pollId ? (
+                <PollCard meetingId={meetingId} pollId={m.pollId} me={me} isHost={isHost} />
+              ) : m.sticker && m.stickerUrl ? (
                 <div className={cn("flex items-end gap-1.5", mine && "flex-row-reverse")}>
                   <StickerView sticker={m.sticker} url={m.stickerUrl} />
                   {!mine && (
@@ -396,6 +409,14 @@ export function ChatPanel({ meetingId, me, messages, canSend, signedIn, onSaveSt
               <Paperclip className="size-4" aria-hidden />
             </button>
           </Tip>
+                    {isHost && (
+            <Tip label="Create a poll">
+              <button type="button" aria-label="Create a poll" disabled={!canSend} onClick={() => setPollOpen(true)}
+                className="shrink-0 text-muted hover:text-fg disabled:opacity-40">
+                <BarChart3 className="size-4" aria-hidden />
+              </button>
+            </Tip>
+          )}
           <Tip label="Stickers">
             <button
               type="button"

@@ -84,9 +84,39 @@ export interface ChatMessage {
   sticker?: StickerRef;
   /** Download URL of the sticker file (guests cannot read Storage directly). */
   stickerUrl?: string;
+    /** A poll card (meetings/{id}/polls/{pollId}). */
+  pollId?: string;
   /** uid → emoji. */
   reactions: Record<string, string>;
   createdAt: number | null;
+}
+
+/** An in-meeting poll. */
+export interface Poll {
+  id: string;
+  question: string;
+  options: string[];
+  multi: boolean;
+  /** Voters' names hidden from everyone. */
+  anonymous: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAt: number | null;
+  closed: boolean;
+}
+
+export interface PollVote {
+  uid: string;
+  name: string;
+  choices: number[];
+}
+
+export interface MeetingRecording {
+  id: string;
+  status: 'recording' | 'stopped' | 'ready';
+  startedAt: number | null;
+  stoppedAt: number | null;
+  url: string | null;
 }
 
 /** One person's attendance (meetings/{id}/attendance/{uid}), for Insights. */

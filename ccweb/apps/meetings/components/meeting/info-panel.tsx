@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
-import { Copy, KeyRound, Lock, LockOpen, PhoneOff, UserRoundCheck } from "lucide-react";
+import { Copy, Download, Film, KeyRound, Loader2, Lock, LockOpen, PhoneOff, RefreshCw, UserRoundCheck } from "lucide-react";
 import { meetingUrl } from "@chitchat/config";
 import { errorMessage } from "@chitchat/firebase";
-import { formatAccessCode, meetingsApi, type Meeting, type MeetingPreview } from "@chitchat/meetings";
+import { formatAccessCode, meetingsApi, type Meeting, type MeetingPreview, type MeetingRecording } from "@chitchat/meetings";
 import { Button, cn } from "@chitchat/ui";
 
 export function InfoPanel({ meetingId, preview, meeting, isHost, isOrganizer, onEnded }: {
@@ -46,6 +46,7 @@ export function InfoPanel({ meetingId, preview, meeting, isHost, isOrganizer, on
           <Button tone="ghost" className="w-full" onClick={() => void copy("invite", invitation)}>{copied === "invite" ? "Invitation copied" : "Copy full invitation"}</Button>
         </section>
       )}
+      {isHost && <RecordingsSection meetingId={meetingId} />}
       {isHost && (
         <section className="space-y-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Host controls</h3>
@@ -80,5 +81,52 @@ function Toggle({ on, icon: Icon, title, body, onClick }: { on: boolean; icon: R
         <span className={cn("size-4 rounded-full bg-white transition", on && "translate-x-4")} />
       </span>
     </button>
+  );
+}
+
+
+/** Hosts: this meeting's recordings, downloadable once LiveKit has finished the file. */
+export function RecordingsSection({ meetingId }: { meetingId: string }) {
+  const [list, setList] = useState<MeetingRecording[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      setList((await meetingsApi.recordings(meetingId)).recordings);
+    } catch (e) {
+      setErr(errorMessage(e, "Could not load recordings."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const time = (t: number | null) => (t ? new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "");
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted"><Film className="size-3.5" aria-hidden /> Recordings</h3>
+        <button type="button" onClick={() => void load()} className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-xs text-fg ring-1 ring-fg/10 hover:bg-fg/14">
+          {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />} {list ? "Refresh" : "Show"}
+        </button>
+      </div>
+      {err && <p className="text-xs text-danger">{err}</p>}
+      {list && list.length === 0 && <p className="text-xs text-muted">No recordings yet. Start one from More ⋯ in the controls.</p>}
+      {list?.map((r) => (
+        <div key={r.id} className="flex items-center gap-3 rounded-2xl bg-ink-800 p-3">
+          <Film className="size-4 shrink-0 text-accent-300" aria-hidden />
+          <div className="min-w-0 flex-1 text-xs">
+            <p className="font-medium text-fg">Recording {time(r.startedAt)}{r.stoppedAt ? ` – ${time(r.stoppedAt)}` : ""}</p>
+            <p className="text-muted">{r.status === "ready" ? "Ready to download" : r.status === "recording" ? "Recording now" : "Processing, refresh in a minute"}</p>
+          </div>
+          {r.url && (
+            <a href={r.url} target="_blank" rel="noopener noreferrer" download
+              className="inline-flex items-center gap-1 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-400">
+              <Download className="size-3.5" aria-hidden /> MP4
+            </a>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }

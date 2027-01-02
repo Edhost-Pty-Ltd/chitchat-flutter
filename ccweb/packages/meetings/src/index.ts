@@ -2,11 +2,11 @@
 // ─── Meeting data for the web: callables + live Firestore reads ─────────────
 import { useEffect, useState } from 'react';
 import {
-    addDoc, collection, deleteField, doc, increment, setDoc, updateDoc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
+      addDoc, collection, deleteDoc, deleteField, doc, increment, setDoc, updateDoc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, where, type Timestamp,
 } from 'firebase/firestore';
 import { getDownloadURL, getStorage, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { call, firebase, storageUrl } from '@chitchat/firebase';
-import type { AttendanceRow, ChatMessage, Meeting, MySticker, StickerRef, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
+import type { AttendanceRow, ChatMessage, Meeting, MeetingRecording, MySticker, Poll, PollVote, StickerRef, MeetingPreview, MeetingStatus, Participant, ParticipantState } from './model';
 
 export * from './model';
 
@@ -54,7 +54,11 @@ export const meetingsApi = {
     call<{ meetingId: string }, { ticket: string }>('createGuestUpgradeTicket', { meetingId }),
   /** After signing in: take over the guest seat under my ChitChat account. */
   claimGuestSeat: (ticket: string) => call<{ ticket: string }, { meetingId: string }>('claimGuestSeat', { ticket }),
-    /** Host: put one person on everyone's main stage (null clears it). */
+      startRecording: (meetingId: string) => call<{ meetingId: string }, { recording: boolean }>('startMeetingRecording', { meetingId }),
+  stopRecording: (meetingId: string) => call<{ meetingId: string }, { recording: boolean }>('stopMeetingRecording', { meetingId }),
+  recordings: (meetingId: string) =>
+    call<{ meetingId: string }, { recordings: MeetingRecording[] }>('getMeetingRecordings', { meetingId }),
+  /** Host: put one person on everyone's main stage (null clears it). */
   setSpotlight: (meetingId: string, participantId: string | null) =>
     call('setMeetingSpotlight', { meetingId, participantId }),
   mute: (meetingId: string, participantId: string) => call('muteMeetingParticipant', { meetingId, participantId }),
@@ -152,7 +156,8 @@ export function useChat(meetingId: string, enabled: boolean): Live<ChatMessage[]
           id: d.id, senderId: m.senderId, senderName: m.senderName, senderKind: m.senderKind === 'user' ? 'user' : 'guest',
           text: m.text ?? '', fileUrl: m.fileUrl, fileName: m.fileName, fileType: m.fileType,
           sticker: m.sticker && typeof m.sticker.path === 'string' ? (m.sticker as StickerRef) : undefined,
-          stickerUrl: typeof m.stickerUrl === 'string' ? m.stickerUrl : undefined,
+                    stickerUrl: typeof m.stickerUrl === 'string' ? m.stickerUrl : undefined,
+          pollId: typeof m.pollId === 'string' ? m.pollId : undefined,
           reactions: (m.reactions && typeof m.reactions === 'object' ? m.reactions : {}) as Record<string, string>,
           createdAt: millis(m.createdAt),
         } satisfies ChatMessage;
@@ -168,6 +173,68 @@ export async function sendChat(meetingId: string, me: Participant, text: string)
   await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
     senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: body, createdAt: serverTimestamp(),
   });
+}
+
+// ── Polls ────────────────────────────────────────────────────────────────────
+/** Host: ask a poll; it appears as a card in the chat. */
+export async function createPoll(
+  meetingId: string,
+  me: Participant,
+  input: { question: string; options: string[]; multi: boolean; anonymous: boolean },
+): Promise<void> {
+  const pollRef = await addDoc(collection(firebase().db, `meetings/${meetingId}/polls`), {
+    question: input.question.trim().slice(0, 300),
+    options: input.options.map((o) => o.trim().slice(0, 120)).filter(Boolean),
+    multi: input.multi,
+    anonymous: input.anonymous,
+    createdBy: me.uid,
+    createdByName: me.displayName,
+    createdAt: serverTimestamp(),
+    closed: false,
+  });
+  await addDoc(collection(firebase().db, `meetings/${meetingId}/messages`), {
+    senderId: me.uid, senderName: me.displayName, senderKind: me.kind, text: '', pollId: pollRef.id, createdAt: serverTimestamp(),
+  });
+}
+
+export async function votePoll(meetingId: string, pollId: string, me: Participant, choices: number[]): Promise<void> {
+  const ref = doc(firebase().db, `meetings/${meetingId}/polls/${pollId}/votes/${me.uid}`);
+  if (!choices.length) {
+    await deleteDoc(ref);
+    return;
+  }
+  await setDoc(ref, { choices, name: me.displayName.slice(0, 80), at: serverTimestamp() });
+}
+
+export async function closePoll(meetingId: string, pollId: string): Promise<void> {
+  await updateDoc(doc(firebase().db, `meetings/${meetingId}/polls/${pollId}`), { closed: true, closedAt: serverTimestamp() });
+}
+
+export function usePoll(meetingId: string, pollId: string): Live<Poll | null> {
+  return useLive<Poll | null>(null, (next, fail) =>
+    onSnapshot(doc(firebase().db, `meetings/${meetingId}/polls/${pollId}`), (s) => {
+      const m = s.data();
+      if (!m) return next(null);
+      next({
+        id: s.id,
+        question: String(m.question ?? ''),
+        options: Array.isArray(m.options) ? m.options.map(String) : [],
+        multi: m.multi === true,
+        anonymous: m.anonymous === true,
+        createdBy: String(m.createdBy ?? ''),
+        createdByName: String(m.createdByName ?? ''),
+        createdAt: ms(m.createdAt),
+        closed: m.closed === true,
+      });
+    }, fail), [meetingId, pollId]);
+}
+
+export function usePollVotes(meetingId: string, pollId: string): Live<PollVote[]> {
+  return useLive<PollVote[]>([], (next, fail) =>
+    onSnapshot(collection(firebase().db, `meetings/${meetingId}/polls/${pollId}/votes`), (q) => next(q.docs.map((d) => {
+      const m = d.data();
+      return { uid: d.id, name: String(m.name ?? ''), choices: Array.isArray(m.choices) ? m.choices.filter((c: unknown) => typeof c === 'number') : [] };
+    })), fail), [meetingId, pollId]);
 }
 
 // ── Attendance (host Insights) ───────────────────────────────────────────────
