@@ -1,40 +1,23 @@
-# Netlify site: meet.mychitchat.co.za (ChitChat Meetings)
+# Netlify site: chitchat-meetings.netlify.app (ChitChat Meetings, retired)
 #
-# This app is its own Netlify site. One setting in the Netlify UI:
-#   Site configuration → Build & deploy → Build settings
-#     Base directory:  ccweb/apps/meetings
-#   (leave Package directory empty; Netlify then reads this file)
-# npm installs from here using the workspace lockfile in ccweb/, so the shared
-# packages in ccweb/packages come along.
+# Meetings now run on Firebase App Hosting (backend chitchat-meetings, see
+# ../../firebase.json and apphosting.yaml). This Netlify site stays up only to
+# forward old links: store builds of the app and sent invitations still use
+# the netlify.app address. Every path is forwarded with a 301; Netlify keeps
+# the query string, and the browser keeps the #hash (e.g. #signin=...).
+#
+# Base directory in the Netlify UI stays ccweb/apps/meetings. No Next.js build
+# runs here any more.
 
 [build]
-  command = "npm run build"
-  publish = ".next"
-  # Rebuild only when this app, the shared packages or the lockfile change.
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../../packages ../../package.json ../../package-lock.json"
-
-# Next.js adapter (server functions, routing, image CDN). Declared here, and as
-# a devDependency of this app, because Netlify did not add it automatically:
-# without it the raw .next folder is published and every page is a 404.
-# The ^5 range keeps it on the latest 5.x release.
-[[plugins]]
-  package = "@netlify/plugin-nextjs"
+  command = "mkdir -p netlify-redirect && echo 'Moved' > netlify-redirect/index.html"
+  publish = "netlify-redirect"
 
 [build.environment]
   NODE_VERSION = "22"
-  NEXT_TELEMETRY_DISABLED = "1"
-  # Firebase web config: public values (they ship to every browser), same
-  # project as the Flutter apps. No secrets here: LiveKit tokens come from the
-  # joinMeetingRoom Cloud Function.
-  NEXT_PUBLIC_FIREBASE_API_KEY = "AIzaSyCI0JKu1z1VqiDo3y7iVRrkmkAEAs-8SVk"
-  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN = "chitchatbusiness-880ce.firebaseapp.com"
-  NEXT_PUBLIC_FIREBASE_PROJECT_ID = "chitchatbusiness-880ce"
-  NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET = "chitchatbusiness-880ce.firebasestorage.app"
-  NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID = "600971982253"
-  NEXT_PUBLIC_FIREBASE_APP_ID = "1:600971982253:web:dd538d6ce55373234e5d24"
-  NEXT_PUBLIC_FUNCTIONS_REGION = "africa-south1"
-  NEXT_PUBLIC_WEBSITE_URL = "https://mychitchat.co.za"
-  NEXT_PUBLIC_MEETINGS_URL = "https://chitchat-meetings.netlify.app"
-  NEXT_PUBLIC_WEB_APP_URL = "https://web.mychitchat.co.za"
 
-# Security headers (camera/microphone allowed for this site only) come from next.config.ts.
+[[redirects]]
+  from = "/*"
+  to = "https://chitchat-meetings--chitchatbusiness-880ce.europe-west4.hosted.app/:splat"
+  status = 301
+  force = true

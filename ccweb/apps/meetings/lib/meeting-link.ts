@@ -1,6 +1,6 @@
 /**
  * The meeting id from what someone pasted: the id itself, a
- * chitchat-meetings.netlify.app/meeting/<id> link, or the app's
+ * meetings-site /meeting/<id> link (Firebase or the old Netlify address), or the app's
  * chitchat://meet/<id> and chitchat.app/meet/<id> links.
  */
 export function parseMeetingInput(raw: string): string | null {
